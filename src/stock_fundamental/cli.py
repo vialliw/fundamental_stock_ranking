@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
+from datetime import date, datetime
 from pathlib import Path
 
 from .config.loader import (
@@ -11,7 +12,14 @@ from .config.loader import (
     load_universe_config,
     load_xbrl_mapping,
 )
+from .fundamentals.metrics import MetricsEngine
+from .fundamentals.normalize import normalize_company_facts, normalize_mapped_facts
+from .ingestion.pipeline import ingest_tickers
+from .ingestion.raw_store import RawStore
 from .logging_config import setup_logging
+from .ranking.scorer import score_universe, store_ranking
+from .reporting.export import RankingExporter
+from .storage.duckdb import DuckDBManager
 
 logger = logging.getLogger(__name__)
 
@@ -34,38 +42,131 @@ def _cmd_universe(args: argparse.Namespace) -> int:
 
 
 def _cmd_ingest(args: argparse.Namespace) -> int:
-    logger.warning("ingest command not yet implemented")
-    print("ingest: not implemented yet")
+    if args.ticker:
+        tickers = [args.ticker]
+    else:
+        tickers = load_universe_config().tickers
+    results = ingest_tickers(tickers, force=args.force)
+    for r in results:
+        print(f"{r.ticker}\t{r.status}\t{r.duration_seconds}s" + (f"\t{r.error}" if r.error else ""))
     return 0
 
 
 def _cmd_normalize(args: argparse.Namespace) -> int:
-    logger.warning("normalize command not yet implemented")
-    print("normalize: not implemented yet")
+    app = load_app_config()
+    xbrl = load_xbrl_mapping()
+    store = RawStore(app.storage.raw_directory)
+    db = DuckDBManager(app.storage.database)
+    companies = db.query_df("SELECT cik, ticker, company_name FROM companies")
+    total_raw = 0
+    total_norm = 0
+    for _, row in companies.iterrows():
+        cik, ticker = row["cik"], row["ticker"]
+        if not store.exists("companyfacts", cik):
+            logger.warning("No companyfacts for %s", ticker)
+            continue
+        companyfacts = store.read("companyfacts", cik)
+        raw_rows = normalize_company_facts(cik, ticker, companyfacts)
+        norm_rows = normalize_mapped_facts(cik, ticker, companyfacts, xbrl)
+        db.insert_raw_facts(raw_rows)
+        db.insert_normalized_facts(norm_rows)
+        total_raw += len(raw_rows)
+        total_norm += len(norm_rows)
+    db.close()
+    print(f"Normalized {len(companies)} companies, {total_raw} raw facts, {total_norm} mapped facts")
     return 0
 
 
 def _cmd_metrics(args: argparse.Namespace) -> int:
-    logger.warning("metrics command not yet implemented")
-    print("metrics: not implemented yet")
+    app = load_app_config()
+    db = DuckDBManager(app.storage.database)
+    engine = MetricsEngine(db, app_config=app)
+    metrics = engine.calculate()
+    if metrics.empty:
+        print("metrics: no metrics calculated")
+        db.close()
+        return 1
+    engine.store(metrics)
+    db.close()
+    print(f"metrics: {len(metrics)} companies, {len(metrics.columns)} metrics")
     return 0
 
 
 def _cmd_rank(args: argparse.Namespace) -> int:
-    logger.warning("rank command not yet implemented")
-    print("rank: not implemented yet")
+    app = load_app_config()
+    ranking_cfg = load_ranking_config()
+    db = DuckDBManager(app.storage.database)
+    analysis_date = datetime.strptime(args.date, "%Y-%m-%d").date() if args.date else date.today()
+    metrics = MetricsEngine(db, app_config=app).calculate()
+    if metrics.empty:
+        print("rank: no metrics available; run metrics first")
+        db.close()
+        return 1
+    results = score_universe(metrics, ranking_cfg, analysis_date)
+    store_ranking(db, results, analysis_date)
+    db.close()
+    print(f"rank: {len(results)} companies ranked as of {analysis_date}")
     return 0
 
 
 def _cmd_export(args: argparse.Namespace) -> int:
-    logger.warning("export command not yet implemented")
-    print("export: not implemented yet")
+    app = load_app_config()
+    db = DuckDBManager(app.storage.database)
+    exporter = RankingExporter(db, app.storage.output_directory)
+    # Default to the most recent ranking run
+    latest = db.query_df("SELECT MAX(analysis_date) as latest FROM ranking_results").iloc[0]["latest"]
+    if not latest:
+        print("export: no ranking results; run rank first")
+        db.close()
+        return 1
+    if hasattr(latest, "strftime"):
+        latest_str = latest.strftime("%Y-%m-%d")
+    else:
+        latest_str = str(latest)[:10]
+    exporter.export_all(latest_str)
+    print(f"export: ranking for {latest_str} exported to {app.storage.output_directory}")
+    db.close()
     return 0
 
 
 def _cmd_pipeline(args: argparse.Namespace) -> int:
-    logger.warning("pipeline command not yet implemented")
-    print("pipeline: not implemented yet")
+    logger.info("Starting full pipeline")
+    app = load_app_config()
+    analysis_date = date.today()
+
+    # 1. ingest
+    tickers = load_universe_config().tickers
+    ingest_tickers(tickers)
+
+    # 2. normalize
+    xbrl = load_xbrl_mapping()
+    store = RawStore(app.storage.raw_directory)
+    db = DuckDBManager(app.storage.database)
+    companies = db.query_df("SELECT cik, ticker, company_name FROM companies")
+    for _, row in companies.iterrows():
+        cik, ticker = row["cik"], row["ticker"]
+        if not store.exists("companyfacts", cik):
+            continue
+        companyfacts = store.read("companyfacts", cik)
+        db.insert_raw_facts(normalize_company_facts(cik, ticker, companyfacts))
+        db.insert_normalized_facts(normalize_mapped_facts(cik, ticker, companyfacts, xbrl))
+
+    # 3. metrics
+    engine = MetricsEngine(db, app_config=app)
+    metrics = engine.calculate()
+    engine.store(metrics, analysis_date)
+
+    # 4. rank
+    ranking_cfg = load_ranking_config()
+    results = score_universe(metrics, ranking_cfg, analysis_date)
+    store_ranking(db, results, analysis_date)
+
+    # 5. export
+    exporter = RankingExporter(db, app.storage.output_directory)
+    exporter.export_all(str(analysis_date))
+
+    db.close()
+    print(f"pipeline: completed for {analysis_date}")
     return 0
 
 
