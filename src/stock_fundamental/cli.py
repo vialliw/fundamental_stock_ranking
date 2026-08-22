@@ -174,6 +174,16 @@ def _cmd_pipeline(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_ingest_bulk(args: argparse.Namespace) -> int:
+    app = load_app_config()
+    from stock_fundamental.ingestion.bulk import BulkSECProvider
+
+    provider = BulkSECProvider(app)
+    path = provider.ingest(args.year, args.quarter, Path(app.storage.raw_directory))
+    print(f"ingest-bulk: downloaded and extracted {path}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="stock_fundamental", description="SEC fundamental data ranking CLI")
     sub = parser.add_subparsers(dest="command", help="Command to run")
@@ -195,6 +205,10 @@ def build_parser() -> argparse.ArgumentParser:
     export.add_argument("--date", type=str, default=None, help="Export historical ranking as YYYY-MM-DD (default: latest)")
     sub.add_parser("pipeline", help="Run validate->ingest->normalize->metrics->rank->export")
 
+    ingest_bulk = sub.add_parser("ingest-bulk", help="Download and extract a bulk SEC financial statements ZIP")
+    ingest_bulk.add_argument("--year", type=int, required=True)
+    ingest_bulk.add_argument("--quarter", type=int, required=True)
+
     return parser
 
 
@@ -211,6 +225,7 @@ def main(argv: list[str] | None = None) -> int:
         "validate-config": _cmd_validate_config,
         "universe": _cmd_universe,
         "ingest": _cmd_ingest,
+        "ingest-bulk": _cmd_ingest_bulk,
         "normalize": _cmd_normalize,
         "metrics": _cmd_metrics,
         "rank": _cmd_rank,

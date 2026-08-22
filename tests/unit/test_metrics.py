@@ -1,8 +1,12 @@
 import math
+from datetime import date
 
 import numpy as np
 import pandas as pd
-from stock_fundamental.fundamentals.metrics import _to_float
+
+from stock_fundamental.config.loader import load_app_config
+from stock_fundamental.fundamentals.metrics import MetricsEngine, _to_float
+from stock_fundamental.fundamentals.normalize import normalize_company_facts, normalize_mapped_facts
 
 
 def test_to_float():
@@ -14,3 +18,27 @@ def test_to_float():
 
 def test_to_float_pandas_nan():
     assert math.isnan(_to_float(pd.NA))
+
+
+def test_metrics_engine_fixture(aapl_companyfacts, xbrl_mapping, temp_duckdb):
+    temp_duckdb.insert_company(
+        "AAPL",
+        "0000320193",
+        "Apple Inc.",
+        "NMS",
+        "3571",
+        "Technology / Hardware",
+        "Electronic Computers",
+    )
+    temp_duckdb.insert_raw_facts(normalize_company_facts("0000320193", "AAPL", aapl_companyfacts))
+    temp_duckdb.insert_normalized_facts(normalize_mapped_facts("0000320193", "AAPL", aapl_companyfacts, xbrl_mapping))
+
+    app = load_app_config()
+    engine = MetricsEngine(temp_duckdb, app_config=app, analysis_date=date(2026, 8, 22))
+    metrics = engine.calculate()
+
+    assert not metrics.empty
+    assert metrics.iloc[0]["ticker"] == "AAPL"
+    assert metrics.iloc[0]["revenue"] > 0
+    assert not np.isnan(metrics.iloc[0]["data_quality_score"])
+    assert metrics.iloc[0]["data_quality_score"] > 0

@@ -10,6 +10,7 @@ import pandas as pd
 from ..config.loader import load_app_config, load_ranking_config
 from ..config.models import AppConfig
 from ..storage.duckdb import DuckDBManager
+from .periods import build_ttm
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +96,27 @@ class MetricsEngine:
         ).reset_index()
         return pivot
 
+    def _latest_annual_filed(self, cik: str, max_fy: int) -> pd.Timestamp | None:
+        annual = self.facts[
+            (self.facts["cik"] == cik)
+            & (self.facts["fy"] == max_fy)
+            & (self.facts["metric_name"] == "revenue")
+            & ((self.facts["form"] == "10-K") | (self.facts["fp"] == "FY"))
+        ]
+        if annual.empty:
+            return None
+        return pd.to_datetime(annual["filed"].max())
+
+    def _build_ttm(self, cik: str, metric_name: str) -> dict[str, Any] | None:
+        return build_ttm(self.facts, cik, metric_name, self.analysis_date)
+
+    def _should_use_ttm(self, cik: str, max_fy: int) -> bool:
+        latest_filed = self._latest_annual_filed(cik, max_fy)
+        if latest_filed is None:
+            return False
+        staleness = pd.to_datetime(self.analysis_date) - latest_filed
+        return staleness >= pd.Timedelta(days=183)
+
     def calculate(self) -> pd.DataFrame:
         pivot = self._pivot_yearly()
         if pivot.empty:
@@ -137,6 +159,29 @@ class MetricsEngine:
             income_tax = get(cur, "income_tax")
             income_before_tax = get(cur, "income_before_tax")
             depreciation_amortization = get(cur, "depreciation_amortization")
+
+            # Use TTM when the latest 10-K is more than 6 months stale
+            use_ttm = self._should_use_ttm(cik, max_fy)
+            if use_ttm:
+                ttm_revenue = self._build_ttm(cik, "revenue")
+                ttm_oi = self._build_ttm(cik, "operating_income")
+                ttm_ni = self._build_ttm(cik, "net_income")
+                ttm_ocf = self._build_ttm(cik, "operating_cash_flow")
+                ttm_capex = self._build_ttm(cik, "capital_expenditure")
+                if ttm_revenue is not None:
+                    revenue = ttm_revenue["value"]
+                    # Previous-year TTM for YoY growth
+                    prev_date = pd.to_datetime(self.analysis_date) - pd.DateOffset(years=1)
+                    ttm_rev_prev = build_ttm(self.facts, cik, "revenue", prev_date.date())
+                    revenue_prev = ttm_rev_prev["value"] if ttm_rev_prev is not None else np.nan
+                if ttm_oi is not None:
+                    operating_income = ttm_oi["value"]
+                if ttm_ni is not None:
+                    net_income = ttm_ni["value"]
+                if ttm_ocf is not None:
+                    ocf = ttm_ocf["value"]
+                if ttm_capex is not None:
+                    capex = ttm_capex["value"]
 
             # Free cash flow: if CapEx is negative (cash outflow), add it to OCF
             if pd.notna(capex):
@@ -206,7 +251,8 @@ class MetricsEngine:
                 cagr_years = max_fy - min_fy
 
             if (
-                pd.notna(revenue)
+                not use_ttm
+                and pd.notna(revenue)
                 and pd.notna(revenue_ago)
                 and revenue_ago > 0
                 and cagr_years > 0

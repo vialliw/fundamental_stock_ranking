@@ -75,6 +75,33 @@ class SECClient:
 
         raise requests.HTTPError(f"Max retries exceeded for {url}")
 
+    def download_file(self, url: str, dest: str) -> str:
+        """Stream a file from url to dest and return the path."""
+        for attempt in range(self.max_retries + 1):
+            self._limiter.acquire()
+            try:
+                with self._session.get(url, timeout=self.timeout, stream=True) as resp:
+                    resp.raise_for_status()
+                    with open(dest, "wb") as f:
+                        for chunk in resp.iter_content(chunk_size=8192):
+                            if chunk:
+                                f.write(chunk)
+                    return dest
+            except (requests.Timeout, requests.ConnectionError) as exc:
+                if attempt == self.max_retries:
+                    raise
+                _backoff(attempt, self.backoff)
+                continue
+            except requests.HTTPError as exc:
+                if exc.response is not None and 500 <= exc.response.status_code < 600:
+                    logger.warning("HTTP %d for %s (attempt %d)", exc.response.status_code, url, attempt + 1)
+                    if attempt == self.max_retries:
+                        raise
+                    _backoff(attempt, self.backoff)
+                    continue
+                raise
+        raise requests.HTTPError(f"Max retries exceeded for {url}")
+
     def get_json(self, url: str) -> Any:
         raw = self._get(url)
         return json.loads(raw)
