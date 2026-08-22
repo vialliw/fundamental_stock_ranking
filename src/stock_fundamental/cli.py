@@ -97,7 +97,7 @@ def _cmd_rank(args: argparse.Namespace) -> int:
     ranking_cfg = load_ranking_config()
     db = DuckDBManager(app.storage.database)
     analysis_date = datetime.strptime(args.date, "%Y-%m-%d").date() if args.date else date.today()
-    metrics = MetricsEngine(db, app_config=app).calculate()
+    metrics = MetricsEngine(db, app_config=app, analysis_date=analysis_date).calculate()
     if metrics.empty:
         print("rank: no metrics available; run metrics first")
         db.close()
@@ -152,7 +152,7 @@ def _cmd_pipeline(args: argparse.Namespace) -> int:
         db.insert_normalized_facts(normalize_mapped_facts(cik, ticker, companyfacts, xbrl))
 
     # 3. metrics
-    engine = MetricsEngine(db, app_config=app)
+    engine = MetricsEngine(db, app_config=app, analysis_date=analysis_date)
     metrics = engine.calculate()
     engine.store(metrics, analysis_date)
 

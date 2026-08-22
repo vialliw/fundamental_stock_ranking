@@ -22,11 +22,17 @@ def _to_float(value: Any) -> float:
 
 
 class MetricsEngine:
-    def __init__(self, db: DuckDBManager, app_config: AppConfig | None = None) -> None:
+    def __init__(
+        self,
+        db: DuckDBManager,
+        app_config: AppConfig | None = None,
+        analysis_date: date | None = None,
+    ) -> None:
         self.db = db
         if app_config is None:
             app_config = load_app_config()
         self.app = app_config
+        self.analysis_date = analysis_date or date.today()
         self.facts = self._load_facts()
 
     def _load_facts(self) -> pd.DataFrame:
@@ -38,6 +44,8 @@ class MetricsEngine:
                 df[c] = pd.to_datetime(df[c], errors="coerce")
         df["period_end"] = df["end_date"].fillna(df["instant_date"])
         df["available_date"] = df["filed"]
+        # Point-in-time: only facts available as of the analysis date
+        df = df[df["available_date"] <= pd.to_datetime(self.analysis_date)]
         return df
 
     def _pivot_yearly(self) -> pd.DataFrame:
@@ -186,7 +194,11 @@ class MetricsEngine:
         if not companies.empty:
             metrics = metrics.merge(companies, on="cik", how="left", suffixes=("", "_comp"))
             if "company_name_comp" in metrics.columns and "company_name" in metrics.columns:
-                metrics["company_name"] = metrics["company_name"].fillna(metrics["company_name_comp"])
+                metrics["company_name"] = (
+                    metrics["company_name"]
+                    .replace("", np.nan)
+                    .fillna(metrics["company_name_comp"])
+                )
                 metrics = metrics.drop(columns=["company_name_comp"])
 
         # Data quality: percentage of ranking factors with non-missing values
