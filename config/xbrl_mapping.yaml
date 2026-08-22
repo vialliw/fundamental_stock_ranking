@@ -1,0 +1,78 @@
+metrics:
+  revenue:
+    concepts:
+      - us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax
+      - us-gaap:Revenues
+      - us-gaap:SalesRevenueNet
+      - us-gaap:RevenueFromContractWithCustomerIncludingAssessedTax
+
+  gross_profit:
+    concepts:
+      - us-gaap:GrossProfit
+      - us-gaap:GrossProfitLoss
+
+  operating_income:
+    concepts:
+      - us-gaap:OperatingIncomeLoss
+      - us-gaap:OperatingProfitLoss
+
+  net_income:
+    concepts:
+      - us-gaap:NetIncomeLoss
+      - us-gaap:ProfitLoss
+      - us-gaap:IncomeLossFromContinuingOperations
+
+  eps_diluted:
+    concepts:
+      - us-gaap:EarningsPerShareDiluted
+      - us-gaap:EarningsPerShareBasicAndDiluted
+
+  total_assets:
+    concepts:
+      - us-gaap:Assets
+      - us-gaap:AssetsNet
+
+  equity:
+    concepts:
+      - us-gaap:StockholdersEquity
+      - us-gaap:StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest
+
+  total_debt:
+    concepts:
+      - us-gaap:LongTermDebt
+      - us-gaap:LongTermDebtAndCapitalLeaseObligations
+      - us-gaap:ShortTermBorrowings
+      - us-gaap:DebtCurrent
+
+  cash:
+    concepts:
+      - us-gaap:CashAndCashEquivalentsAtCarryingValue
+      - us-gaap:CashCashEquivalentsAndShortTermInvestments
+      - us-gaap:CashAndDueFromBanks
+
+  operating_cash_flow:
+    concepts:
+      - us-gaap:NetCashProvidedByUsedInOperatingActivities
+
+  capital_expenditure:
+    concepts:
+      - us-gaap:PaymentsToAcquirePropertyPlantAndEquipment
+      - us-gaap:CapitalExpenditures
+      - us-gaap:PaymentsToAcquireProductiveAssets
+
+  diluted_shares:
+    concepts:
+      - us-gaap:WeightedAverageNumberOfDilutedSharesOutstanding
+      - us-gaap:WeightedAverageNumberOfShareOutstanding
+
+  current_assets:
+    concepts:
+      - us-gaap:AssetsCurrent
+
+  current_liabilities:
+    concepts:
+      - us-gaap:LiabilitiesCurrent
+
+  ebitda:
+    concepts:
+      - us-gaap:NetIncomeLoss

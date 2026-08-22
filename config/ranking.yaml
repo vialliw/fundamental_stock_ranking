@@ -1,0 +1,58 @@
+ranking:
+  winsorize_percentiles:
+    lower: 0.05
+    upper: 0.95
+  missing_factor_policy: "neutral"
+  normalization: "cross_sectional_percentile"
+
+  groups:
+    growth:
+      weight: 0.25
+      factors:
+        - name: revenue_growth
+        - name: revenue_cagr
+        - name: eps_growth
+        - name: fcf_growth
+
+    profitability:
+      weight: 0.30
+      factors:
+        - name: gross_margin
+        - name: operating_margin
+        - name: net_margin
+        - name: roe
+        - name: roa
+        - name: roic
+
+    cash_generation:
+      weight: 0.20
+      factors:
+        - name: fcf_margin
+        - name: ocf_to_net_income
+        - name: fcf_growth
+
+    balance_sheet:
+      weight: 0.15
+      factors:
+        - name: current_ratio
+        - name: debt_to_equity
+        - name: net_debt_to_ebitda
+        - name: net_debt
+
+    shareholder_quality:
+      weight: 0.05
+      factors:
+        - name: share_dilution
+
+    stability:
+      weight: 0.05
+      factors:
+        - name: revenue_growth_consistency
+        - name: operating_margin_stability
+        - name: fcf_consistency
+
+  inverse_factors:
+    - share_dilution
+    - debt_to_equity
+    - net_debt_to_ebitda
+    - net_debt

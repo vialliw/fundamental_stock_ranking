@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=70.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "stock-fundamental"
+version = "0.1.0"
+description = "SEC fundamental data ingestion, normalization, scoring, and stock ranking"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+authors = [
+    {name = "Devin", email = "devin@example.com"}
+]
+keywords = ["sec", "edgar", "fundamentals", "ranking", "stocks"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+]
+dependencies = [
+    "requests>=2.32.0",
+    "pydantic>=2.0",
+    "pandas>=2.0.0",
+    "pyarrow>=15.0.0",
+    "duckdb>=1.0.0",
+    "tenacity>=9.0.0",
+    "pyyaml>=6.0.1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-mock>=3.14.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "integration: marks tests that contact live SEC endpoints",
+]

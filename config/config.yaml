@@ -1,0 +1,27 @@
+sec:
+  base_url: "https://data.sec.gov"
+  archives_url: "https://www.sec.gov/Archives"
+  user_agent: "StockFundamentalAnalyzer contact@example.com"
+  timeout_seconds: 30
+  rate_limit:
+    requests_per_second: 5
+    max_retries: 5
+    backoff_seconds: 1
+
+storage:
+  database: "C:/Intel/parquet/Fundamental_stock_ranking/fundamentals.duckdb"
+  raw_directory: "C:/Intel/parquet/Fundamental_stock_ranking/raw"
+  parquet_directory: "C:/Intel/parquet/Fundamental_stock_ranking/normalized"
+  output_directory: "C:/Intel/parquet/Fundamental_stock_ranking/output"
+
+analysis:
+  currency: "USD"
+  annual_periods: 5
+  quarterly_periods: 12
+
+ranking:
+  winsorize_percentiles:
+    lower: 0.05
+    upper: 0.95
+  missing_factor_policy: "neutral"
+  normalization: "cross_sectional_percentile"

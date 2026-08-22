@@ -1,0 +1,17 @@
+universe:
+  name: "US Fundamental Ranking Sample"
+  tickers:
+    - AAPL
+    - MSFT
+    - NVDA
+    - AMZN
+    - GOOGL
+    - META
+    - JNJ
+    - JPM
+    - WMT
+    - XOM
+  exclude:
+    - ""
+  asset_type:
+    - equity
