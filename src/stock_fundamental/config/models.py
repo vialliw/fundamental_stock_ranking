@@ -1,0 +1,111 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field, field_validator
+
+
+class WinsorizePercentiles(BaseModel):
+    lower: float = 0.05
+    upper: float = 0.95
+
+    @field_validator("lower", "upper")
+    @classmethod
+    def _frac(cls, v: float) -> float:
+        if not 0.0 <= v <= 1.0:
+            raise ValueError("winsorize percentile must be in [0,1]")
+        return v
+
+
+class SECRateLimitConfig(BaseModel):
+    requests_per_second: float = 5.0
+    max_retries: int = 5
+    backoff_seconds: float = 1.0
+
+
+class SECConfig(BaseModel):
+    base_url: str = "https://data.sec.gov"
+    archives_url: str = "https://www.sec.gov/Archives"
+    user_agent: str = Field(..., min_length=1)
+    timeout_seconds: float = 30.0
+    rate_limit: SECRateLimitConfig
+
+
+class StorageConfig(BaseModel):
+    database: Path
+    raw_directory: Path
+    parquet_directory: Path
+    output_directory: Path
+
+
+class AnalysisConfig(BaseModel):
+    currency: str = "USD"
+    annual_periods: int = 5
+    quarterly_periods: int = 12
+
+
+class RankingBaseConfig(BaseModel):
+    winsorize_percentiles: WinsorizePercentiles
+    missing_factor_policy: Literal["neutral", "exclude_factor", "penalize", "strict"] = "neutral"
+    normalization: str = "cross_sectional_percentile"
+
+
+class AppConfig(BaseModel):
+    sec: SECConfig
+    storage: StorageConfig
+    analysis: AnalysisConfig
+    ranking: RankingBaseConfig
+
+
+class UniverseConfig(BaseModel):
+    name: str
+    tickers: list[str] = Field(..., min_length=1)
+    exclude: list[str] = Field(default_factory=list)
+    asset_type: list[str] = Field(default_factory=lambda: ["equity"])
+
+    @field_validator("tickers")
+    @classmethod
+    def _upper(cls, v: list[str]) -> list[str]:
+        return [t.strip().upper() for t in v]
+
+
+class FactorConfig(BaseModel):
+    name: str = Field(..., min_length=1)
+
+
+class GroupConfig(BaseModel):
+    weight: float = Field(..., ge=0.0, le=1.0)
+    factors: list[FactorConfig] = Field(..., min_length=1)
+
+    @field_validator("weight")
+    @classmethod
+    def _weight(cls, v: float) -> float:
+        return round(v, 4)
+
+
+class RankingFullConfig(RankingBaseConfig):
+    groups: dict[str, GroupConfig]
+    inverse_factors: list[str] = Field(default_factory=list)
+
+    @field_validator("groups")
+    @classmethod
+    def _sum_weights(cls, groups: dict[str, GroupConfig]) -> dict[str, GroupConfig]:
+        total = sum(g.weight for g in groups.values())
+        if not (0.999 <= total <= 1.001):
+            raise ValueError(f"group weights must sum to 1.0, got {total}")
+        return groups
+
+    def all_factor_names(self) -> list[str]:
+        names: list[str] = []
+        for group in self.groups.values():
+            names.extend(f.name for f in group.factors)
+        return names
+
+
+class XBRLConceptConfig(BaseModel):
+    concepts: list[str] = Field(..., min_length=1)
+
+
+class XBRLMapping(BaseModel):
+    metrics: dict[str, XBRLConceptConfig]
