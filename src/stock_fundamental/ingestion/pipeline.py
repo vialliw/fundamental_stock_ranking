@@ -54,6 +54,24 @@ def _ingest_ticker(
         else:
             submissions = store.read("submissions", cik)
 
+        name = submissions.get("name", "").upper()
+        sic = str(submissions.get("sic", "") or "")
+        if (
+            not sic
+            or sic == "0000"
+            or "ETF" in name
+            or "EXCHANGE TRADED FUND" in name
+            or "ETN" in name
+            or "SPDR" in name
+        ):
+            duration = round(time.monotonic() - start, 2)
+            logger.info(
+                "Skipping %s (non-operating/ETF)",
+                ticker,
+                extra={"ticker": ticker, "reason": "non-operating/ETF"},
+            )
+            return IngestionResult(ticker, cik, "SKIPPED", duration, "non-operating/ETF")
+
         if not store.exists("companyfacts", cik) or force:
             facts = client.get_companyfacts(cik)
             validate_companyfacts(facts, cik)
