@@ -43,6 +43,7 @@ class AnalysisConfig(BaseModel):
     currency: str = "USD"
     annual_periods: int = 5
     quarterly_periods: int = 12
+    min_historical_years: int = 5
 
 
 class RankingBaseConfig(BaseModel):
@@ -51,11 +52,17 @@ class RankingBaseConfig(BaseModel):
     normalization: str = "cross_sectional_percentile"
 
 
+class LLMPackConfig(BaseModel):
+    max_companies: int = 25
+    include_all: bool = True
+
+
 class AppConfig(BaseModel):
     sec: SECConfig
     storage: StorageConfig
     analysis: AnalysisConfig
     ranking: RankingBaseConfig
+    llm_pack: LLMPackConfig = Field(default_factory=LLMPackConfig)
 
 
 class UniverseConfig(BaseModel):
@@ -105,6 +112,7 @@ class RankingFullConfig(RankingBaseConfig):
 
 class XBRLConceptConfig(BaseModel):
     concepts: list[str] = Field(..., min_length=1)
+    fallback_keywords: list[str] = Field(default_factory=list)
 
 
 class XBRLMapping(BaseModel):

@@ -1,7 +1,7 @@
 sec:
   base_url: "https://data.sec.gov"
   archives_url: "https://www.sec.gov/Archives"
-  user_agent: "StockFundamentalAnalyzer contact@example.com"
+  user_agent: "StockFundamentalAnalyzer vialliw@yahoo.com"
   timeout_seconds: 30
   rate_limit:
     requests_per_second: 5
@@ -18,6 +18,11 @@ analysis:
   currency: "USD"
   annual_periods: 5
   quarterly_periods: 12
+  min_historical_years: 5
+
+llm_pack:
+  max_companies: 25
+  include_all: True
 
 ranking:
   winsorize_percentiles:

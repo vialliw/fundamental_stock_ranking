@@ -35,10 +35,14 @@ class DuckDBManager:
                 company_name TEXT,
                 exchange TEXT,
                 sic TEXT,
+                sector TEXT,
+                industry TEXT,
                 active BOOLEAN DEFAULT TRUE
             )
             """
         )
+        self._con.execute("ALTER TABLE companies ADD COLUMN IF NOT EXISTS sector TEXT")
+        self._con.execute("ALTER TABLE companies ADD COLUMN IF NOT EXISTS industry TEXT")
 
         self._con.execute(
             """
@@ -105,6 +109,7 @@ class DuckDBManager:
             CREATE TABLE IF NOT EXISTS fundamental_metrics (
                 cik TEXT,
                 ticker TEXT,
+                analysis_date DATE,
                 available_date DATE,
                 period_end DATE,
                 period_type TEXT,
@@ -114,6 +119,7 @@ class DuckDBManager:
             )
             """
         )
+        self._con.execute("ALTER TABLE fundamental_metrics ADD COLUMN IF NOT EXISTS analysis_date DATE")
 
         self._con.execute(
             """
@@ -135,6 +141,8 @@ class DuckDBManager:
                 ticker TEXT,
                 company_name TEXT,
                 cik TEXT,
+                sector TEXT,
+                industry TEXT,
                 composite_score DOUBLE,
                 data_quality_score DOUBLE,
                 growth_score DOUBLE,
@@ -148,6 +156,8 @@ class DuckDBManager:
             )
             """
         )
+        self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS sector TEXT")
+        self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS industry TEXT")
 
         self._con.execute(
             """
@@ -163,13 +173,13 @@ class DuckDBManager:
             """
         )
 
-    def insert_company(self, ticker: str, cik: str, name: str, exchange: str | None, sic: str | None) -> None:
+    def insert_company(self, ticker: str, cik: str, name: str, exchange: str | None, sic: str | None, sector: str | None = None, industry: str | None = None) -> None:
         self._con.execute(
             """
-            INSERT OR REPLACE INTO companies (ticker, cik, company_name, exchange, sic, active)
-            VALUES (?, ?, ?, ?, ?, TRUE)
+            INSERT OR REPLACE INTO companies (ticker, cik, company_name, exchange, sic, sector, industry, active)
+            VALUES (?, ?, ?, ?, ?, ?, ?, TRUE)
             """,
-            [ticker, cik, name, exchange, sic],
+            [ticker, cik, name, exchange, sic, sector, industry],
         )
 
     def insert_filings(self, cik: str, filings: list[dict[str, Any]]) -> None:

@@ -83,6 +83,8 @@ def store_ranking(
         "ticker",
         "company_name",
         "cik",
+        "sector",
+        "industry",
         "composite_score",
         "data_quality_score",
         "growth_score",
@@ -106,10 +108,14 @@ def store_ranking(
     db._con.execute(
         """
         INSERT INTO ranking_results
-        SELECT analysis_date, rank, ticker, company_name, cik, composite_score,
-               data_quality_score, growth_score, profitability_score, cash_generation_score,
-               balance_sheet_score, shareholder_quality_score, stability_score,
-               latest_filing_date, latest_fiscal_period
+            (analysis_date, rank, ticker, company_name, cik, sector, industry,
+             composite_score, data_quality_score, growth_score, profitability_score,
+             cash_generation_score, balance_sheet_score, shareholder_quality_score,
+             stability_score, latest_filing_date, latest_fiscal_period)
+        SELECT analysis_date, rank, ticker, company_name, cik, sector, industry,
+               composite_score, data_quality_score, growth_score, profitability_score,
+               cash_generation_score, balance_sheet_score, shareholder_quality_score,
+               stability_score, latest_filing_date, latest_fiscal_period
         FROM ranking_df
         """
     )

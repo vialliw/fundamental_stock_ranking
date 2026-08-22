@@ -113,18 +113,22 @@ def _cmd_export(args: argparse.Namespace) -> int:
     app = load_app_config()
     db = DuckDBManager(app.storage.database)
     exporter = RankingExporter(db, app.storage.output_directory)
-    # Default to the most recent ranking run
-    latest = db.query_df("SELECT MAX(analysis_date) as latest FROM ranking_results").iloc[0]["latest"]
-    if not latest:
-        print("export: no ranking results; run rank first")
-        db.close()
-        return 1
-    if hasattr(latest, "strftime"):
-        latest_str = latest.strftime("%Y-%m-%d")
+    if args.date:
+        export_date = datetime.strptime(args.date, "%Y-%m-%d").date()
     else:
-        latest_str = str(latest)[:10]
-    exporter.export_all(latest_str)
-    print(f"export: ranking for {latest_str} exported to {app.storage.output_directory}")
+        # Default to the most recent ranking run
+        latest = db.query_df("SELECT MAX(analysis_date) as latest FROM ranking_results").iloc[0]["latest"]
+        if not latest:
+            print("export: no ranking results; run rank first")
+            db.close()
+            return 1
+        export_date = latest
+    if hasattr(export_date, "strftime"):
+        date_str = export_date.strftime("%Y-%m-%d")
+    else:
+        date_str = str(export_date)[:10]
+    exporter.export_all(date_str)
+    print(f"export: ranking for {date_str} exported to {app.storage.output_directory}")
     db.close()
     return 0
 
@@ -187,7 +191,8 @@ def build_parser() -> argparse.ArgumentParser:
     rank = sub.add_parser("rank", help="Calculate ranking")
     rank.add_argument("--date", type=str, default=None, help="Historical ranking as YYYY-MM-DD")
 
-    sub.add_parser("export", help="Export latest ranking")
+    export = sub.add_parser("export", help="Export ranking for a date")
+    export.add_argument("--date", type=str, default=None, help="Export historical ranking as YYYY-MM-DD (default: latest)")
     sub.add_parser("pipeline", help="Run validate->ingest->normalize->metrics->rank->export")
 
     return parser

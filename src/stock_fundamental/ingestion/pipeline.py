@@ -73,6 +73,8 @@ def _ingest_ticker(
             company.company_name,
             company.exchange,
             company.sic,
+            company.sector,
+            company.industry,
         )
         filings = parse_recent_filings(cik, submissions)
         db.insert_filings(cik, filings)

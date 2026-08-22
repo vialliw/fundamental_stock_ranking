@@ -1,0 +1,149 @@
+ranges:
+  - start: "0100"
+    end: "0999"
+    sector: Agriculture
+  - start: "1000"
+    end: "1499"
+    sector: Mining
+  - start: "1500"
+    end: "1799"
+    sector: Construction
+  - start: "1800"
+    end: "1999"
+    sector: Not Classified
+  - start: "2000"
+    end: "2199"
+    sector: Food & Tobacco
+  - start: "2200"
+    end: "2299"
+    sector: Textile Mill Products
+  - start: "2300"
+    end: "2399"
+    sector: Apparel
+  - start: "2400"
+    end: "2499"
+    sector: Lumber & Wood
+  - start: "2500"
+    end: "2599"
+    sector: Furniture
+  - start: "2600"
+    end: "2669"
+    sector: Paper
+  - start: "2670"
+    end: "2699"
+    sector: Printing & Publishing
+  - start: "2700"
+    end: "2799"
+    sector: Chemicals
+  - start: "2800"
+    end: "2829"
+    sector: Chemicals
+  - start: "2830"
+    end: "2839"
+    sector: Pharmaceuticals
+  - start: "2840"
+    end: "2899"
+    sector: Chemicals
+  - start: "2900"
+    end: "2999"
+    sector: Energy / Petroleum
+  - start: "3000"
+    end: "3299"
+    sector: Rubber & Plastics
+  - start: "3300"
+    end: "3399"
+    sector: Primary Metal
+  - start: "3400"
+    end: "3499"
+    sector: Fabricated Metal
+  - start: "3500"
+    end: "3599"
+    sector: Technology / Hardware
+  - start: "3600"
+    end: "3699"
+    sector: Technology / Electronics
+  - start: "3700"
+    end: "3799"
+    sector: Transportation Equipment
+  - start: "3800"
+    end: "3879"
+    sector: Measurement Instruments
+  - start: "3880"
+    end: "3999"
+    sector: Manufacturing
+  - start: "4000"
+    end: "4999"
+    sector: Transportation / Utilities
+  - start: "5000"
+    end: "5199"
+    sector: Wholesale
+  - start: "5200"
+    end: "5999"
+    sector: Retail
+  - start: "6000"
+    end: "6099"
+    sector: Depository Institutions
+  - start: "6100"
+    end: "6199"
+    sector: Non-Depository Institutions
+  - start: "6200"
+    end: "6299"
+    sector: Security & Commodity Brokers
+  - start: "6300"
+    end: "6419"
+    sector: Insurance
+  - start: "6500"
+    end: "6599"
+    sector: Real Estate
+  - start: "6600"
+    end: "6699"
+    sector: Holding & Investment Offices
+  - start: "6700"
+    end: "6799"
+    sector: Other Investment
+  - start: "7000"
+    end: "7369"
+    sector: Services
+  - start: "7370"
+    end: "7379"
+    sector: Technology / Software & Services
+  - start: "7380"
+    end: "7999"
+    sector: Services
+  - start: "8000"
+    end: "8999"
+    sector: Services
+  - start: "9000"
+    end: "9999"
+    sector: Public Administration
+
+industries:
+  "0100": "Agricultural Production—Crops"
+  "0111": "Wheat"
+  "0200": "Agricultural Production—Livestock"
+  "1300": "Oil & Gas Extraction"
+  "1311": "Crude Petroleum & Natural Gas"
+  "1381": "Drilling Oil & Gas Wells"
+  "1382": "Oil & Gas Field Exploration"
+  "1389": "Oil & Gas Field Services"
+  "2911": "Petroleum Refining"
+  "2834": "Pharmaceutical Preparations"
+  "3571": "Electronic Computers"
+  "3572": "Computer Storage Devices"
+  "3575": "Computer Terminals"
+  "3576": "Computer Communications Equipment"
+  "3577": "Computer Peripheral Equipment, Not Elsewhere Classified"
+  "3674": "Semiconductors & Related Devices"
+  "5961": "Catalog & Mail-Order Houses"
+  "6021": "National Commercial Banks"
+  "6022": "State Commercial Banks"
+  "6029": "Commercial Banks, Not Elsewhere Classified"
+  "5331": "Variety Stores"
+  "5411": "Grocery Stores"
+  "7370": "Services—Computer Programming, Data Processing, Etc."
+  "7371": "Computer Programming Services"
+  "7372": "Prepackaged Software"
+  "7373": "Computer Integrated Systems Design"
+  "7374": "Computer Processing & Data Preparation"
+  "7375": "Information Retrieval Services"
+  "7379": "Computer Related Services, Not Elsewhere Classified"

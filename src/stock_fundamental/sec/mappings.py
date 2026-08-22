@@ -4,6 +4,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any
 
+from ..fundamentals.sector import SectorClassifier
 from .client import SECClient
 
 logger = logging.getLogger(__name__)
@@ -16,6 +17,8 @@ class Company:
     company_name: str
     exchange: str | None
     sic: str | None
+    sector: str | None = None
+    industry: str | None = None
 
 
 class TickerResolver:
@@ -75,10 +78,15 @@ class TickerResolver:
         exchange = exchanges[0] if isinstance(exchanges, list) and exchanges else None
         sic = str(submissions.get("sic", "")) or None
 
+        classifier = SectorClassifier()
+        sector, industry = classifier.classify(sic)
+
         return Company(
             ticker=upper,
             cik=cik,
             company_name=company_name,
             exchange=exchange,
             sic=sic,
+            sector=sector,
+            industry=industry,
         )

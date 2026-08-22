@@ -5,37 +5,95 @@ metrics:
       - us-gaap:Revenues
       - us-gaap:SalesRevenueNet
       - us-gaap:RevenueFromContractWithCustomerIncludingAssessedTax
+      - us-gaap:RevenuesNet
+      - us-gaap:RevenueFromContractWithCustomerExcludingAssessedTaxAfterTax
+      - us-gaap:SalesRevenueServicesNet
+    fallback_keywords:
+      - Revenue
+      - Revenues
+      - Sales
 
   gross_profit:
     concepts:
       - us-gaap:GrossProfit
       - us-gaap:GrossProfitLoss
+      - us-gaap:GrossProfitTotal
+      - us-gaap:GrossProfitLossTotal
+    fallback_keywords:
+      - GrossProfit
+      - GrossProfitLoss
 
   operating_income:
     concepts:
       - us-gaap:OperatingIncomeLoss
       - us-gaap:OperatingProfitLoss
+      - us-gaap:IncomeLossFromContinuingOperationsBeforeIncomeTaxes
+      - us-gaap:IncomeLossFromContinuingOperationsBeforeIncomeTaxesAndExtraordinaryItems
+      - us-gaap:OperatingIncome
+    fallback_keywords:
+      - OperatingIncome
+      - OperatingProfit
+      - IncomeLossFromContinuingOperationsBeforeIncomeTax
 
   net_income:
     concepts:
       - us-gaap:NetIncomeLoss
       - us-gaap:ProfitLoss
       - us-gaap:IncomeLossFromContinuingOperations
+      - us-gaap:NetIncomeLossAvailableToCommonStockholdersBasic
+    fallback_keywords:
+      - NetIncome
+      - ProfitLoss
+
+  income_tax:
+    concepts:
+      - us-gaap:IncomeTaxExpenseBenefit
+      - us-gaap:IncomeTaxesPaid
+    fallback_keywords:
+      - IncomeTaxExpense
+      - IncomeTaxesPaid
+
+  income_before_tax:
+    concepts:
+      - us-gaap:IncomeLossFromContinuingOperationsBeforeIncomeTaxes
+      - us-gaap:IncomeLossFromContinuingOperationsBeforeIncomeTaxesAndExtraordinaryItems
+      - us-gaap:IncomeLossBeforeIncomeTaxExpenseBenefit
+    fallback_keywords:
+      - IncomeBeforeTax
+      - IncomeLossFromContinuingOperationsBeforeIncomeTax
+
+  depreciation_amortization:
+    concepts:
+      - us-gaap:DepreciationDepletionAndAmortization
+      - us-gaap:DepreciationAndAmortization
+      - us-gaap:Depreciation
+      - us-gaap:Amortization
+    fallback_keywords:
+      - Depreciation
+      - Amortization
+      - Depletion
 
   eps_diluted:
     concepts:
       - us-gaap:EarningsPerShareDiluted
       - us-gaap:EarningsPerShareBasicAndDiluted
+    fallback_keywords:
+      - EarningsPerShareDiluted
 
   total_assets:
     concepts:
       - us-gaap:Assets
       - us-gaap:AssetsNet
+    fallback_keywords:
+      - Assets
 
   equity:
     concepts:
       - us-gaap:StockholdersEquity
       - us-gaap:StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest
+    fallback_keywords:
+      - StockholdersEquity
+      - ShareholdersEquity
 
   total_debt:
     concepts:
@@ -43,36 +101,76 @@ metrics:
       - us-gaap:LongTermDebtAndCapitalLeaseObligations
       - us-gaap:ShortTermBorrowings
       - us-gaap:DebtCurrent
+      - us-gaap:DebtNoncurrent
+      - us-gaap:LongTermDebtNoncurrent
+      - us-gaap:LongTermBorrowings
+      - us-gaap:ShortTermBorrowings
+    fallback_keywords:
+      - Debt
+      - Borrowings
 
   cash:
     concepts:
       - us-gaap:CashAndCashEquivalentsAtCarryingValue
       - us-gaap:CashCashEquivalentsAndShortTermInvestments
       - us-gaap:CashAndDueFromBanks
+    fallback_keywords:
+      - CashAndCashEquivalents
+      - Cash
 
   operating_cash_flow:
     concepts:
       - us-gaap:NetCashProvidedByUsedInOperatingActivities
+    fallback_keywords:
+      - NetCashProvidedByUsedInOperating
+      - CashProvidedByUsedInOperating
 
   capital_expenditure:
     concepts:
       - us-gaap:PaymentsToAcquirePropertyPlantAndEquipment
       - us-gaap:CapitalExpenditures
       - us-gaap:PaymentsToAcquireProductiveAssets
+      - us-gaap:PaymentsForProceedsFromPropertyPlantAndEquipment
+      - us-gaap:PaymentsForPropertyPlantAndEquipment
+    fallback_keywords:
+      - PaymentsToAcquireProperty
+      - PaymentsForPropertyPlant
+      - PaymentsForProceedsFromProperty
+      - CapitalExpenditures
+      - PaymentsToAcquireProductive
 
   diluted_shares:
     concepts:
       - us-gaap:WeightedAverageNumberOfDilutedSharesOutstanding
       - us-gaap:WeightedAverageNumberOfShareOutstanding
+      - us-gaap:EarningsPerShareDilutedAndBasic
+      - us-gaap:CommonStockSharesOutstanding
+    fallback_keywords:
+      - WeightedAverageNumberOfDiluted
+      - WeightedAverageNumberOfShare
+      - CommonStockShares
 
   current_assets:
     concepts:
       - us-gaap:AssetsCurrent
+      - us-gaap:CurrentAssets
+      - us-gaap:CurrentAssetsNet
+    fallback_keywords:
+      - AssetsCurrent
+      - CurrentAssets
 
   current_liabilities:
     concepts:
       - us-gaap:LiabilitiesCurrent
+      - us-gaap:CurrentLiabilities
+      - us-gaap:LiabilitiesAndStockholdersEquityCurrent
+    fallback_keywords:
+      - LiabilitiesCurrent
+      - CurrentLiabilities
 
   ebitda:
     concepts:
       - us-gaap:NetIncomeLoss
+    fallback_keywords:
+      - EBITDA
+      - EarningsBeforeInterestTaxesDepreciation

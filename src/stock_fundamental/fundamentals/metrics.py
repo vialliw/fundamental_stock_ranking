@@ -21,6 +21,38 @@ def _to_float(value: Any) -> float:
         return np.nan
 
 
+def _consistency_score(values: list[float]) -> float:
+    """Return 0-100 score from coefficient of variation. Higher = more stable."""
+    s = pd.Series(values, dtype=float).dropna()
+    if len(s) < 3:
+        return np.nan
+    mean = s.mean()
+    std = s.std(ddof=0)
+    if pd.isna(mean) or pd.isna(std):
+        return np.nan
+    if mean == 0:
+        return np.nan
+    cv = std / abs(mean)
+    return max(0.0, 100.0 * (1 - cv))
+
+
+def _growth_consistency(values: list[float]) -> float:
+    """Return 0-100 score from consistency of year-over-year growth."""
+    s = pd.Series(values, dtype=float).dropna()
+    if len(s) < 4:
+        return np.nan
+    growth = [(s.iloc[i] / s.iloc[i - 1]) - 1 for i in range(1, len(s)) if s.iloc[i - 1] > 0 and s.iloc[i - 1] != 0]
+    if len(growth) < 3:
+        return np.nan
+    gs = pd.Series(growth)
+    mean = gs.mean()
+    std = gs.std(ddof=0)
+    if mean == 0:
+        return np.nan
+    cv = std / abs(mean)
+    return max(0.0, 100.0 * (1 - cv))
+
+
 class MetricsEngine:
     def __init__(
         self,
@@ -77,6 +109,9 @@ class MetricsEngine:
             prev_rows = grp[grp["fy"] == max_fy - 1]
             prev = prev_rows.iloc[0] if not prev_rows.empty else None
 
+            historical_years = int(grp["fy"].nunique())
+            min_hist = self.app.analysis.min_historical_years
+
             def get(row: pd.Series | None, col: str) -> float:
                 if row is None:
                     return np.nan
@@ -99,6 +134,9 @@ class MetricsEngine:
             diluted_shares_prev = get(prev, "diluted_shares")
             current_assets = get(cur, "current_assets")
             current_liabilities = get(cur, "current_liabilities")
+            income_tax = get(cur, "income_tax")
+            income_before_tax = get(cur, "income_before_tax")
+            depreciation_amortization = get(cur, "depreciation_amortization")
 
             # Free cash flow: if CapEx is negative (cash outflow), add it to OCF
             if pd.notna(capex):
@@ -118,8 +156,22 @@ class MetricsEngine:
             roa = net_income / total_assets if pd.notna(net_income) and pd.notna(total_assets) and total_assets else np.nan
             roe = net_income / equity if pd.notna(net_income) and pd.notna(equity) and equity else np.nan
 
-            # ROIC: NOPAT = OperatingIncome * (1 - effective_tax_rate); use 21% placeholder
-            tax_rate = 0.21
+            # Effective tax rate: data-driven if available, otherwise 21% placeholder
+            if (
+                pd.notna(income_tax)
+                and pd.notna(income_before_tax)
+                and income_before_tax > 0
+                and income_tax >= 0
+            ):
+                effective_tax_rate = income_tax / income_before_tax
+                if 0.0 < effective_tax_rate < 1.0:
+                    tax_rate = effective_tax_rate
+                else:
+                    tax_rate = 0.21
+            else:
+                tax_rate = 0.21
+
+            # ROIC: NOPAT = OperatingIncome * (1 - effective_tax_rate)
             invested_capital = (total_debt + equity - cash) if pd.notna(total_debt) and pd.notna(equity) and pd.notna(cash) else np.nan
             nopat = operating_income * (1 - tax_rate) if pd.notna(operating_income) else np.nan
             roic = nopat / invested_capital if pd.notna(nopat) and pd.notna(invested_capital) and invested_capital else np.nan
@@ -129,24 +181,68 @@ class MetricsEngine:
             debt_to_equity = total_debt / equity if pd.notna(total_debt) and pd.notna(equity) and equity else np.nan
             current_ratio = current_assets / current_liabilities if pd.notna(current_assets) and pd.notna(current_liabilities) and current_liabilities else np.nan
 
-            # EBITDA proxy: operating income (documented limitation)
-            ebitda = operating_income if pd.notna(operating_income) and operating_income else np.nan
+            # EBITDA: operating income + D&A when available; otherwise operating income alone
+            if pd.notna(operating_income) and pd.notna(depreciation_amortization):
+                ebitda = operating_income + depreciation_amortization
+            else:
+                ebitda = operating_income if pd.notna(operating_income) else np.nan
             net_debt_to_ebitda = net_debt / ebitda if pd.notna(net_debt) and pd.notna(ebitda) and ebitda else np.nan
 
             # Growth
             revenue_growth = revenue / revenue_prev - 1 if pd.notna(revenue) and pd.notna(revenue_prev) and revenue_prev else np.nan
             eps_growth = eps / eps_prev - 1 if pd.notna(eps) and pd.notna(eps_prev) and eps_prev and eps > 0 and eps_prev > 0 else np.nan
             fcf_growth = np.nan
-            revenue_cagr = revenue_growth  # V1 simplification when only one prior year
+
+            # CAGR over min_historical_years if available; otherwise use the longest span
+            target_fy = max_fy - min_hist
+            target_rows = grp[grp["fy"] == target_fy]
+            if not target_rows.empty:
+                revenue_ago = _to_float(target_rows.iloc[-1]["revenue"])
+                cagr_years = min_hist
+            else:
+                min_fy = int(grp["fy"].min())
+                min_rows = grp[grp["fy"] == min_fy]
+                revenue_ago = _to_float(min_rows.iloc[-1]["revenue"]) if not min_rows.empty else np.nan
+                cagr_years = max_fy - min_fy
+
+            if (
+                pd.notna(revenue)
+                and pd.notna(revenue_ago)
+                and revenue_ago > 0
+                and cagr_years > 0
+            ):
+                revenue_cagr = (revenue / revenue_ago) ** (1 / cagr_years) - 1
+            else:
+                revenue_cagr = np.nan
 
             fcf_margin = fcf / revenue if pd.notna(fcf) and pd.notna(revenue) and revenue else np.nan
             ocf_to_net_income = ocf / net_income if pd.notna(ocf) and pd.notna(net_income) and net_income else np.nan
             share_dilution = diluted_shares / diluted_shares_prev - 1 if pd.notna(diluted_shares) and pd.notna(diluted_shares_prev) and diluted_shares_prev else np.nan
 
-            # Stability (placeholder: more years needed for a robust estimate)
-            revenue_growth_consistency = np.nan
-            operating_margin_stability = np.nan
-            fcf_consistency = np.nan
+            # Multi-year stability using all available annual data
+            yearly_revenue: list[float] = []
+            yearly_op_margin: list[float] = []
+            yearly_fcf_margin: list[float] = []
+            for fy_val in sorted(grp["fy"].unique()):
+                fy_row = grp[grp["fy"] == fy_val].iloc[-1]
+                fy_rev = _to_float(fy_row.get("revenue"))
+                fy_op = _to_float(fy_row.get("operating_income"))
+                fy_ocf = _to_float(fy_row.get("operating_cash_flow"))
+                fy_capex = _to_float(fy_row.get("capital_expenditure"))
+                if pd.notna(fy_rev) and fy_rev > 0:
+                    yearly_revenue.append(fy_rev)
+                    if pd.notna(fy_op):
+                        yearly_op_margin.append(fy_op / fy_rev)
+                    if pd.notna(fy_ocf):
+                        if pd.notna(fy_capex):
+                            fy_fcf = fy_ocf + fy_capex if fy_capex < 0 else fy_ocf - fy_capex
+                        else:
+                            fy_fcf = fy_ocf
+                        yearly_fcf_margin.append(fy_fcf / fy_rev)
+
+            revenue_growth_consistency = _growth_consistency(yearly_revenue)
+            operating_margin_stability = _consistency_score(yearly_op_margin)
+            fcf_consistency = _consistency_score(yearly_fcf_margin)
 
             # Latest available date
             cik_facts = self.facts[self.facts["cik"] == cik]
@@ -158,6 +254,7 @@ class MetricsEngine:
                     "cik": cik,
                     "ticker": ticker,
                     "company_name": "",  # filled later
+                    "historical_years": historical_years,
                     "revenue": revenue,
                     "revenue_growth": revenue_growth,
                     "revenue_cagr": revenue_cagr,
@@ -189,8 +286,8 @@ class MetricsEngine:
             )
 
         metrics = pd.DataFrame(rows)
-        # Fetch company names
-        companies = self.db.query_df("SELECT cik, company_name FROM companies")
+        # Fetch company names and sector/industry labels
+        companies = self.db.query_df("SELECT cik, company_name, sector, industry FROM companies")
         if not companies.empty:
             metrics = metrics.merge(companies, on="cik", how="left", suffixes=("", "_comp"))
             if "company_name_comp" in metrics.columns and "company_name" in metrics.columns:
@@ -200,14 +297,25 @@ class MetricsEngine:
                     .fillna(metrics["company_name_comp"])
                 )
                 metrics = metrics.drop(columns=["company_name_comp"])
+            if "sector" not in metrics.columns:
+                metrics["sector"] = "Unknown"
+            if "industry" not in metrics.columns:
+                metrics["industry"] = "Unknown"
 
-        # Data quality: percentage of ranking factors with non-missing values
+        # Data quality: percentage of ranking factors with non-missing values,
+        # then adjusted downward for shorter-than-desired histories
         ranking = load_ranking_config()
         all_factors = set(ranking.all_factor_names())
         present = [c for c in metrics.columns if c in all_factors]
         metrics["data_quality_score"] = (
             100.0 * metrics[present].notna().sum(axis=1) / len(present)
         )
+        min_hist = self.app.analysis.min_historical_years
+        if "historical_years" in metrics.columns:
+            history_factor = (
+                metrics["historical_years"].clip(upper=min_hist) / min_hist
+            )
+            metrics["data_quality_score"] = metrics["data_quality_score"] * history_factor
 
         return metrics
 
@@ -218,7 +326,7 @@ class MetricsEngine:
         rows: list[dict[str, Any]] = []
         for _, row in metrics.iterrows():
             for col in row.index:
-                if col in ["cik", "ticker", "company_name", "available_date", "latest_fiscal_period", "latest_filing_date", "data_quality_score"]:
+                if col in ["cik", "ticker", "company_name", "available_date", "latest_fiscal_period", "latest_filing_date", "data_quality_score", "sector", "industry"]:
                     continue
                 val = _to_float(row[col])
                 if pd.notna(val):
@@ -226,6 +334,7 @@ class MetricsEngine:
                         {
                             "cik": row["cik"],
                             "ticker": row["ticker"],
+                            "analysis_date": today,
                             "available_date": row["available_date"],
                             "period_end": row["available_date"],
                             "period_type": "annual",
@@ -234,14 +343,15 @@ class MetricsEngine:
                             "source_accn": None,
                         }
                     )
-        self.db._con.execute("DELETE FROM fundamental_metrics WHERE TRUE")
+        self.db._con.execute("DELETE FROM fundamental_metrics WHERE analysis_date = ?", [today])
         if rows:
             df = pd.DataFrame(rows)
             self.db._con.register("metrics_df", df)
             self.db._con.execute(
                 """
                 INSERT INTO fundamental_metrics
-                SELECT cik, ticker, available_date, period_end, period_type, metric_name, metric_value, source_accn
+                    (cik, ticker, analysis_date, available_date, period_end, period_type, metric_name, metric_value, source_accn)
+                SELECT cik, ticker, analysis_date, available_date, period_end, period_type, metric_name, metric_value, source_accn
                 FROM metrics_df
                 """
             )
