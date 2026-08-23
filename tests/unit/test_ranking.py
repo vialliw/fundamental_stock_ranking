@@ -75,6 +75,41 @@ def test_winsorize_with_object_dtype():
     assert out.isna().all()
 
 
+def test_score_universe_derived_columns():
+    df = pd.DataFrame(
+        {
+            "cik": ["1", "2", "3"],
+            "ticker": ["A", "B", "C"],
+            "company_name": ["A Co", "B Co", "C Co"],
+            "revenue_growth": [0.30, 0.20, 0.10],
+            "gross_margin": [0.50, 0.40, 0.30],
+            "data_quality_score": [90.0, 30.0, 80.0],
+            "sector": ["Tech", "Tech", "Health"],
+            "industry": ["Software", "Software", "Pharma"],
+            "latest_filing_date": [date(2025, 10, 31)] * 3,
+            "latest_fiscal_period": ["FY2025"] * 3,
+        }
+    )
+    cfg = load_ranking_config()
+    results = score_universe(df, cfg, date(2026, 1, 1))
+
+    assert "fundamental_percentile" in results.columns
+    assert "confidence_adjusted_score" in results.columns
+    assert "investment_status" in results.columns
+    assert "sector_rank" in results.columns
+    assert "industry_rank" in results.columns
+    assert "best_in_industry" in results.columns
+
+    top = results.iloc[0]
+    assert top["fundamental_percentile"] == 100.0
+    assert top["investment_status"] == "NORMAL"
+    assert top["best_in_industry"] == True
+
+    low_dq = results[results["ticker"] == "B"].iloc[0]
+    assert low_dq["investment_status"] == "INSUFFICIENT_DATA"
+    assert low_dq["confidence_adjusted_score"] < low_dq["composite_score"]
+
+
 def test_winsorize_with_inf():
     import numpy as np
     from stock_fundamental.ranking.scorer import _winsorize

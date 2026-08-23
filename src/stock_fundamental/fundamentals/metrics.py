@@ -300,10 +300,25 @@ class MetricsEngine:
             operating_margin_stability = _consistency_score(yearly_op_margin)
             fcf_consistency = _consistency_score(yearly_fcf_margin)
 
-            # Latest available date
+            # Latest available date and fiscal-period label
             cik_facts = self.facts[self.facts["cik"] == cik]
             latest_filing = cik_facts["available_date"].max()
-            latest_fiscal_period = str(cur.get("fp", "")) if "fp" in cur.index else None
+
+            if use_ttm:
+                period_facts = cik_facts[cik_facts.get("fp", "") != "FY"]
+                if not period_facts.empty:
+                    max_end = period_facts["end_date"].max()
+                    rows = period_facts[period_facts["end_date"] == max_end]
+                    if not rows.empty:
+                        fp = str(rows.iloc[0].get("fp", "")) if pd.notna(rows.iloc[0].get("fp")) else ""
+                        fy = int(rows.iloc[0]["fy"]) if pd.notna(rows.iloc[0].get("fy")) else max_fy
+                        latest_fiscal_period = f"TTM {fp} FY{fy}" if fp else f"TTM FY{max_fy}"
+                    else:
+                        latest_fiscal_period = f"TTM FY{max_fy}"
+                else:
+                    latest_fiscal_period = f"TTM FY{max_fy}"
+            else:
+                latest_fiscal_period = f"FY{max_fy}"
 
             rows.append(
                 {

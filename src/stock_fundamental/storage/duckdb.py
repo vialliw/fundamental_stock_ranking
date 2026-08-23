@@ -158,6 +158,14 @@ class DuckDBManager:
         )
         self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS sector TEXT")
         self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS industry TEXT")
+        self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS fundamental_percentile DOUBLE")
+        self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS confidence_adjusted_score DOUBLE")
+        self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS investment_status TEXT")
+        self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS sector_rank INTEGER")
+        self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS industry_rank INTEGER")
+        self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS sector_count INTEGER")
+        self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS industry_count INTEGER")
+        self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS best_in_industry BOOLEAN")
 
         self._con.execute(
             """
