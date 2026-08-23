@@ -1,6 +1,7 @@
 universe:
   name: "US Fundamental Ranking Sample"
   tickers:
+    - AK47
     - A
     - AAL
     - AAON
@@ -1221,6 +1222,6 @@ universe:
     - ZTS
     - ZYME
   exclude:
-    - ""
+    - AK47
   asset_type:
     - equity
