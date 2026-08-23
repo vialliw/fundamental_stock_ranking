@@ -38,6 +38,8 @@ class CloudStorageConfig(BaseModel):
     bucket: str = ""
     remote_path: str = "fundamental_stock_ranking"
     endpoint: str = ""
+    sync_database: bool = True
+    sync_output: bool = True
 
 
 class StorageConfig(BaseModel):

@@ -9,18 +9,20 @@ sec:
     backoff_seconds: 1
 
 storage:
-  database: "C:/Intel/parquet/Fundamental_stock_ranking/fundamentals.duckdb"
-  raw_directory: "C:/Intel/parquet/Fundamental_stock_ranking/raw"
-  parquet_directory: "C:/Intel/parquet/Fundamental_stock_ranking/normalized"
-  output_directory: "C:/Intel/parquet/Fundamental_stock_ranking/output"
-  companyfacts_mode: "temporary"   # temporary | keep | r2
-  submissions_mode: "keep"         # temporary | keep | r2
+  database: "data/fundamentals.duckdb"
+  raw_directory: "data/raw"
+  parquet_directory: "data/normalized"
+  output_directory: "data/output"
+  companyfacts_mode: "r2"        # temporary | keep | r2
+  submissions_mode: "r2"         # temporary | keep | r2
   cloud:
-    enabled: false
+    enabled: true
     provider: r2
-    bucket: ""
+    bucket: "fundamentalstockrankingbucket"
     remote_path: fundamental_stock_ranking
-    endpoint: ""
+    endpoint: "https://5d384c4d367054d44231731eaa68eaaa.r2.cloudflarestorage.com"
+    sync_database: true
+    sync_output: true
 
 analysis:
   currency: "USD"

@@ -15,7 +15,14 @@ from .config.loader import (
 )
 from .fundamentals.metrics import MetricsEngine
 from .fundamentals.normalize import normalize_company_facts, normalize_mapped_facts
-from .ingestion.cloud_sync import sync_facts
+from .ingestion.cloud_sync import (
+    pull_database,
+    pull_mappings,
+    push_database,
+    push_mappings,
+    push_output,
+    sync_facts,
+)
 from .ingestion.pipeline import ingest_tickers
 from .ingestion.raw_store import RawStore
 from .logging_config import setup_logging
@@ -142,11 +149,14 @@ def _cmd_pipeline(args: argparse.Namespace) -> int:
     raw_dir = Path(app.storage.raw_directory)
     store = RawStore(raw_dir)
 
-    # 0. Pull raw facts from R2/S3 before ingestion if configured
+    # 0. Pull raw facts, mappings, and database from R2/S3 before ingestion
     if app.storage.companyfacts_mode == "r2" and app.storage.cloud.enabled:
         sync_facts(raw_dir, app.storage.cloud, "companyfacts", "pull")
     if app.storage.submissions_mode == "r2" and app.storage.cloud.enabled:
         sync_facts(raw_dir, app.storage.cloud, "submissions", "pull")
+    if app.storage.cloud.enabled:
+        pull_mappings(raw_dir, app.storage.cloud)
+        pull_database(Path(app.storage.database), app.storage.cloud)
 
     # 1. ingest
     tickers = load_universe_config().effective_tickers
@@ -219,6 +229,13 @@ def _cmd_pipeline(args: argparse.Namespace) -> int:
             store.delete("submissions", cik)
 
     db.close()
+
+    # 8. Push database, mappings, and outputs to R2/S3
+    if app.storage.cloud.enabled:
+        push_database(Path(app.storage.database), app.storage.cloud)
+        push_mappings(raw_dir, app.storage.cloud)
+        push_output(Path(app.storage.output_directory), app.storage.cloud)
+
     print(f"pipeline: completed for {analysis_date}")
     return 0
 

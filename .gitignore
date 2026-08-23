@@ -40,6 +40,11 @@ ENV/
 # DuckDB / local data
 *.duckdb
 *.duckdb.wal
+*.duckdb.compact
 
 # Raw SEC data caches (keep project clean)
 data/
+raw/
+normalized/
+parquet/
+output/
