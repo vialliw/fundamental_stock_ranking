@@ -17,6 +17,46 @@ from .validation import validate_companyfacts, validate_submissions
 logger = logging.getLogger(__name__)
 
 
+def _latest_filing_date(submissions: dict[str, Any]) -> str | None:
+    """Return the latest 10-K or 10-Q filing date from a SEC submissions object."""
+    recent = submissions.get("recent", {})
+    forms = recent.get("form", [])
+    dates = recent.get("filingDate", [])
+    if not forms or not dates:
+        return None
+    target_forms = {"10-K", "10-Q"}
+    targets = [d for f, d in zip(forms, dates) if f in target_forms]
+    return max(targets) if targets else None
+
+
+def _latest_filed_companyfacts(companyfacts: dict[str, Any]) -> str | None:
+    """Return the latest 'filed' date across all units in a SEC companyfacts object."""
+    facts = companyfacts.get("facts", {})
+    filed_dates: list[str] = []
+    for taxonomy in facts.values():
+        for concept in taxonomy.values():
+            units = concept.get("units", {})
+            for unit_values in units.values():
+                for dp in unit_values:
+                    if "filed" in dp:
+                        filed_dates.append(dp["filed"])
+    return max(filed_dates) if filed_dates else None
+
+
+def _should_refresh_companyfacts(
+    submissions: dict[str, Any],
+    cached_facts: dict[str, Any] | None,
+    force: bool,
+) -> bool:
+    if force or cached_facts is None:
+        return True
+    latest_filing = _latest_filing_date(submissions)
+    latest_filed = _latest_filed_companyfacts(cached_facts)
+    if not latest_filing or not latest_filed:
+        return True
+    return latest_filing > latest_filed
+
+
 @dataclass
 class IngestionResult:
     ticker: str
@@ -39,20 +79,18 @@ def _ingest_ticker(
         company = resolver.resolve(ticker, force=force)
         cik = company.cik
 
-        if not store.exists("submissions", cik) or force:
-            submissions = client.get_submissions(cik)
-            validate_submissions(submissions, cik)
-            store.write(
-                "submissions",
-                cik,
-                submissions,
-                url=client._cik_url(cik, "submissions"),
-                http_status=200,
-                cik=cik,
-                ticker=ticker,
-            )
-        else:
-            submissions = store.read("submissions", cik)
+        # Always refresh submissions so we can detect new filings
+        submissions = client.get_submissions(cik)
+        validate_submissions(submissions, cik)
+        store.write(
+            "submissions",
+            cik,
+            submissions,
+            url=client._cik_url(cik, "submissions"),
+            http_status=200,
+            cik=cik,
+            ticker=ticker,
+        )
 
         name = submissions.get("name", "").upper()
         sic = str(submissions.get("sic", "") or "")
@@ -72,7 +110,10 @@ def _ingest_ticker(
             )
             return IngestionResult(ticker, cik, "SKIPPED", duration, "non-operating/ETF")
 
-        if not store.exists("companyfacts", cik) or force:
+        # Only refresh companyfacts if a newer 10-K/10-Q is available or cache is missing
+        cached_facts = store.read("companyfacts", cik) if store.exists("companyfacts", cik) else None
+        if _should_refresh_companyfacts(submissions, cached_facts, force):
+            logger.info("Refreshing companyfacts for %s (newer filings detected or missing)", cik)
             facts = client.get_companyfacts(cik)
             validate_companyfacts(facts, cik)
             store.write(

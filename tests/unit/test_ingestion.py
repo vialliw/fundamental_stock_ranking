@@ -56,3 +56,64 @@ def test_parse_recent_filings():
     assert len(filings) == 1
     assert filings[0]["form"] == "10-K"
     assert filings[0]["is_amendment"] is False
+
+
+def test_latest_filing_date():
+    from stock_fundamental.ingestion.pipeline import _latest_filing_date
+    submissions = {
+        "recent": {
+            "form": ["10-Q", "8-K", "10-K"],
+            "filingDate": ["2025-07-31", "2025-08-15", "2025-10-31"],
+        }
+    }
+    assert _latest_filing_date(submissions) == "2025-10-31"
+
+
+def test_latest_filed_companyfacts():
+    from stock_fundamental.ingestion.pipeline import _latest_filed_companyfacts
+    companyfacts = {
+        "facts": {
+            "us-gaap": {
+                "Revenue": {
+                    "units": {
+                        "USD": [
+                            {"filed": "2025-07-31"},
+                            {"filed": "2025-10-31"},
+                        ]
+                    }
+                }
+            }
+        }
+    }
+    assert _latest_filed_companyfacts(companyfacts) == "2025-10-31"
+
+
+def test_should_refresh_companyfacts():
+    from stock_fundamental.ingestion.pipeline import _should_refresh_companyfacts
+
+    submissions = {
+        "recent": {
+            "form": ["10-Q"],
+            "filingDate": ["2025-10-31"],
+        }
+    }
+    cached = {
+        "facts": {
+            "us-gaap": {
+                "Revenue": {
+                    "units": {
+                        "USD": [{"filed": "2025-07-31"}]
+                    }
+                }
+            }
+        }
+    }
+    # Newer filing -> should refresh
+    assert _should_refresh_companyfacts(submissions, cached, False) is True
+    # Up to date -> should not refresh
+    cached["facts"]["us-gaap"]["Revenue"]["units"]["USD"][0]["filed"] = "2025-10-31"
+    assert _should_refresh_companyfacts(submissions, cached, False) is False
+    # Missing cache -> refresh
+    assert _should_refresh_companyfacts(submissions, None, False) is True
+    # Force -> refresh
+    assert _should_refresh_companyfacts(submissions, cached, True) is True

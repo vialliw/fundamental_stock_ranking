@@ -154,8 +154,6 @@ def _cmd_pipeline(args: argparse.Namespace) -> int:
     # 0. Pull raw facts, mappings, and database from R2/S3 before ingestion
     if app.storage.companyfacts_mode == "r2" and app.storage.cloud.enabled:
         sync_facts(raw_dir, app.storage.cloud, "companyfacts", "pull")
-    if app.storage.submissions_mode == "r2" and app.storage.cloud.enabled:
-        sync_facts(raw_dir, app.storage.cloud, "submissions", "pull")
     if app.storage.cloud.enabled:
         pull_mappings(raw_dir, app.storage.cloud)
         pull_database(Path(app.storage.database), app.storage.cloud)
