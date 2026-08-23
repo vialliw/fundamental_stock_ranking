@@ -31,6 +31,49 @@ def _to_date(value: Any) -> date | None:
         return None
 
 
+def _vector_months(start: pd.Series, end: pd.Series) -> pd.Series:
+    s = pd.to_datetime(start, errors="coerce")
+    e = pd.to_datetime(end, errors="coerce")
+    return (e.dt.year - s.dt.year) * 12 + (e.dt.month - s.dt.month)
+
+
+def classify_period_vectorized(
+    form: pd.Series,
+    fp: pd.Series,
+    start: pd.Series,
+    end: pd.Series,
+) -> pd.Series:
+    """Vectorized period classification for a whole normalized-facts DataFrame."""
+    form_u = pd.Series(form).fillna("").astype(str).str.upper().str.strip()
+    fp_u = pd.Series(fp).fillna("").astype(str).str.upper().str.strip()
+    months = _vector_months(start, end)
+
+    annual_1 = (form_u == "10-K") & ((fp_u == "FY") | (fp_u == ""))
+    q1 = (fp_u == "Q1") | ((months >= 0) & (months <= 4))
+    q2 = (fp_u == "Q2") | ((months > 4) & (months <= 7))
+    q3 = (fp_u == "Q3") | ((months > 7) & (months <= 10))
+    annual_2 = (form_u == "10-K") | (months >= 11)
+
+    q2_ytd = q2 & (months > 4)
+    q3_ytd = q3 & (months > 4)
+    q2_quarterly = q2 & (months <= 4)
+    q3_quarterly = q3 & (months <= 4)
+    unknown = months.isna()
+
+    conditions = [
+        annual_1,
+        q1,
+        q2_quarterly,
+        q2_ytd,
+        q3_quarterly,
+        q3_ytd,
+        annual_2,
+        unknown,
+    ]
+    choices = ["annual", "quarterly", "quarterly", "ytd_q2", "quarterly", "ytd_q3", "annual", "unknown"]
+    return pd.Series(np.select(conditions, choices, default="quarterly"), index=form.index)
+
+
 def classify_period(form: str | None, fp: str | None, start: Any, end: Any) -> PeriodType:
     """Classify a fact as annual, quarterly, or YTD based on form/fp and duration."""
     form = str(form).upper() if pd.notna(form) and form else ""
@@ -143,10 +186,10 @@ def build_ttm(
     if df.empty:
         return None
 
-    df["period_type"] = df.apply(
-        lambda r: classify_period(r.get("form"), r.get("fp"), r.get("start_date"), r.get("end_date")),
-        axis=1,
-    )
+    if "period_type" not in df.columns:
+        df["period_type"] = classify_period_vectorized(
+            df["form"], df["fp"], df["start_date"], df["end_date"]
+        )
 
     quarters: list[dict[str, Any]] = []
     for fy in sorted(df["fy"].unique(), reverse=True):

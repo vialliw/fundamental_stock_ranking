@@ -10,7 +10,7 @@ import pandas as pd
 from ..config.loader import load_app_config, load_ranking_config
 from ..config.models import AppConfig
 from ..storage.duckdb import DuckDBManager
-from .periods import build_ttm
+from .periods import build_ttm, classify_period_vectorized
 
 logger = logging.getLogger(__name__)
 
@@ -79,6 +79,10 @@ class MetricsEngine:
         df["available_date"] = df["filed"]
         # Point-in-time: only facts available as of the analysis date
         df = df[df["available_date"] <= pd.to_datetime(self.analysis_date)]
+        # Pre-compute period type once for the whole fact table
+        df["period_type"] = classify_period_vectorized(
+            df["form"], df["fp"], df["start_date"], df["end_date"]
+        )
         return df
 
     def _pivot_yearly(self) -> pd.DataFrame:
@@ -369,36 +373,42 @@ class MetricsEngine:
         if metrics.empty:
             return
         today = analysis_date or date.today()
-        rows: list[dict[str, Any]] = []
-        for _, row in metrics.iterrows():
-            for col in row.index:
-                if col in ["cik", "ticker", "company_name", "available_date", "latest_fiscal_period", "latest_filing_date", "data_quality_score", "sector", "industry"]:
-                    continue
-                val = _to_float(row[col])
-                if pd.notna(val):
-                    rows.append(
-                        {
-                            "cik": row["cik"],
-                            "ticker": row["ticker"],
-                            "analysis_date": today,
-                            "available_date": row["available_date"],
-                            "period_end": row["available_date"],
-                            "period_type": "annual",
-                            "metric_name": col,
-                            "metric_value": val,
-                            "source_accn": None,
-                        }
-                    )
+        exclude = {
+            "cik",
+            "ticker",
+            "company_name",
+            "available_date",
+            "latest_fiscal_period",
+            "latest_filing_date",
+            "data_quality_score",
+            "sector",
+            "industry",
+        }
+        value_vars = [c for c in metrics.columns if c not in exclude]
+        long = metrics.melt(
+            id_vars=["cik", "ticker", "available_date"],
+            value_vars=value_vars,
+            var_name="metric_name",
+            value_name="metric_value",
+        )
+        long = long[long["metric_value"].notna()].copy()
+        if long.empty:
+            return
+        long["metric_value"] = long["metric_value"].apply(_to_float)
+        long = long[long["metric_value"].notna()]
+        long["analysis_date"] = today
+        long["period_end"] = long["available_date"]
+        long["period_type"] = "annual"
+        long["source_accn"] = None
+
         self.db._con.execute("DELETE FROM fundamental_metrics WHERE analysis_date = ?", [today])
-        if rows:
-            df = pd.DataFrame(rows)
-            self.db._con.register("metrics_df", df)
-            self.db._con.execute(
-                """
-                INSERT INTO fundamental_metrics
-                    (cik, ticker, analysis_date, available_date, period_end, period_type, metric_name, metric_value, source_accn)
-                SELECT cik, ticker, analysis_date, available_date, period_end, period_type, metric_name, metric_value, source_accn
-                FROM metrics_df
-                """
-            )
-            self.db._con.unregister("metrics_df")
+        self.db._con.register("metrics_df", long)
+        self.db._con.execute(
+            """
+            INSERT INTO fundamental_metrics
+                (cik, ticker, analysis_date, available_date, period_end, period_type, metric_name, metric_value, source_accn)
+            SELECT cik, ticker, analysis_date, available_date, period_end, period_type, metric_name, metric_value, source_accn
+            FROM metrics_df
+            """
+        )
+        self.db._con.unregister("metrics_df")

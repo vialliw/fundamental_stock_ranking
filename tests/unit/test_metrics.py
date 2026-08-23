@@ -42,3 +42,81 @@ def test_metrics_engine_fixture(aapl_companyfacts, xbrl_mapping, temp_duckdb):
     assert metrics.iloc[0]["revenue"] > 0
     assert not np.isnan(metrics.iloc[0]["data_quality_score"])
     assert metrics.iloc[0]["data_quality_score"] > 0
+
+
+def test_calculate_matches_golden(aapl_companyfacts, xbrl_mapping, temp_duckdb):
+    """Vectorized refactor must not change the numerical metrics output."""
+    from pathlib import Path
+
+    from pandas.testing import assert_frame_equal
+
+    temp_duckdb.insert_company(
+        "AAPL",
+        "0000320193",
+        "Apple Inc.",
+        "NMS",
+        "3571",
+        "Technology / Hardware",
+        "Electronic Computers",
+    )
+    temp_duckdb.insert_raw_facts(normalize_company_facts("0000320193", "AAPL", aapl_companyfacts))
+    temp_duckdb.insert_normalized_facts(normalize_mapped_facts("0000320193", "AAPL", aapl_companyfacts, xbrl_mapping))
+
+    app = load_app_config()
+    engine = MetricsEngine(temp_duckdb, app_config=app, analysis_date=date(2026, 8, 22))
+    metrics = engine.calculate()
+
+    golden_path = Path(__file__).parent.parent / "fixtures" / "golden_aapl_metrics.parquet"
+    golden = pd.read_parquet(golden_path)
+
+    cols = [c for c in golden.columns if c in metrics.columns]
+    assert_frame_equal(
+        metrics[cols].sort_index(axis=1),
+        golden[cols].sort_index(axis=1),
+        check_exact=False,
+        rtol=1e-5,
+        check_dtype=False,
+        check_like=True,
+    )
+
+
+def test_store_roundtrip(aapl_companyfacts, xbrl_mapping, temp_duckdb):
+    """store() via pd.melt must write the same metric rows as before."""
+    from stock_fundamental.config.loader import load_ranking_config
+    from stock_fundamental.ranking.scorer import score_universe
+
+    temp_duckdb.insert_company(
+        "AAPL",
+        "0000320193",
+        "Apple Inc.",
+        "NMS",
+        "3571",
+        "Technology / Hardware",
+        "Electronic Computers",
+    )
+    temp_duckdb.insert_raw_facts(normalize_company_facts("0000320193", "AAPL", aapl_companyfacts))
+    temp_duckdb.insert_normalized_facts(normalize_mapped_facts("0000320193", "AAPL", aapl_companyfacts, xbrl_mapping))
+
+    app = load_app_config()
+    engine = MetricsEngine(temp_duckdb, app_config=app, analysis_date=date(2026, 8, 22))
+    metrics = engine.calculate()
+    engine.store(metrics, analysis_date=date(2026, 8, 22))
+
+    stored = temp_duckdb.query_df(
+        "SELECT metric_name, metric_value FROM fundamental_metrics WHERE analysis_date = ?",
+        [date(2026, 8, 22)],
+    )
+    exclude = {
+        "cik",
+        "ticker",
+        "company_name",
+        "available_date",
+        "latest_fiscal_period",
+        "latest_filing_date",
+        "data_quality_score",
+        "sector",
+        "industry",
+    }
+    expected_count = metrics[[c for c in metrics.columns if c not in exclude]].notna().sum().sum()
+    assert len(stored) == expected_count, f"stored {len(stored)} rows, expected {expected_count}"
+
