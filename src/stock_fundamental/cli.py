@@ -136,7 +136,9 @@ def _cmd_export(args: argparse.Namespace) -> int:
         date_str = export_date.strftime("%Y-%m-%d")
     else:
         date_str = str(export_date)[:10]
-    exporter.export_all(date_str)
+    paths = exporter.export_all(date_str)
+    if not paths:
+        logger.warning("No outputs were generated for %s", date_str)
     print(f"export: ranking for {date_str} exported to {app.storage.output_directory}")
     db.close()
     return 0
@@ -204,7 +206,9 @@ def _cmd_pipeline(args: argparse.Namespace) -> int:
 
     # 5. export
     exporter = RankingExporter(db, app.storage.output_directory)
-    exporter.export_all(str(analysis_date))
+    paths = exporter.export_all(str(analysis_date))
+    if not paths:
+        logger.warning("No outputs were generated for %s", analysis_date)
 
     # 6. housekeeping: prune old data and compact the database
     db.housekeep(min_fy)
