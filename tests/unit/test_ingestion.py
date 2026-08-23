@@ -23,6 +23,24 @@ def test_raw_store_roundtrip(tmp_path: Path):
     assert meta["source"] == "sec"
 
 
+def test_raw_store_delete_and_cleanup(tmp_path: Path):
+    store = RawStore(tmp_path)
+    store.write("submissions", "0000320193", {"a": 1}, url="u", http_status=200)
+    store.write("submissions", "0000000001", {"a": 2}, url="u", http_status=200)
+    assert set(store.list_keys("submissions")) == {"0000320193", "0000000001"}
+
+    store.delete("submissions", "0000000001")
+    assert not store.exists("submissions", "0000000001")
+    assert store.exists("submissions", "0000320193")
+
+    # Re-add a stale key, then cleanup should remove it while preserving the kept key
+    store.write("submissions", "0000000001", {"a": 2}, url="u", http_status=200)
+    deleted = store.cleanup_stale("submissions", {"0000320193"})
+    assert "0000000001" in deleted
+    assert not store.exists("submissions", "0000000001")
+    assert store.exists("submissions", "0000320193")
+
+
 def test_parse_recent_filings():
     submissions = {
         "recent": {

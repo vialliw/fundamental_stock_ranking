@@ -11,6 +11,8 @@ def test_load_app_config():
     assert cfg.sec.user_agent
     assert cfg.storage.database
     assert 0.0 < cfg.ranking.winsorize_percentiles.lower < cfg.ranking.winsorize_percentiles.upper < 1.0
+    assert cfg.storage.companyfacts_mode in ("temporary", "keep", "r2")
+    assert cfg.storage.submissions_mode in ("temporary", "keep", "r2")
 
 
 def test_load_universe_config():

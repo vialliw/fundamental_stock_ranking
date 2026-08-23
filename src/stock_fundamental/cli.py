@@ -15,6 +15,7 @@ from .config.loader import (
 )
 from .fundamentals.metrics import MetricsEngine
 from .fundamentals.normalize import normalize_company_facts, normalize_mapped_facts
+from .ingestion.cloud_sync import sync_facts
 from .ingestion.pipeline import ingest_tickers
 from .ingestion.raw_store import RawStore
 from .logging_config import setup_logging
@@ -138,6 +139,14 @@ def _cmd_pipeline(args: argparse.Namespace) -> int:
     logger.info("Starting full pipeline")
     app = load_app_config()
     analysis_date = date.today()
+    raw_dir = Path(app.storage.raw_directory)
+    store = RawStore(raw_dir)
+
+    # 0. Pull raw facts from R2/S3 before ingestion if configured
+    if app.storage.companyfacts_mode == "r2" and app.storage.cloud.enabled:
+        sync_facts(raw_dir, app.storage.cloud, "companyfacts", "pull")
+    if app.storage.submissions_mode == "r2" and app.storage.cloud.enabled:
+        sync_facts(raw_dir, app.storage.cloud, "submissions", "pull")
 
     # 1. ingest
     tickers = load_universe_config().effective_tickers
@@ -145,7 +154,6 @@ def _cmd_pipeline(args: argparse.Namespace) -> int:
 
     # 2. normalize
     xbrl = load_xbrl_mapping()
-    store = RawStore(app.storage.raw_directory)
     db = DuckDBManager(app.storage.database)
 
     # Limit how much history is kept in DuckDB
@@ -163,6 +171,7 @@ def _cmd_pipeline(args: argparse.Namespace) -> int:
             return False
 
     companies = db.query_df("SELECT cik, ticker, company_name FROM companies")
+    active_ciks = set(companies["cik"].unique())
     for _, row in companies.iterrows():
         cik, ticker = row["cik"], row["ticker"]
         if not store.exists("companyfacts", cik):
@@ -189,6 +198,25 @@ def _cmd_pipeline(args: argparse.Namespace) -> int:
 
     # 6. housekeeping: prune old data and compact the database
     db.housekeep(min_fy)
+
+    # 7. raw cache management
+    # Remove stale CIKs not in the active universe
+    store.cleanup_stale("companyfacts", active_ciks)
+    store.cleanup_stale("submissions", active_ciks)
+
+    # Push to R2 before deleting local files
+    if app.storage.companyfacts_mode == "r2" and app.storage.cloud.enabled:
+        sync_facts(raw_dir, app.storage.cloud, "companyfacts", "push")
+    if app.storage.submissions_mode == "r2" and app.storage.cloud.enabled:
+        sync_facts(raw_dir, app.storage.cloud, "submissions", "push")
+
+    # Delete active local files if not in keep mode
+    if app.storage.companyfacts_mode != "keep":
+        for cik in active_ciks:
+            store.delete("companyfacts", cik)
+    if app.storage.submissions_mode != "keep":
+        for cik in active_ciks:
+            store.delete("submissions", cik)
 
     db.close()
     print(f"pipeline: completed for {analysis_date}")

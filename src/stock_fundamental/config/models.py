@@ -32,11 +32,22 @@ class SECConfig(BaseModel):
     rate_limit: SECRateLimitConfig
 
 
+class CloudStorageConfig(BaseModel):
+    enabled: bool = False
+    provider: Literal["r2", "s3"] = "r2"
+    bucket: str = ""
+    remote_path: str = "fundamental_stock_ranking"
+    endpoint: str = ""
+
+
 class StorageConfig(BaseModel):
     database: Path
     raw_directory: Path
     parquet_directory: Path
     output_directory: Path
+    companyfacts_mode: Literal["temporary", "keep", "r2"] = "temporary"
+    submissions_mode: Literal["temporary", "keep", "r2"] = "keep"
+    cloud: CloudStorageConfig = Field(default_factory=CloudStorageConfig)
 
 
 class AnalysisConfig(BaseModel):

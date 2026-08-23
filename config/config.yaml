@@ -13,6 +13,14 @@ storage:
   raw_directory: "C:/Intel/parquet/Fundamental_stock_ranking/raw"
   parquet_directory: "C:/Intel/parquet/Fundamental_stock_ranking/normalized"
   output_directory: "C:/Intel/parquet/Fundamental_stock_ranking/output"
+  companyfacts_mode: "temporary"   # temporary | keep | r2
+  submissions_mode: "keep"         # temporary | keep | r2
+  cloud:
+    enabled: false
+    provider: r2
+    bucket: ""
+    remote_path: fundamental_stock_ranking
+    endpoint: ""
 
 analysis:
   currency: "USD"

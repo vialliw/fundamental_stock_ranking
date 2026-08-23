@@ -59,3 +59,26 @@ class RawStore:
 
     def read_meta(self, endpoint: str, key: str) -> dict[str, Any]:
         return json.loads(self._meta_path(endpoint, key).read_text(encoding="utf-8"))
+
+    def delete(self, endpoint: str, key: str) -> None:
+        path = self._path(endpoint, key)
+        if path.exists():
+            path.unlink()
+        meta = self._meta_path(endpoint, key)
+        if meta.exists():
+            meta.unlink()
+
+    def list_keys(self, endpoint: str) -> list[str]:
+        d = self.raw_dir / endpoint
+        if not d.exists():
+            return []
+        return [p.stem for p in d.iterdir() if p.is_file() and p.suffix == ".json" and not p.name.endswith(".meta")]
+
+    def cleanup_stale(self, endpoint: str, keep_keys: set[str]) -> list[str]:
+        """Remove files for endpoint whose key is not in keep_keys. Returns deleted keys."""
+        deleted: list[str] = []
+        for key in self.list_keys(endpoint):
+            if key not in keep_keys:
+                self.delete(endpoint, key)
+                deleted.append(key)
+        return deleted
