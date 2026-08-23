@@ -38,7 +38,7 @@ def _rclone_file_exists(cfg: CloudStorageConfig, filename: str) -> bool:
     """Check if a single file exists on the remote by listing the parent directory."""
     parent = _remote_dir_url(cfg, "")
     try:
-        listing = _run(["rclone", "ls", parent])
+        listing = _run(["rclone", "ls", "--s3-no-check-bucket", parent])
     except RuntimeError:
         return False
     return any(filename in line for line in listing.splitlines())
@@ -61,22 +61,22 @@ def _file_exists(cfg: CloudStorageConfig, filename: str) -> bool:
 
 def _rclone_pull_dir(cfg: CloudStorageConfig, endpoint: str, local_dir: Path) -> None:
     remote = _remote_dir_url(cfg, endpoint)
-    _run(["rclone", "sync", remote, str(local_dir)])
+    _run(["rclone", "sync", "--s3-no-check-bucket", remote, str(local_dir)])
 
 
 def _rclone_push_dir(cfg: CloudStorageConfig, endpoint: str, local_dir: Path) -> None:
     remote = _remote_dir_url(cfg, endpoint)
-    _run(["rclone", "sync", str(local_dir), remote])
+    _run(["rclone", "sync", "--s3-no-check-bucket", str(local_dir), remote])
 
 
 def _rclone_pull_file(cfg: CloudStorageConfig, filename: str, local_path: Path) -> None:
     remote = _remote_file_url(cfg, filename)
-    _run(["rclone", "copyto", remote, str(local_path)])
+    _run(["rclone", "copyto", "--s3-no-check-bucket", remote, str(local_path)])
 
 
 def _rclone_push_file(cfg: CloudStorageConfig, local_path: Path, filename: str) -> None:
     remote = _remote_file_url(cfg, filename)
-    _run(["rclone", "copyto", str(local_path), remote])
+    _run(["rclone", "copyto", "--s3-no-check-bucket", str(local_path), remote])
 
 
 def _aws_pull_dir(cfg: CloudStorageConfig, endpoint: str, local_dir: Path) -> None:
