@@ -187,6 +187,9 @@ def _cmd_pipeline(args: argparse.Namespace) -> int:
     exporter = RankingExporter(db, app.storage.output_directory)
     exporter.export_all(str(analysis_date))
 
+    # 6. housekeeping: prune old data and compact the database
+    db.housekeep(min_fy)
+
     db.close()
     print(f"pipeline: completed for {analysis_date}")
     return 0

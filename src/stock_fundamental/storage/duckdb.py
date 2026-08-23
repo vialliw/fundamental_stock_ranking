@@ -254,3 +254,70 @@ class DuckDBManager:
 
     def query_df(self, sql: str, params: list[Any] | None = None) -> pd.DataFrame:
         return self._con.execute(sql, params or []).fetchdf()
+
+    def prune_old_data(self, min_fy: int, keep_analysis_dates: int = 7) -> None:
+        """Delete facts, metrics, rankings, and logs older than the configured lookback."""
+        if not self._con:
+            return
+        logger.info("Pruning data older than fy=%s and %s analysis dates", min_fy, keep_analysis_dates)
+        self._con.execute("DELETE FROM raw_facts WHERE fy < ?", [min_fy])
+        self._con.execute("DELETE FROM normalized_facts WHERE fy < ?", [min_fy])
+
+        # Keep the last N analysis dates for metrics/rankings
+        for table in ["fundamental_metrics", "ranking_results"]:
+            sql = f"""
+                DELETE FROM {table}
+                WHERE analysis_date < (
+                    SELECT COALESCE(MAX(analysis_date), CURRENT_DATE)
+                    FROM {table}
+                ) - INTERVAL '{keep_analysis_dates} days'
+            """
+            self._con.execute(sql)
+
+        # Keep the last 30 days of ingestion logs
+        self._con.execute(
+            "DELETE FROM ingestion_log WHERE retrieved_at < CURRENT_TIMESTAMP - INTERVAL '30 days'"
+        )
+
+    def compact(self) -> None:
+        """Checkpoint and rewrite the database file to reclaim freed space."""
+        if not self._con:
+            return
+        self._con.execute("CHECKPOINT")
+        self._con.close()
+        self._con = None
+
+        temp_path = self.database_path.with_suffix(".compact.duckdb")
+        if temp_path.exists():
+            temp_path.unlink()
+
+        source = str(self.database_path)
+        logger.info("Compacting database: %s -> %s", source, temp_path)
+        conn = duckdb.connect(":memory:")
+        try:
+            conn.execute(f"ATTACH '{source}' AS src (READ_ONLY)")
+            conn.execute(f"ATTACH '{temp_path}' AS dst")
+            conn.execute("COPY FROM DATABASE src TO dst")
+            conn.close()
+        except Exception:
+            conn.close()
+            if temp_path.exists():
+                temp_path.unlink()
+            raise
+
+        # Swap files
+        try:
+            self.database_path.unlink()
+        except FileNotFoundError:
+            pass
+        temp_path.rename(self.database_path)
+
+    def housekeep(self, min_fy: int, keep_analysis_dates: int = 7) -> None:
+        """Prune old data and compact the database file."""
+        self.prune_old_data(min_fy, keep_analysis_dates)
+        self.compact()
+
+    def close(self) -> None:
+        if self._con is not None:
+            self._con.close()
+            self._con = None
