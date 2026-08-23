@@ -76,6 +76,16 @@ class UniverseConfig(BaseModel):
     def _upper(cls, v: list[str]) -> list[str]:
         return [t.strip().upper() for t in v]
 
+    @field_validator("exclude")
+    @classmethod
+    def _exclude_upper(cls, v: list[str]) -> list[str]:
+        return [t.strip().upper() for t in v if t and t.strip()]
+
+    @property
+    def effective_tickers(self) -> list[str]:
+        excluded = {x.strip().upper() for x in self.exclude if x and x.strip()}
+        return [t for t in self.tickers if t not in excluded]
+
 
 class FactorConfig(BaseModel):
     name: str = Field(..., min_length=1)

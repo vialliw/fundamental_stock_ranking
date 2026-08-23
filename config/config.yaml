@@ -16,8 +16,8 @@ storage:
 
 analysis:
   currency: "USD"
-  annual_periods: 5
-  quarterly_periods: 12
+  annual_periods: 10
+  quarterly_periods: 40
   min_historical_years: 5
 
 llm_pack:

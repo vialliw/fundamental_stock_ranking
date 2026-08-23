@@ -120,3 +120,24 @@ def test_store_roundtrip(aapl_companyfacts, xbrl_mapping, temp_duckdb):
     expected_count = metrics[[c for c in metrics.columns if c not in exclude]].notna().sum().sum()
     assert len(stored) == expected_count, f"stored {len(stored)} rows, expected {expected_count}"
 
+
+def test_load_facts_respects_lookback(aapl_companyfacts, xbrl_mapping, temp_duckdb):
+    """MetricsEngine._load_facts should drop facts older than annual_periods/quarterly_periods."""
+    temp_duckdb.insert_company(
+        "AAPL",
+        "0000320193",
+        "Apple Inc.",
+        "NMS",
+        "3571",
+        "Technology / Hardware",
+        "Electronic Computers",
+    )
+    temp_duckdb.insert_normalized_facts(normalize_mapped_facts("0000320193", "AAPL", aapl_companyfacts, xbrl_mapping))
+
+    app = load_app_config()
+    app.analysis.annual_periods = 2
+    app.analysis.quarterly_periods = 8
+    engine = MetricsEngine(temp_duckdb, app_config=app, analysis_date=date(2026, 8, 22))
+    min_fy = 2026 - 2
+    assert engine.facts.empty or (engine.facts["fy"] >= min_fy).all(), f"facts below min_fy {min_fy} were loaded"
+

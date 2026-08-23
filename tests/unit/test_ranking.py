@@ -44,3 +44,40 @@ def test_score_universe_missing_factor_is_neutral():
     results = score_universe(df, cfg, date(2026, 1, 1))
     assert not results.empty
     assert results.iloc[0]["composite_score"] >= 0.0
+
+
+def test_score_universe_non_numeric_factor():
+    """A factor column with object/Timestamp values should be skipped, not crash."""
+    df = pd.DataFrame(
+        {
+            "cik": ["1", "2"],
+            "ticker": ["A", "B"],
+            "company_name": ["A Co", "B Co"],
+            "revenue_growth": [pd.Timestamp("2025-10-31"), pd.Timestamp("2025-10-31")],
+            "gross_margin": [0.40, 0.50],
+            "data_quality_score": [80.0, 90.0],
+            "latest_filing_date": [date(2025, 10, 31), date(2025, 10, 31)],
+            "latest_fiscal_period": ["FY2025", "FY2025"],
+        }
+    )
+    cfg = load_ranking_config()
+    results = score_universe(df, cfg, date(2026, 1, 1))
+    assert not results.empty
+    assert "revenue_growth_score" not in results.columns
+    assert "rank" in results.columns
+
+
+def test_winsorize_with_object_dtype():
+    import numpy as np
+    from stock_fundamental.ranking.scorer import _winsorize
+    s = pd.Series(["a", "b", "c"], dtype=object)
+    out = _winsorize(s, 0.05, 0.95)
+    assert out.isna().all()
+
+
+def test_winsorize_with_inf():
+    import numpy as np
+    from stock_fundamental.ranking.scorer import _winsorize
+    s = pd.Series([1.0, 2.0, np.inf, 3.0])
+    out = _winsorize(s, 0.05, 0.95)
+    assert not out.isna().all()

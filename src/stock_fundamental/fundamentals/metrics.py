@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 from datetime import date
+from math import ceil
 from typing import Any
 
 import numpy as np
@@ -79,6 +80,11 @@ class MetricsEngine:
         df["available_date"] = df["filed"]
         # Point-in-time: only facts available as of the analysis date
         df = df[df["available_date"] <= pd.to_datetime(self.analysis_date)]
+        # Limit to the configured lookback window
+        annual_years = self.app.analysis.annual_periods
+        quarterly_years = int(ceil(self.app.analysis.quarterly_periods / 4))
+        min_fy = self.analysis_date.year - max(annual_years, quarterly_years)
+        df = df[df["fy"] >= min_fy]
         # Pre-compute period type once for the whole fact table
         df["period_type"] = classify_period_vectorized(
             df["form"], df["fp"], df["start_date"], df["end_date"]

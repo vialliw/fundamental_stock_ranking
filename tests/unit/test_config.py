@@ -19,6 +19,13 @@ def test_load_universe_config():
     assert all(t == t.upper() for t in cfg.tickers)
 
 
+def test_universe_effective_tickers():
+    from stock_fundamental.config.models import UniverseConfig
+
+    cfg = UniverseConfig(name="test", tickers=["A", "B", "C"], exclude=["b", ""])
+    assert cfg.effective_tickers == ["A", "C"]
+
+
 def test_load_ranking_config():
     cfg = load_ranking_config()
     assert cfg.groups

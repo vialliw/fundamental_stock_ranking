@@ -4,6 +4,7 @@ import argparse
 import logging
 import sys
 from datetime import date, datetime
+from math import ceil
 from pathlib import Path
 
 from .config.loader import (
@@ -45,7 +46,7 @@ def _cmd_ingest(args: argparse.Namespace) -> int:
     if args.ticker:
         tickers = [args.ticker]
     else:
-        tickers = load_universe_config().tickers
+        tickers = load_universe_config().effective_tickers
     results = ingest_tickers(tickers, force=args.force)
     for r in results:
         print(f"{r.ticker}\t{r.status}\t{r.duration_seconds}s" + (f"\t{r.error}" if r.error else ""))
@@ -139,21 +140,38 @@ def _cmd_pipeline(args: argparse.Namespace) -> int:
     analysis_date = date.today()
 
     # 1. ingest
-    tickers = load_universe_config().tickers
+    tickers = load_universe_config().effective_tickers
     ingest_tickers(tickers)
 
     # 2. normalize
     xbrl = load_xbrl_mapping()
     store = RawStore(app.storage.raw_directory)
     db = DuckDBManager(app.storage.database)
+
+    # Limit how much history is kept in DuckDB
+    annual_years = app.analysis.annual_periods
+    quarterly_years = int(ceil(app.analysis.quarterly_periods / 4))
+    min_fy = analysis_date.year - max(annual_years, quarterly_years)
+
+    def _within_lookback(row: dict[str, Any]) -> bool:
+        fy = row.get("fy")
+        if fy is None:
+            return False
+        try:
+            return int(fy) >= min_fy
+        except (TypeError, ValueError):
+            return False
+
     companies = db.query_df("SELECT cik, ticker, company_name FROM companies")
     for _, row in companies.iterrows():
         cik, ticker = row["cik"], row["ticker"]
         if not store.exists("companyfacts", cik):
             continue
         companyfacts = store.read("companyfacts", cik)
-        db.insert_raw_facts(normalize_company_facts(cik, ticker, companyfacts))
-        db.insert_normalized_facts(normalize_mapped_facts(cik, ticker, companyfacts, xbrl))
+        raw_rows = [r for r in normalize_company_facts(cik, ticker, companyfacts) if _within_lookback(r)]
+        norm_rows = [r for r in normalize_mapped_facts(cik, ticker, companyfacts, xbrl) if _within_lookback(r)]
+        db.insert_raw_facts(raw_rows)
+        db.insert_normalized_facts(norm_rows)
 
     # 3. metrics
     engine = MetricsEngine(db, app_config=app, analysis_date=analysis_date)

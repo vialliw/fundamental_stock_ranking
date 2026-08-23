@@ -15,6 +15,9 @@ logger = logging.getLogger(__name__)
 
 
 def _winsorize(s: pd.Series, lower: float, upper: float) -> pd.Series:
+    """Winsorize a series, coercing any non-real dtype to float64 first."""
+    s = pd.to_numeric(s, errors="coerce").astype("float64")
+    s = s.replace([np.inf, -np.inf], np.nan)
     q_low = s.quantile(lower, interpolation="lower")
     q_high = s.quantile(upper, interpolation="higher")
     return s.clip(q_low, q_high)
@@ -38,6 +41,9 @@ def score_universe(
     present_factors = [f for f in all_factors if f in df.columns]
 
     for f in present_factors:
+        if not pd.api.types.is_numeric_dtype(df[f]):
+            logger.warning("Skipping non-numeric ranking factor: %s", f)
+            continue
         values = pd.to_numeric(df[f], errors="coerce")
         winsorized = _winsorize(
             values,
