@@ -308,10 +308,10 @@ class MetricsEngine:
                 period_facts = cik_facts[cik_facts.get("fp", "") != "FY"]
                 if not period_facts.empty:
                     max_end = period_facts["end_date"].max()
-                    rows = period_facts[period_facts["end_date"] == max_end]
-                    if not rows.empty:
-                        fp = str(rows.iloc[0].get("fp", "")) if pd.notna(rows.iloc[0].get("fp")) else ""
-                        fy = int(rows.iloc[0]["fy"]) if pd.notna(rows.iloc[0].get("fy")) else max_fy
+                    period_rows = period_facts[period_facts["end_date"] == max_end]
+                    if not period_rows.empty:
+                        fp = str(period_rows.iloc[0].get("fp", "")) if pd.notna(period_rows.iloc[0].get("fp")) else ""
+                        fy = int(period_rows.iloc[0]["fy"]) if pd.notna(period_rows.iloc[0].get("fy")) else max_fy
                         latest_fiscal_period = f"TTM {fp} FY{fy}" if fp else f"TTM FY{max_fy}"
                     else:
                         latest_fiscal_period = f"TTM FY{max_fy}"
