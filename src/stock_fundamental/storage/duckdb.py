@@ -156,6 +156,13 @@ class DuckDBManager:
                 stability_score DOUBLE,
                 latest_filing_date DATE,
                 latest_fiscal_period TEXT,
+                missing_factors TEXT,
+                growth_coverage DOUBLE,
+                profitability_coverage DOUBLE,
+                cash_generation_coverage DOUBLE,
+                balance_sheet_coverage DOUBLE,
+                shareholder_quality_coverage DOUBLE,
+                stability_coverage DOUBLE,
                 quadrant TEXT,
                 quadrant_intensity DOUBLE
             )
@@ -167,6 +174,13 @@ class DuckDBManager:
         self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS fundamental_bucket TEXT")
         self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS confidence_adjusted_score DOUBLE")
         self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS data_completeness_score DOUBLE")
+        self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS missing_factors TEXT")
+        self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS growth_coverage DOUBLE")
+        self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS profitability_coverage DOUBLE")
+        self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS cash_generation_coverage DOUBLE")
+        self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS balance_sheet_coverage DOUBLE")
+        self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS shareholder_quality_coverage DOUBLE")
+        self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS stability_coverage DOUBLE")
         self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS investment_status TEXT")
         self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS red_flags TEXT")
         self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS positive_flags TEXT")

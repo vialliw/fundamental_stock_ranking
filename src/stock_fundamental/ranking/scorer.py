@@ -100,13 +100,28 @@ def score_universe(
             score = 100.0 - score
         df[f"{f}_score"] = score.fillna(50.0)  # neutral
 
-    # Group scores
+    # Group scores and coverage
+    all_factor_names = ranking_cfg.all_factor_names()
+    expected_raw_cols = [f for f in all_factor_names if f in df.columns]
+
     for group_name, group_cfg in ranking_cfg.groups.items():
         factor_cols = [f"{f.name}_score" for f in group_cfg.factors if f"{f.name}_score" in df.columns]
         if factor_cols:
             df[f"{group_name}_score"] = df[factor_cols].mean(axis=1)
         else:
             df[f"{group_name}_score"] = 50.0
+
+        raw_cols = [f.name for f in group_cfg.factors if f.name in df.columns]
+        if raw_cols:
+            df[f"{group_name}_coverage"] = (df[raw_cols].notna().mean(axis=1) * 100.0).round(2)
+        else:
+            df[f"{group_name}_coverage"] = 0.0
+
+    def _missing(row: pd.Series) -> str:
+        missing = [f for f in expected_raw_cols if f in row and pd.isna(row[f])]
+        return "; ".join(missing)
+
+    df["missing_factors"] = df.apply(_missing, axis=1)
 
     # Composite
     df["composite_score"] = 0.0

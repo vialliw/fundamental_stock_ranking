@@ -128,6 +128,28 @@ def test_score_universe_derived_columns():
     assert low_dq["confidence_adjusted_score"] < low_dq["composite_score"]
 
 
+def test_score_universe_coverage_and_missing():
+    df = pd.DataFrame(
+        {
+            "cik": ["1", "2"],
+            "ticker": ["A", "B"],
+            "company_name": ["A Co", "B Co"],
+            "revenue_growth": [0.20, None],
+            "gross_margin": [0.50, 0.40],
+            "data_quality_score": [90.0, 80.0],
+            "latest_filing_date": [date(2025, 10, 31)] * 2,
+            "latest_fiscal_period": ["FY2025"] * 2,
+        }
+    )
+    cfg = load_ranking_config()
+    results = score_universe(df, cfg, date(2026, 1, 1))
+    assert any(c.endswith("_coverage") for c in results.columns)
+    assert "missing_factors" in results.columns
+    # B has missing revenue_growth
+    missing_b = results[results["ticker"] == "B"]["missing_factors"].iloc[0]
+    assert "revenue_growth" in missing_b
+
+
 def test_winsorize_with_inf():
     import numpy as np
     from stock_fundamental.ranking.scorer import _winsorize
