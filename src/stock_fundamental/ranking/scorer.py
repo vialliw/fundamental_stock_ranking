@@ -132,6 +132,10 @@ def score_universe(
         df["industry_rank"] = df.groupby("industry")["composite_score"].rank(ascending=False, method="min").astype(int)
         df["industry_count"] = df.groupby("industry")["ticker"].transform("count").astype(int)
         df["best_in_industry"] = (df["industry_rank"] == 1)
+    if "peer_group" in df.columns:
+        df["peer_group_rank"] = df.groupby("peer_group")["composite_score"].rank(ascending=False, method="min").astype(int)
+        df["peer_group_count"] = df.groupby("peer_group")["ticker"].transform("count").astype(int)
+        df["best_in_peer_group"] = (df["peer_group_rank"] == 1)
 
     return df.sort_values("rank")
 
@@ -173,6 +177,9 @@ def store_ranking(
         "positive_flag_count",
         "sector_rank",
         "industry_rank",
+        "peer_group_rank",
+        "peer_group_count",
+        "best_in_peer_group",
         "sector_count",
         "industry_count",
         "best_in_industry",
@@ -189,21 +196,23 @@ def store_ranking(
     db._con.execute(
         """
         INSERT INTO ranking_results
-            (analysis_date, rank, ticker, company_name, cik, sector, industry,
+            (analysis_date, rank, ticker, company_name, cik, sector, industry, peer_group,
              composite_score, data_quality_score, growth_score, profitability_score,
              cash_generation_score, balance_sheet_score, shareholder_quality_score,
              stability_score, latest_filing_date, latest_fiscal_period,
              fundamental_percentile, fundamental_bucket, confidence_adjusted_score,
              data_completeness_score, investment_status, red_flags, positive_flags,
              red_flag_count, positive_flag_count, sector_rank, industry_rank,
+             peer_group_rank, peer_group_count, best_in_peer_group,
              sector_count, industry_count, best_in_industry)
-        SELECT analysis_date, rank, ticker, company_name, cik, sector, industry,
+        SELECT analysis_date, rank, ticker, company_name, cik, sector, industry, peer_group,
                composite_score, data_quality_score, growth_score, profitability_score,
                cash_generation_score, balance_sheet_score, shareholder_quality_score,
                stability_score, latest_filing_date, latest_fiscal_period,
                fundamental_percentile, fundamental_bucket, confidence_adjusted_score,
                data_completeness_score, investment_status, red_flags, positive_flags,
                red_flag_count, positive_flag_count, sector_rank, industry_rank,
+               peer_group_rank, peer_group_count, best_in_peer_group,
                sector_count, industry_count, best_in_industry
         FROM ranking_df
         """

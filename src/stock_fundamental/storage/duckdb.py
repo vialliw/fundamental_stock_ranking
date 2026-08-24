@@ -37,12 +37,14 @@ class DuckDBManager:
                 sic TEXT,
                 sector TEXT,
                 industry TEXT,
+                peer_group TEXT,
                 active BOOLEAN DEFAULT TRUE
             )
             """
         )
         self._con.execute("ALTER TABLE companies ADD COLUMN IF NOT EXISTS sector TEXT")
         self._con.execute("ALTER TABLE companies ADD COLUMN IF NOT EXISTS industry TEXT")
+        self._con.execute("ALTER TABLE companies ADD COLUMN IF NOT EXISTS peer_group TEXT")
 
         self._con.execute(
             """
@@ -143,6 +145,7 @@ class DuckDBManager:
                 cik TEXT,
                 sector TEXT,
                 industry TEXT,
+                peer_group TEXT,
                 composite_score DOUBLE,
                 data_quality_score DOUBLE,
                 growth_score DOUBLE,
@@ -172,6 +175,10 @@ class DuckDBManager:
         self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS sector_count INTEGER")
         self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS industry_count INTEGER")
         self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS best_in_industry BOOLEAN")
+        self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS peer_group TEXT")
+        self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS peer_group_rank INTEGER")
+        self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS peer_group_count INTEGER")
+        self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS best_in_peer_group BOOLEAN")
         self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS score_change_1q DOUBLE")
         self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS score_change_1y DOUBLE")
         self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS quality_trend TEXT")
@@ -191,13 +198,23 @@ class DuckDBManager:
             """
         )
 
-    def insert_company(self, ticker: str, cik: str, name: str, exchange: str | None, sic: str | None, sector: str | None = None, industry: str | None = None) -> None:
+    def insert_company(
+        self,
+        ticker: str,
+        cik: str,
+        name: str,
+        exchange: str | None,
+        sic: str | None,
+        sector: str | None = None,
+        industry: str | None = None,
+        peer_group: str | None = None,
+    ) -> None:
         self._con.execute(
             """
-            INSERT OR REPLACE INTO companies (ticker, cik, company_name, exchange, sic, sector, industry, active)
-            VALUES (?, ?, ?, ?, ?, ?, ?, TRUE)
+            INSERT OR REPLACE INTO companies (ticker, cik, company_name, exchange, sic, sector, industry, peer_group, active)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, TRUE)
             """,
-            [ticker, cik, name, exchange, sic, sector, industry],
+            [ticker, cik, name, exchange, sic, sector, industry, peer_group],
         )
 
     def insert_filings(self, cik: str, filings: list[dict[str, Any]]) -> None:

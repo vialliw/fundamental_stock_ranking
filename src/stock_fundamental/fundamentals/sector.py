@@ -31,6 +31,13 @@ class SectorClassifier:
         self._cfg = _load_config(path)
         self._ranges = self._cfg.get("ranges", [])
         self._industries = self._cfg.get("industries", {})
+        self._peer_groups = self._cfg.get("peer_groups", {})
+
+    def lookup_peer_group(self, sic: str | None) -> str | None:
+        if not sic:
+            return None
+        s = str(sic).strip().zfill(4)
+        return _normalize_description(self._peer_groups.get(s))
 
     def lookup_industry(self, sic: str | None) -> str | None:
         if not sic:

@@ -118,6 +118,7 @@ def test_store_roundtrip(aapl_companyfacts, xbrl_mapping, temp_duckdb):
         "data_quality_score",
         "sector",
         "industry",
+        "peer_group",
     }
     expected_count = metrics[[c for c in metrics.columns if c not in exclude]].notna().sum().sum()
     assert len(stored) == expected_count, f"stored {len(stored)} rows, expected {expected_count}"

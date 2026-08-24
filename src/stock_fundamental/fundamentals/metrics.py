@@ -357,8 +357,8 @@ class MetricsEngine:
             )
 
         metrics = pd.DataFrame(rows)
-        # Fetch company names and sector/industry labels
-        companies = self.db.query_df("SELECT cik, company_name, sector, industry FROM companies")
+        # Fetch company names and sector/industry/peer labels
+        companies = self.db.query_df("SELECT cik, company_name, sector, industry, peer_group FROM companies")
         if not companies.empty:
             metrics = metrics.merge(companies, on="cik", how="left", suffixes=("", "_comp"))
             if "company_name_comp" in metrics.columns and "company_name" in metrics.columns:
@@ -372,6 +372,10 @@ class MetricsEngine:
                 metrics["sector"] = "Unknown"
             if "industry" not in metrics.columns:
                 metrics["industry"] = "Unknown"
+            if "peer_group" not in metrics.columns:
+                metrics["peer_group"] = "Unknown"
+            else:
+                metrics["peer_group"] = metrics["peer_group"].fillna("Unknown")
 
         # Data quality: percentage of ranking factors with non-missing values,
         # then adjusted downward for shorter-than-desired histories
@@ -404,6 +408,7 @@ class MetricsEngine:
             "data_quality_score",
             "sector",
             "industry",
+            "peer_group",
         }
         value_vars = [c for c in metrics.columns if c not in exclude]
         long = metrics.melt(

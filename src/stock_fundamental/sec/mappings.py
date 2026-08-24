@@ -19,6 +19,7 @@ class Company:
     sic: str | None
     sector: str | None = None
     industry: str | None = None
+    peer_group: str | None = None
 
 
 class TickerResolver:
@@ -86,6 +87,9 @@ class TickerResolver:
         sic_description = _normalize_description(submissions.get("sicDescription"))
         industry = yaml_industry or sic_description or fallback_industry
 
+        # Peer group is the most granular; fall back to industry when not defined
+        peer_group = classifier.lookup_peer_group(sic) or industry
+
         return Company(
             ticker=upper,
             cik=cik,
@@ -94,4 +98,5 @@ class TickerResolver:
             sic=sic,
             sector=sector,
             industry=industry,
+            peer_group=peer_group,
         )

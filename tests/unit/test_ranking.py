@@ -86,6 +86,7 @@ def test_score_universe_derived_columns():
             "data_quality_score": [90.0, 30.0, 80.0],
             "sector": ["Tech", "Tech", "Health"],
             "industry": ["Software", "Software", "Pharma"],
+            "peer_group": ["Application Software", "Application Software", "Pharma"],
             "latest_filing_date": [date(2025, 10, 31)] * 3,
             "latest_fiscal_period": ["FY2025"] * 3,
         }
@@ -105,6 +106,9 @@ def test_score_universe_derived_columns():
         "positive_flag_count",
         "sector_rank",
         "industry_rank",
+        "peer_group_rank",
+        "peer_group_count",
+        "best_in_peer_group",
         "best_in_industry",
     ]:
         assert col in results.columns
@@ -113,6 +117,7 @@ def test_score_universe_derived_columns():
     assert top["fundamental_percentile"] == 100.0
     assert top["fundamental_bucket"] == "TOP 1%"
     assert top["investment_status"] == "GOOD"
+    assert top["best_in_peer_group"] == True
     assert top["best_in_industry"] == True
 
     low_dq = results[results["ticker"] == "B"].iloc[0]

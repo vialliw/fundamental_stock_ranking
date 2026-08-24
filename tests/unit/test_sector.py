@@ -34,3 +34,23 @@ def test_classify_uses_sic_description():
         classifier = SectorClassifier(cfg_path)
         sector, industry = classifier.classify("6331")
         assert industry == "SIC 6331"
+
+
+def test_lookup_peer_group():
+    with tempfile.TemporaryDirectory() as tmp:
+        cfg_path = Path(tmp) / "sic.yaml"
+        cfg_path.write_text(
+            "industries: {}\n"
+            "peer_groups:\n  '7372': Application Software\n"
+            "ranges: []\n"
+        )
+        classifier = SectorClassifier(cfg_path)
+        assert classifier.lookup_peer_group("7372") == "Application Software"
+
+
+def test_lookup_peer_group_missing():
+    with tempfile.TemporaryDirectory() as tmp:
+        cfg_path = Path(tmp) / "sic.yaml"
+        cfg_path.write_text("industries: {}\npeer_groups: {}\nranges: []\n")
+        classifier = SectorClassifier(cfg_path)
+        assert classifier.lookup_peer_group("9999") is None
