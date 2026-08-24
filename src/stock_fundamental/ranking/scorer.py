@@ -11,6 +11,7 @@ from ..config.loader import load_ranking_config
 from ..config.models import RankingFullConfig
 from ..storage.duckdb import DuckDBManager
 from .flags import add_flag_columns
+from .peer import KEY_METRICS, add_peer_metrics
 
 logger = logging.getLogger(__name__)
 
@@ -125,6 +126,8 @@ def score_universe(
     df = add_flag_columns(df)
     df["investment_status"] = df.apply(_investment_status, axis=1)
 
+    df = add_peer_metrics(df)
+
     if "sector" in df.columns:
         df["sector_rank"] = df.groupby("sector")["composite_score"].rank(ascending=False, method="min").astype(int)
         df["sector_count"] = df.groupby("sector")["ticker"].transform("count").astype(int)
@@ -140,6 +143,19 @@ def score_universe(
     return df.sort_values("rank")
 
 
+def _duckdb_type(s: pd.Series) -> str:
+    dtype = str(s.dtype)
+    if dtype == "bool" or dtype == "boolean":
+        return "BOOLEAN"
+    if dtype.startswith("int"):
+        return "INTEGER"
+    if dtype.startswith("float"):
+        return "DOUBLE"
+    if "date" in dtype.lower():
+        return "DATE"
+    return "TEXT"
+
+
 def store_ranking(
     db: DuckDBManager,
     results: pd.DataFrame,
@@ -148,72 +164,29 @@ def store_ranking(
     if results.empty:
         return
 
-    ranking_cols = [
-        "analysis_date",
-        "rank",
-        "ticker",
-        "company_name",
-        "cik",
-        "sector",
-        "industry",
-        "composite_score",
-        "data_quality_score",
-        "growth_score",
-        "profitability_score",
-        "cash_generation_score",
-        "balance_sheet_score",
-        "shareholder_quality_score",
-        "stability_score",
-        "latest_filing_date",
-        "latest_fiscal_period",
-        "fundamental_percentile",
-        "fundamental_bucket",
-        "confidence_adjusted_score",
-        "data_completeness_score",
-        "investment_status",
-        "red_flags",
-        "positive_flags",
-        "red_flag_count",
-        "positive_flag_count",
-        "sector_rank",
-        "industry_rank",
-        "peer_group_rank",
-        "peer_group_count",
-        "best_in_peer_group",
-        "sector_count",
-        "industry_count",
-        "best_in_industry",
-    ]
-
-    existing = [c for c in ranking_cols if c in results.columns]
-    df = results[existing].copy()
+    # Keep all result columns (including dynamically generated peer metrics)
+    df = results.copy()
     for c in ["analysis_date", "latest_filing_date"]:
         if c in df.columns:
             df[c] = pd.to_datetime(df[c], errors="coerce").dt.date
 
+    # Ensure every column that will be inserted exists in the table
+    for col in df.columns:
+        sql_type = _duckdb_type(df[col])
+        db._con.execute(
+            f'ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "{col}" {sql_type}'
+        )
+
     db._con.execute("DELETE FROM ranking_results WHERE analysis_date = ?", [str(analysis_date)])
     db._con.register("ranking_df", df)
+
+    cols = [f'"{c}"' for c in df.columns]
+    col_list = ", ".join(cols)
+    select_list = ", ".join(f'"{c}"' for c in df.columns)
     db._con.execute(
-        """
-        INSERT INTO ranking_results
-            (analysis_date, rank, ticker, company_name, cik, sector, industry, peer_group,
-             composite_score, data_quality_score, growth_score, profitability_score,
-             cash_generation_score, balance_sheet_score, shareholder_quality_score,
-             stability_score, latest_filing_date, latest_fiscal_period,
-             fundamental_percentile, fundamental_bucket, confidence_adjusted_score,
-             data_completeness_score, investment_status, red_flags, positive_flags,
-             red_flag_count, positive_flag_count, sector_rank, industry_rank,
-             peer_group_rank, peer_group_count, best_in_peer_group,
-             sector_count, industry_count, best_in_industry)
-        SELECT analysis_date, rank, ticker, company_name, cik, sector, industry, peer_group,
-               composite_score, data_quality_score, growth_score, profitability_score,
-               cash_generation_score, balance_sheet_score, shareholder_quality_score,
-               stability_score, latest_filing_date, latest_fiscal_period,
-               fundamental_percentile, fundamental_bucket, confidence_adjusted_score,
-               data_completeness_score, investment_status, red_flags, positive_flags,
-               red_flag_count, positive_flag_count, sector_rank, industry_rank,
-               peer_group_rank, peer_group_count, best_in_peer_group,
-               sector_count, industry_count, best_in_industry
+        f"""
+        INSERT INTO ranking_results ({col_list})
+        SELECT {select_list}
         FROM ranking_df
         """
     )

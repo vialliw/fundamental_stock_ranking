@@ -83,6 +83,7 @@ def test_score_universe_derived_columns():
             "company_name": ["A Co", "B Co", "C Co"],
             "revenue_growth": [0.30, 0.20, 0.10],
             "gross_margin": [0.50, 0.40, 0.30],
+            "roic": [0.20, 0.15, 0.10],
             "data_quality_score": [90.0, 30.0, 80.0],
             "sector": ["Tech", "Tech", "Health"],
             "industry": ["Software", "Software", "Pharma"],
@@ -110,6 +111,8 @@ def test_score_universe_derived_columns():
         "peer_group_count",
         "best_in_peer_group",
         "best_in_industry",
+        "roic_industry_median",
+        "roic_industry_percentile",
     ]:
         assert col in results.columns
 
