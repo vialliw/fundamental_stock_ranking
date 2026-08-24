@@ -155,7 +155,9 @@ class DuckDBManager:
                 shareholder_quality_score DOUBLE,
                 stability_score DOUBLE,
                 latest_filing_date DATE,
-                latest_fiscal_period TEXT
+                latest_fiscal_period TEXT,
+                quadrant TEXT,
+                quadrant_intensity DOUBLE
             )
             """
         )
@@ -183,6 +185,8 @@ class DuckDBManager:
         self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS score_change_1y DOUBLE")
         self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS quality_trend TEXT")
         self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS fundamental_momentum DOUBLE")
+        self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS quadrant TEXT")
+        self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS quadrant_intensity DOUBLE")
 
         self._con.execute(
             """

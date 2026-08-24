@@ -27,6 +27,7 @@ from .ingestion.pipeline import ingest_tickers
 from .ingestion.raw_store import RawStore
 from .logging_config import setup_logging
 from .ranking.momentum import add_momentum
+from .ranking.quadrant import add_quadrant_columns
 from .ranking.scorer import score_universe, store_ranking
 from .reporting.export import RankingExporter
 from .storage.duckdb import DuckDBManager
@@ -202,6 +203,7 @@ def _cmd_pipeline(args: argparse.Namespace) -> int:
     ranking_cfg = load_ranking_config()
     results = score_universe(metrics, ranking_cfg, analysis_date)
     results = add_momentum(results, db, analysis_date)
+    results = add_quadrant_columns(results)
     store_ranking(db, results, analysis_date)
 
     # 5. export
