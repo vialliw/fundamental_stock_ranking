@@ -4,7 +4,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any
 
-from ..fundamentals.sector import SectorClassifier
+from ..fundamentals.sector import SectorClassifier, _normalize_description
 from .client import SECClient
 
 logger = logging.getLogger(__name__)
@@ -79,7 +79,12 @@ class TickerResolver:
         sic = str(submissions.get("sic", "")) or None
 
         classifier = SectorClassifier()
-        sector, industry = classifier.classify(sic)
+        sector, fallback_industry = classifier.classify(sic)
+
+        # Priority: YAML override > SEC sicDescription > SIC code fallback
+        yaml_industry = classifier.lookup_industry(sic)
+        sic_description = _normalize_description(submissions.get("sicDescription"))
+        industry = yaml_industry or sic_description or fallback_industry
 
         return Company(
             ticker=upper,
