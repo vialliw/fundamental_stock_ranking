@@ -10,6 +10,7 @@ import pandas as pd
 from ..config.loader import load_ranking_config
 from ..config.models import RankingFullConfig
 from ..storage.duckdb import DuckDBManager
+from .flags import add_flag_columns
 
 logger = logging.getLogger(__name__)
 
@@ -28,16 +29,47 @@ def _percentile(s: pd.Series) -> pd.Series:
     return s.rank(pct=True) * 100.0
 
 
-def _investment_status(dq: float) -> str:
-    if pd.isna(dq):
+def _investment_status(row: pd.Series) -> str:
+    dq = row["data_quality_score"]
+    if pd.isna(dq) or dq < 40:
         return "INSUFFICIENT_DATA"
-    if dq >= 80:
-        return "NORMAL"
-    if dq >= 60:
-        return "WARNING"
-    if dq >= 40:
-        return "LOW_CONFIDENCE"
-    return "INSUFFICIENT_DATA"
+    if row.get("red_flag_count", 0) >= 3:
+        return "HIGH_RISK"
+    if (
+        row.get("positive_flag_count", 0) >= 3
+        and row["composite_score"] >= 80
+        and dq >= 80
+    ):
+        return "EXCEPTIONAL"
+    if (
+        row.get("positive_flag_count", 0) >= 2
+        and row["composite_score"] >= 70
+        and dq >= 70
+    ):
+        return "GOOD"
+    if row["composite_score"] >= 60 and dq >= 60:
+        return "WATCH"
+    return "WEAK"
+
+
+def _fundamental_bucket(percentile: float) -> str:
+    if percentile >= 99:
+        return "TOP 1%"
+    if percentile >= 95:
+        return "TOP 5%"
+    if percentile >= 90:
+        return "TOP 10%"
+    if percentile >= 80:
+        return "TOP 20%"
+    if percentile <= 1:
+        return "BOTTOM 1%"
+    if percentile <= 5:
+        return "BOTTOM 5%"
+    if percentile <= 10:
+        return "BOTTOM 10%"
+    if percentile <= 20:
+        return "BOTTOM 20%"
+    return "MID"
 
 
 def score_universe(
@@ -86,8 +118,12 @@ def score_universe(
 
     n = len(df)
     df["fundamental_percentile"] = ((n - df["rank"]) / max(1, n - 1) * 100.0).round(2)
+    df["fundamental_bucket"] = df["fundamental_percentile"].apply(_fundamental_bucket)
     df["confidence_adjusted_score"] = (df["composite_score"] * (0.5 + 0.5 * df["data_quality_score"] / 100.0)).round(2)
-    df["investment_status"] = df["data_quality_score"].apply(_investment_status)
+    df["data_completeness_score"] = df["data_quality_score"]
+
+    df = add_flag_columns(df)
+    df["investment_status"] = df.apply(_investment_status, axis=1)
 
     if "sector" in df.columns:
         df["sector_rank"] = df.groupby("sector")["composite_score"].rank(ascending=False, method="min").astype(int)
@@ -127,8 +163,14 @@ def store_ranking(
         "latest_filing_date",
         "latest_fiscal_period",
         "fundamental_percentile",
+        "fundamental_bucket",
         "confidence_adjusted_score",
+        "data_completeness_score",
         "investment_status",
+        "red_flags",
+        "positive_flags",
+        "red_flag_count",
+        "positive_flag_count",
         "sector_rank",
         "industry_rank",
         "sector_count",
@@ -151,14 +193,18 @@ def store_ranking(
              composite_score, data_quality_score, growth_score, profitability_score,
              cash_generation_score, balance_sheet_score, shareholder_quality_score,
              stability_score, latest_filing_date, latest_fiscal_period,
-             fundamental_percentile, confidence_adjusted_score, investment_status,
-             sector_rank, industry_rank, sector_count, industry_count, best_in_industry)
+             fundamental_percentile, fundamental_bucket, confidence_adjusted_score,
+             data_completeness_score, investment_status, red_flags, positive_flags,
+             red_flag_count, positive_flag_count, sector_rank, industry_rank,
+             sector_count, industry_count, best_in_industry)
         SELECT analysis_date, rank, ticker, company_name, cik, sector, industry,
                composite_score, data_quality_score, growth_score, profitability_score,
                cash_generation_score, balance_sheet_score, shareholder_quality_score,
                stability_score, latest_filing_date, latest_fiscal_period,
-               fundamental_percentile, confidence_adjusted_score, investment_status,
-               sector_rank, industry_rank, sector_count, industry_count, best_in_industry
+               fundamental_percentile, fundamental_bucket, confidence_adjusted_score,
+               data_completeness_score, investment_status, red_flags, positive_flags,
+               red_flag_count, positive_flag_count, sector_rank, industry_rank,
+               sector_count, industry_count, best_in_industry
         FROM ranking_df
         """
     )

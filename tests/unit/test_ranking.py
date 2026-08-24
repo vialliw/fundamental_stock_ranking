@@ -93,16 +93,26 @@ def test_score_universe_derived_columns():
     cfg = load_ranking_config()
     results = score_universe(df, cfg, date(2026, 1, 1))
 
-    assert "fundamental_percentile" in results.columns
-    assert "confidence_adjusted_score" in results.columns
-    assert "investment_status" in results.columns
-    assert "sector_rank" in results.columns
-    assert "industry_rank" in results.columns
-    assert "best_in_industry" in results.columns
+    for col in [
+        "fundamental_percentile",
+        "fundamental_bucket",
+        "confidence_adjusted_score",
+        "data_completeness_score",
+        "investment_status",
+        "red_flags",
+        "positive_flags",
+        "red_flag_count",
+        "positive_flag_count",
+        "sector_rank",
+        "industry_rank",
+        "best_in_industry",
+    ]:
+        assert col in results.columns
 
     top = results.iloc[0]
     assert top["fundamental_percentile"] == 100.0
-    assert top["investment_status"] == "NORMAL"
+    assert top["fundamental_bucket"] == "TOP 1%"
+    assert top["investment_status"] == "GOOD"
     assert top["best_in_industry"] == True
 
     low_dq = results[results["ticker"] == "B"].iloc[0]
