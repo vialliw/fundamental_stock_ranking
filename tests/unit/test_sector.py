@@ -27,13 +27,13 @@ def test_lookup_industry_missing():
 
 
 def test_classify_uses_sic_description():
-    """classify still works; fallback is SIC code."""
+    """classify falls back to the bundled SIC description dictionary."""
     with tempfile.TemporaryDirectory() as tmp:
         cfg_path = Path(tmp) / "sic.yaml"
         cfg_path.write_text("industries: {}\nranges: []\n")
         classifier = SectorClassifier(cfg_path)
         sector, industry = classifier.classify("6331")
-        assert industry == "SIC 6331"
+        assert "FIRE, MARINE & CASUALTY INSURANCE" in industry
 
 
 def test_lookup_peer_group():
@@ -54,3 +54,13 @@ def test_lookup_peer_group_missing():
         cfg_path.write_text("industries: {}\npeer_groups: {}\nranges: []\n")
         classifier = SectorClassifier(cfg_path)
         assert classifier.lookup_peer_group("9999") is None
+
+
+def test_lookup_description():
+    classifier = SectorClassifier()
+    assert "ELECTRONIC COMPUTERS" in (classifier.lookup_description("3571") or "")
+
+
+def test_lookup_description_with_leading_zeros():
+    classifier = SectorClassifier()
+    assert "AGRICULTURAL SERVICES" in (classifier.lookup_description("0700") or "")
