@@ -113,6 +113,8 @@ def test_score_universe_derived_columns():
         "best_in_industry",
         "roic_industry_median",
         "roic_industry_percentile",
+        "why_good",
+        "why_bad",
     ]:
         assert col in results.columns
 

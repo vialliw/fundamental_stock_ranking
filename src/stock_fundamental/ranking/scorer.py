@@ -10,6 +10,7 @@ import pandas as pd
 from ..config.loader import load_ranking_config
 from ..config.models import RankingFullConfig
 from ..storage.duckdb import DuckDBManager
+from .explain import add_explanation_columns
 from .flags import add_flag_columns
 from .peer import KEY_METRICS, add_peer_metrics
 
@@ -140,6 +141,7 @@ def score_universe(
 
     df = add_flag_columns(df)
     df["investment_status"] = df.apply(_investment_status, axis=1)
+    df = add_explanation_columns(df, ranking_cfg)
 
     df = add_peer_metrics(df)
 

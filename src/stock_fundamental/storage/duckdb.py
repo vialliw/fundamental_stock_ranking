@@ -163,6 +163,8 @@ class DuckDBManager:
                 balance_sheet_coverage DOUBLE,
                 shareholder_quality_coverage DOUBLE,
                 stability_coverage DOUBLE,
+                why_good TEXT,
+                why_bad TEXT,
                 quadrant TEXT,
                 quadrant_intensity DOUBLE
             )
@@ -181,6 +183,8 @@ class DuckDBManager:
         self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS balance_sheet_coverage DOUBLE")
         self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS shareholder_quality_coverage DOUBLE")
         self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS stability_coverage DOUBLE")
+        self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS why_good TEXT")
+        self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS why_bad TEXT")
         self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS investment_status TEXT")
         self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS red_flags TEXT")
         self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS positive_flags TEXT")
