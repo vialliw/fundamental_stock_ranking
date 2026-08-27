@@ -7,6 +7,8 @@ from datetime import date, datetime
 from math import ceil
 from pathlib import Path
 
+import pandas as pd
+
 from .config.loader import (
     load_app_config,
     load_ranking_config,
@@ -129,7 +131,7 @@ def _cmd_export(args: argparse.Namespace) -> int:
     else:
         # Default to the most recent ranking run
         latest = db.query_df("SELECT MAX(analysis_date) as latest FROM ranking_results").iloc[0]["latest"]
-        if not latest:
+        if not latest or (hasattr(latest, "isna") and pd.isna(latest)):
             print("export: no ranking results; run rank first")
             db.close()
             return 1
@@ -160,9 +162,12 @@ def _cmd_pipeline(args: argparse.Namespace) -> int:
         pull_mappings(raw_dir, app.storage.cloud)
         pull_database(Path(app.storage.database), app.storage.cloud)
 
-    # 1. ingest
-    tickers = load_universe_config().effective_tickers
-    ingest_tickers(tickers)
+    # 1. ingest (skip if using existing DB)
+    if not getattr(args, "skip_ingest", False):
+        tickers = load_universe_config().effective_tickers
+        ingest_tickers(tickers)
+    else:
+        logger.info("Skipping ingest; using existing companies and normalized_facts")
 
     # 2. normalize
     xbrl = load_xbrl_mapping()
@@ -195,6 +200,12 @@ def _cmd_pipeline(args: argparse.Namespace) -> int:
         db.insert_normalized_facts(norm_rows)
 
     # 3. metrics
+    company_count = db.query_df("SELECT COUNT(*) AS n FROM companies").iloc[0]["n"]
+    if int(company_count) == 0:
+        print("pipeline: companies table is empty; run without --skip-ingest first")
+        db.close()
+        return 1
+
     engine = MetricsEngine(db, app_config=app, analysis_date=analysis_date)
     metrics = engine.calculate()
     engine.store(metrics, analysis_date)
@@ -275,7 +286,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     export = sub.add_parser("export", help="Export ranking for a date")
     export.add_argument("--date", type=str, default=None, help="Export historical ranking as YYYY-MM-DD (default: latest)")
-    sub.add_parser("pipeline", help="Run validate->ingest->normalize->metrics->rank->export")
+    pipeline = sub.add_parser("pipeline", help="Run validate->ingest->normalize->metrics->rank->export")
+    pipeline.add_argument("--skip-ingest", action="store_true", default=False, help="Skip SEC ingest and use existing DB/cache")
 
     ingest_bulk = sub.add_parser("ingest-bulk", help="Download and extract a bulk SEC financial statements ZIP")
     ingest_bulk.add_argument("--year", type=int, required=True)
