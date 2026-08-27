@@ -124,6 +124,27 @@ def test_store_roundtrip(aapl_companyfacts, xbrl_mapping, temp_duckdb):
     assert len(stored) == expected_count, f"stored {len(stored)} rows, expected {expected_count}"
 
 
+def test_calculate_no_complex_dtypes(aapl_companyfacts, xbrl_mapping, temp_duckdb):
+    """Metrics output must not contain complex128 columns."""
+    temp_duckdb.insert_company(
+        "AAPL",
+        "0000320193",
+        "Apple Inc.",
+        "NMS",
+        "3571",
+        "Technology / Hardware",
+        "Electronic Computers",
+    )
+    temp_duckdb.insert_raw_facts(normalize_company_facts("0000320193", "AAPL", aapl_companyfacts))
+    temp_duckdb.insert_normalized_facts(normalize_mapped_facts("0000320193", "AAPL", aapl_companyfacts, xbrl_mapping))
+
+    app = load_app_config()
+    engine = MetricsEngine(temp_duckdb, app_config=app, analysis_date=date(2026, 8, 22))
+    metrics = engine.calculate()
+    complex_cols = metrics.select_dtypes(include="complex").columns.tolist()
+    assert not complex_cols, f"Complex columns found: {complex_cols}"
+
+
 def test_load_facts_respects_lookback(aapl_companyfacts, xbrl_mapping, temp_duckdb):
     """MetricsEngine._load_facts should drop facts older than annual_periods/quarterly_periods."""
     temp_duckdb.insert_company(

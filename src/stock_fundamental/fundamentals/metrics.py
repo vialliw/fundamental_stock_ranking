@@ -264,6 +264,7 @@ class MetricsEngine:
                 not use_ttm
                 and pd.notna(revenue)
                 and pd.notna(revenue_ago)
+                and revenue > 0
                 and revenue_ago > 0
                 and cagr_years > 0
             ):
