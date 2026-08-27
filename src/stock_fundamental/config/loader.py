@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +20,8 @@ def _load_yaml(path: Path) -> dict[str, Any]:
 
 
 def load_app_config(path: Path | None = None) -> AppConfig:
-    path = path or (DEFAULT_CONFIG_DIR / "config.yaml")
+    if path is None:
+        path = Path(os.environ.get("STOCK_FUNDAMENTAL_CONFIG", DEFAULT_CONFIG_DIR / "config.yaml"))
     data = _load_yaml(path)
     return AppConfig.model_validate(data)
 
