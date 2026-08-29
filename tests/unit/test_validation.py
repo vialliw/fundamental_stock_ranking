@@ -1,5 +1,6 @@
 from stock_fundamental.storage.duckdb import DuckDBManager
 from stock_fundamental.validation.securities import validate_securities
+from stock_fundamental.validation.classification import validate_classification
 
 
 def test_validate_securities_multi_ticker_cik(temp_duckdb):
@@ -31,3 +32,25 @@ def test_validate_securities_fails_on_duplicate_ranking_rows(temp_duckdb):
     assert len(report.duplicate_ranking_rows) == 1
     assert report.duplicate_ranking_rows[0] == ("0000320193", "AAPL", 2)
     assert not report.is_valid
+
+
+def test_validate_classification_coverage(temp_duckdb):
+    temp_duckdb.insert_company(
+        "AAPL", "0000320193", "Apple Inc.", "NMS", "3571",
+        "Technology", "Software", "Application Software",
+        "ELECTRONIC COMPUTERS",
+    )
+    temp_duckdb.insert_company(
+        "X", "9999999", "Unknown Inc.", "NMS", "9999",
+        "Unknown", "Unknown", "Unknown",
+        None,
+    )
+    report = validate_classification(temp_duckdb)
+    assert report.total == 2
+    assert report.sector_mapped == 1
+    assert report.sector_unknown == 1
+    assert report.industry_mapped == 1
+    assert report.industry_unknown == 1
+    assert report.peer_group_mapped == 1
+    assert report.peer_group_unknown == 1
+    assert report.is_valid

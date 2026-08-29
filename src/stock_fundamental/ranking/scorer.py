@@ -145,17 +145,19 @@ def score_universe(
 
     df = add_peer_metrics(df)
 
-    if "sector" in df.columns:
-        df["sector_rank"] = df.groupby("sector")["composite_score"].rank(ascending=False, method="min").astype(int)
-        df["sector_count"] = df.groupby("sector")["ticker"].transform("count").astype(int)
-    if "industry" in df.columns:
-        df["industry_rank"] = df.groupby("industry")["composite_score"].rank(ascending=False, method="min").astype(int)
-        df["industry_count"] = df.groupby("industry")["ticker"].transform("count").astype(int)
-        df["best_in_industry"] = (df["industry_rank"] == 1)
-    if "peer_group" in df.columns:
-        df["peer_group_rank"] = df.groupby("peer_group")["composite_score"].rank(ascending=False, method="min").astype(int)
-        df["peer_group_count"] = df.groupby("peer_group")["ticker"].transform("count").astype(int)
-        df["best_in_peer_group"] = (df["peer_group_rank"] == 1)
+    def _add_group_rank(col: str) -> None:
+        if col not in df.columns:
+            return
+        mask = df[col].ne("Unknown") & df[col].notna()
+        # Use the group label only for mapped rows; Unknown rows stay NaN.
+        group = df[col].where(mask)
+        df[f"{col}_rank"] = df["composite_score"].groupby(group).rank(ascending=False, method="min").astype("Int64")
+        df[f"{col}_count"] = df["ticker"].where(mask).groupby(group).transform("count").astype("Int64")
+        df[f"best_in_{col}"] = (df[f"{col}_rank"] == 1).fillna(False)
+
+    _add_group_rank("sector")
+    _add_group_rank("industry")
+    _add_group_rank("peer_group")
 
     return df.sort_values("rank")
 

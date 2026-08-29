@@ -158,3 +158,36 @@ def test_winsorize_with_inf():
     s = pd.Series([1.0, 2.0, np.inf, 3.0])
     out = _winsorize(s, 0.05, 0.95)
     assert not out.isna().all()
+
+
+def test_score_universe_unknown_peer_group_not_ranked():
+    df = pd.DataFrame({
+        "ticker": ["A", "B", "C"],
+        "cik": ["1", "2", "3"],
+        "sector": ["Technology", "Technology", "Unknown"],
+        "industry": ["Software", "Software", "Unknown"],
+        "peer_group": ["Software", "Unknown", "Unknown"],
+        "revenue_growth": [0.1, 0.2, 0.3],
+    })
+    df["composite_score"] = 50.0
+    df["data_quality_score"] = 80.0
+    df["growth_score"] = 50.0
+    df["profitability_score"] = 50.0
+    df["cash_generation_score"] = 50.0
+    df["balance_sheet_score"] = 50.0
+    df["shareholder_quality_score"] = 50.0
+    df["stability_score"] = 50.0
+    ranking_cfg = load_ranking_config()
+    out = score_universe(df, ranking_cfg, date(2026, 8, 29))
+
+    # Unknown peer_group should not be treated as a real group
+    assert out["peer_group_count"].isna().sum() == 2
+    assert out.loc[1, "peer_group_rank"] is pd.NA or pd.isna(out.loc[1, "peer_group_rank"])
+    assert out.loc[2, "peer_group_rank"] is pd.NA or pd.isna(out.loc[2, "peer_group_rank"])
+    assert pd.isna(out.loc[1, "best_in_peer_group"]) or not out.loc[1, "best_in_peer_group"]
+    assert pd.isna(out.loc[2, "best_in_peer_group"]) or not out.loc[2, "best_in_peer_group"]
+
+    # Known peer_group A is rank 1 in its group
+    assert out.loc[0, "peer_group_rank"] == 1
+    assert out.loc[0, "peer_group_count"] == 1
+    assert out.loc[0, "best_in_peer_group"] == True

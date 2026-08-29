@@ -35,6 +35,7 @@ class DuckDBManager:
                 company_name TEXT,
                 exchange TEXT,
                 sic TEXT,
+                sic_description TEXT,
                 sector TEXT,
                 industry TEXT,
                 peer_group TEXT,
@@ -42,6 +43,7 @@ class DuckDBManager:
             )
             """
         )
+        self._con.execute("ALTER TABLE companies ADD COLUMN IF NOT EXISTS sic_description TEXT")
         self._con.execute("ALTER TABLE companies ADD COLUMN IF NOT EXISTS sector TEXT")
         self._con.execute("ALTER TABLE companies ADD COLUMN IF NOT EXISTS industry TEXT")
         self._con.execute("ALTER TABLE companies ADD COLUMN IF NOT EXISTS peer_group TEXT")
@@ -230,13 +232,14 @@ class DuckDBManager:
         sector: str | None = None,
         industry: str | None = None,
         peer_group: str | None = None,
+        sic_description: str | None = None,
     ) -> None:
         self._con.execute(
             """
-            INSERT OR REPLACE INTO companies (ticker, cik, company_name, exchange, sic, sector, industry, peer_group, active)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, TRUE)
+            INSERT OR REPLACE INTO companies (ticker, cik, company_name, exchange, sic, sector, industry, peer_group, sic_description, active)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE)
             """,
-            [ticker, cik, name, exchange, sic, sector, industry, peer_group],
+            [ticker, cik, name, exchange, sic, sector, industry, peer_group, sic_description],
         )
 
     def insert_filings(self, cik: str, filings: list[dict[str, Any]]) -> None:

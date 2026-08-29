@@ -40,12 +40,15 @@ def add_peer_metrics(df: pd.DataFrame, key_metrics: list[str] | None = None) -> 
             if group_col not in df.columns:
                 continue
 
-            median = df.groupby(group_col)[metric].transform("median")
+            # Do not treat "Unknown" as a real comparison group.
+            group = df[group_col].where(df[group_col].ne("Unknown"))
+
+            median = df[metric].groupby(group).transform("median")
             df[f"{metric}_{group_col}_median"] = median
 
             # Percentile within the group, 0-100; NaN stays NaN
             df[f"{metric}_{group_col}_percentile"] = (
-                df.groupby(group_col)[metric].rank(pct=True) * 100.0
+                df[metric].groupby(group).rank(pct=True) * 100.0
             )
 
     return df

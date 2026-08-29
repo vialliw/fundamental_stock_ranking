@@ -17,6 +17,7 @@ class Company:
     company_name: str
     exchange: str | None
     sic: str | None
+    sic_description: str | None = None
     sector: str | None = None
     industry: str | None = None
     peer_group: str | None = None
@@ -80,20 +81,11 @@ class TickerResolver:
         sic = str(submissions.get("sic", "")) or None
 
         classifier = SectorClassifier()
-        sector, fallback_industry = classifier.classify(sic)
+        sector, industry, peer_group = classifier.classify(sic)
 
-        # Priority: YAML override > SEC sicDescription > SIC dictionary > SIC code fallback
-        yaml_industry = classifier.lookup_industry(sic)
-        sic_description = _normalize_description(submissions.get("sicDescription"))
-        industry = (
-            yaml_industry
-            or sic_description
-            or classifier.lookup_description(sic)
-            or fallback_industry
-        )
-
-        # Peer group is the most granular; fall back to industry when not defined
-        peer_group = classifier.lookup_peer_group(sic) or industry
+        # Raw SIC description is metadata, not an investment classification.
+        sec_sic_description = _normalize_description(submissions.get("sicDescription"))
+        sic_description = sec_sic_description or classifier.lookup_description(sic)
 
         return Company(
             ticker=upper,
@@ -101,6 +93,7 @@ class TickerResolver:
             company_name=company_name,
             exchange=exchange,
             sic=sic,
+            sic_description=sic_description,
             sector=sector,
             industry=industry,
             peer_group=peer_group,

@@ -116,6 +116,8 @@ def test_store_roundtrip(aapl_companyfacts, xbrl_mapping, temp_duckdb):
         "latest_fiscal_period",
         "latest_filing_date",
         "data_quality_score",
+        "sic",
+        "sic_description",
         "sector",
         "industry",
         "peer_group",

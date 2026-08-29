@@ -1,154 +1,259 @@
+# Investment-oriented SIC taxonomy.
+# This file is the source of truth for:
+#   investment_sector  -> top of the hierarchy
+#   investment_industry -> mid level
+#   peer_group         -> most granular
+#
+# It intentionally does NOT use raw SIC descriptions as investment industry/sector.
+# Raw SIC descriptions live in companies.sic_description.
+
 ranges:
+  # Primary / Materials
   - start: "0100"
     end: "0999"
     sector: Agriculture
   - start: "1000"
+    end: "1299"
+    sector: Materials
+  - start: "1400"
     end: "1499"
-    sector: Mining
-  - start: "1500"
-    end: "1799"
-    sector: Construction
-  - start: "1800"
-    end: "1999"
-    sector: Not Classified
-  - start: "2000"
-    end: "2199"
-    sector: Food & Tobacco
-  - start: "2200"
-    end: "2299"
-    sector: Textile Mill Products
-  - start: "2300"
-    end: "2399"
-    sector: Apparel
-  - start: "2400"
-    end: "2499"
-    sector: Lumber & Wood
-  - start: "2500"
-    end: "2599"
-    sector: Furniture
-  - start: "2600"
-    end: "2669"
-    sector: Paper
-  - start: "2670"
-    end: "2699"
-    sector: Printing & Publishing
-  - start: "2700"
-    end: "2799"
-    sector: Chemicals
-  - start: "2800"
-    end: "2829"
-    sector: Chemicals
-  - start: "2830"
-    end: "2839"
-    sector: Pharmaceuticals
-  - start: "2840"
-    end: "2899"
-    sector: Chemicals
+    sector: Materials
+  # Energy
+  - start: "1300"
+    end: "1399"
+    sector: Energy
   - start: "2900"
     end: "2999"
-    sector: Energy / Petroleum
-  - start: "3000"
-    end: "3299"
-    sector: Rubber & Plastics
-  - start: "3300"
-    end: "3399"
-    sector: Primary Metal
+    sector: Energy
+  # Industrials
+  - start: "1500"
+    end: "1799"
+    sector: Industrials
   - start: "3400"
     end: "3499"
-    sector: Fabricated Metal
+    sector: Industrials
   - start: "3500"
-    end: "3599"
-    sector: Technology / Hardware
-  - start: "3600"
+    end: "3569"
+    sector: Industrials
+  - start: "4200"
+    end: "4399"
+    sector: Industrials
+  - start: "4600"
+    end: "4699"
+    sector: Industrials
+  - start: "7000"
+    end: "7099"
+    sector: Industrials
+  # Technology
+  - start: "3570"
     end: "3699"
-    sector: Technology / Electronics
+    sector: Technology
+  - start: "7370"
+    end: "7379"
+    sector: Technology
+  # Healthcare
+  - start: "2830"
+    end: "2839"
+    sector: Healthcare
+  - start: "3840"
+    end: "3859"
+    sector: Healthcare
+  - start: "8000"
+    end: "8099"
+    sector: Healthcare
+  # Consumer Staples
+  - start: "2000"
+    end: "2199"
+    sector: Consumer Staples
+  - start: "5400"
+    end: "5411"
+    sector: Consumer Staples
+  # Consumer Discretionary
+  - start: "2200"
+    end: "2399"
+    sector: Consumer Discretionary
   - start: "3700"
     end: "3799"
-    sector: Transportation Equipment
-  - start: "3800"
-    end: "3879"
-    sector: Measurement Instruments
-  - start: "3880"
-    end: "3999"
-    sector: Manufacturing
-  - start: "4000"
-    end: "4999"
-    sector: Transportation / Utilities
+    sector: Consumer Discretionary
+  - start: "4100"
+    end: "4199"
+    sector: Consumer Discretionary
   - start: "5000"
-    end: "5199"
-    sector: Wholesale
-  - start: "5200"
     end: "5999"
-    sector: Retail
+    sector: Consumer Discretionary
+  - start: "7000"
+    end: "7011"
+    sector: Consumer Discretionary
+  - start: "7990"
+    end: "7990"
+    sector: Consumer Discretionary
+  # Materials (chemicals, plastics, nonferrous)
+  - start: "2800"
+    end: "2829"
+    sector: Materials
+  - start: "2840"
+    end: "2899"
+    sector: Materials
+  - start: "3000"
+    end: "3299"
+    sector: Materials
+  - start: "3300"
+    end: "3399"
+    sector: Materials
+  # Utilities
+  - start: "4900"
+    end: "4999"
+    sector: Utilities
+  # Communication Services
+  - start: "4800"
+    end: "4899"
+    sector: Communication Services
+  # Financials
   - start: "6000"
     end: "6099"
-    sector: Depository Institutions
+    sector: Financials
   - start: "6100"
     end: "6199"
-    sector: Non-Depository Institutions
+    sector: Financials
   - start: "6200"
     end: "6299"
-    sector: Security & Commodity Brokers
+    sector: Financials
   - start: "6300"
     end: "6419"
-    sector: Insurance
+    sector: Financials
+  - start: "6700"
+    end: "6797"
+    sector: Financials
+  - start: "6799"
+    end: "6799"
+    sector: Financials
+  # Real Estate
   - start: "6500"
     end: "6599"
     sector: Real Estate
-  - start: "6600"
-    end: "6699"
-    sector: Holding & Investment Offices
-  - start: "6700"
-    end: "6799"
-    sector: Other Investment
-  - start: "7000"
+  - start: "1530"
+    end: "1549"
+    sector: Real Estate
+  # Services / misc business
+  - start: "7300"
     end: "7369"
     sector: Services
-  - start: "7370"
-    end: "7379"
-    sector: Technology / Software & Services
-  - start: "7380"
-    end: "7999"
-    sector: Services
-  - start: "8000"
+  - start: "8100"
     end: "8999"
     sector: Services
+  # Public Administration
   - start: "9000"
     end: "9999"
     sector: Public Administration
 
-industries:
-  "0100": "Agricultural Production—Crops"
-  "0111": "Wheat"
-  "0200": "Agricultural Production—Livestock"
-  "1300": "Oil & Gas Extraction"
-  "1311": "Crude Petroleum & Natural Gas"
-  "1381": "Drilling Oil & Gas Wells"
-  "1382": "Oil & Gas Field Exploration"
-  "1389": "Oil & Gas Field Services"
-  "2911": "Petroleum Refining"
-  "2834": "Pharmaceutical Preparations"
-  "3571": "Electronic Computers"
-  "3572": "Computer Storage Devices"
-  "3575": "Computer Terminals"
-  "3576": "Computer Communications Equipment"
-  "3577": "Computer Peripheral Equipment, Not Elsewhere Classified"
-  "3674": "Semiconductors & Related Devices"
-  "5961": "Catalog & Mail-Order Houses"
-  "6021": "National Commercial Banks"
-  "6022": "State Commercial Banks"
-  "6029": "Commercial Banks, Not Elsewhere Classified"
-  "5331": "Variety Stores"
-  "5411": "Grocery Stores"
-  "7370": "Services—Computer Programming, Data Processing, Etc."
-  "7371": "Computer Programming Services"
-  "7372": "Prepackaged Software"
-  "7373": "Computer Integrated Systems Design"
-  "7374": "Computer Processing & Data Preparation"
-  "7375": "Information Retrieval Services"
-  "7379": "Computer Related Services, Not Elsewhere Classified"
+# SIC-level overrides for the most common / economically ambiguous codes
+sector_overrides:
+  "3826": Technology
+  "6798": Real Estate
+  "6799": Real Estate
+  "1531": Real Estate
 
+# Investment industries (mid-level).
+# Mapped for the most frequent SIC codes in the universe.
+industries:
+  "7372": Software
+  "7371": Software
+  "7373": Technology Services
+  "7374": Technology Services
+  "7370": Technology Services
+  "7375": Internet & Information Services
+  "7379": Technology Services
+  "3572": Technology Hardware
+  "3663": Communications Equipment
+  "3674": Semiconductors
+  "3679": Electronic Components
+  "3823": Industrial Instruments
+  "3826": Laboratory Instruments
+  "2834": Pharmaceuticals
+  "2836": Biotechnology
+  "3841": Medical Devices
+  "3842": Medical Equipment
+  "6324": Healthcare Services
+  "6021": Banks
+  "6022": Banks
+  "6029": Banks
+  "6199": Other Investment
+  "6153": Other Investment
+  "6159": Other Investment
+  "6196": Other Investment
+  "6211": Investment Banking
+  "6221": Asset Management
+  "6282": Investment Management
+  "6331": Insurance
+  "6311": Insurance
+  "6411": Insurance
+  "4911": Electric Utilities
+  "4922": Gas Utilities
+  "4931": Electric & Other Utilities
+  "1389": Oilfield Services
+  "1311": Oil & Gas Exploration
+  "2911": Oil & Gas Refining
+  "2821": Chemicals
+  "3663": Communications Equipment
+  "3826": Laboratory Instruments
+  "1000": Metals & Mining
+  "3533": Industrial Machinery
+  "3711": Automotive
+  "3714": Auto Parts
+  "4213": Transportation & Logistics
+  "4512": Airlines
+  "4400": Marine Transportation
+  "4700": Personal Services
+  "5500": Automotive Retail
+  "5812": Restaurants
+  "5990": Specialty Retail
+  "5331": Variety Stores
+  "7011": Hotels & Resorts
+  "7990": Entertainment & Leisure
+  "7389": Business Services
+  "6500": REITs
+  "6798": REITs
+  "1531": Homebuilders
+
+# Most granular peer groups.
+# Where a specific peer group is not defined, the classifier will fall back
+# to the investment_industry for that SIC.
 peer_groups:
-  "7372": "Application Software"
-  "7371": "Computer Programming Services"
-  "7373": "Computer Integrated Systems"
+  "7372": Application Software
+  "2821": Chemicals
+  "3663": Communications Equipment
+  "3826": Laboratory Instruments
+  "7371": Programming Services
+  "7373": Systems Design
+  "7374": Data Processing
+  "7370": Computer Services
+  "7375": Internet Services
+  "6021": National Banks
+  "6022": State Banks
+  "6029": Commercial Banks
+  "6331": Property & Casualty Insurance
+  "6311": Life Insurance
+  "6411": Insurance Agencies
+  "4911": Electric Utilities
+  "4922": Gas Utilities
+  "4931": Integrated Utilities
+  "1389": Oilfield Services
+  "1311": Exploration & Production
+  "2911": Refining
+  "3674": Semiconductors
+  "2834": Pharmaceuticals
+  "2836": Biotechnology
+  "3841": Surgical Instruments
+  "3842": Medical Appliances
+  "3533": Construction Machinery
+  "4213": Trucking
+  "4512": Airlines
+  "4400": Water Transportation
+  "5500": Auto Dealers
+  "5812": Restaurants
+  "5331": Discount Stores
+  "5990": Retail Stores
+  "7011": Hotels
+  "6500": REITs
+  "6798": REITs
+  "1531": Homebuilders

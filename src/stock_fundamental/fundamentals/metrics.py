@@ -361,10 +361,10 @@ class MetricsEngine:
         # Fetch company names and sector/industry/peer labels.
         # Merge on ticker because companies may contain multiple share classes
         # (different tickers) for the same cik.
-        companies = self.db.query_df("SELECT cik, ticker, company_name, sector, industry, peer_group FROM companies")
+        companies = self.db.query_df("SELECT cik, ticker, company_name, sic, sic_description, sector, industry, peer_group FROM companies")
         if not companies.empty:
             # Keep only the metadata columns we need; cik is already in metrics.
-            companies = companies[["ticker", "company_name", "sector", "industry", "peer_group"]]
+            companies = companies[["ticker", "company_name", "sic", "sic_description", "sector", "industry", "peer_group"]]
             metrics = metrics.merge(companies, on="ticker", how="left", suffixes=("", "_comp"))
             if "company_name_comp" in metrics.columns and "company_name" in metrics.columns:
                 metrics["company_name"] = (
@@ -373,14 +373,11 @@ class MetricsEngine:
                     .fillna(metrics["company_name_comp"])
                 )
                 metrics = metrics.drop(columns=["company_name_comp"])
-            if "sector" not in metrics.columns:
-                metrics["sector"] = "Unknown"
-            if "industry" not in metrics.columns:
-                metrics["industry"] = "Unknown"
-            if "peer_group" not in metrics.columns:
-                metrics["peer_group"] = "Unknown"
-            else:
-                metrics["peer_group"] = metrics["peer_group"].fillna("Unknown")
+            for col in ("sic", "sic_description", "sector", "industry", "peer_group"):
+                if col not in metrics.columns:
+                    metrics[col] = "Unknown"
+                else:
+                    metrics[col] = metrics[col].fillna("Unknown")
 
         # Data quality: percentage of ranking factors with non-missing values,
         # then adjusted downward for shorter-than-desired histories
@@ -411,6 +408,8 @@ class MetricsEngine:
             "latest_fiscal_period",
             "latest_filing_date",
             "data_quality_score",
+            "sic",
+            "sic_description",
             "sector",
             "industry",
             "peer_group",
