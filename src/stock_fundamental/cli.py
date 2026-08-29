@@ -19,6 +19,7 @@ from .fundamentals.metrics import MetricsEngine
 from .fundamentals.normalize import normalize_company_facts, normalize_mapped_facts
 from .validation.securities import validate_securities, SecuritiesValidationReport
 from .validation.classification import validate_classification, ClassificationCoverageReport
+from .validation.benchmarks import validate_benchmarks, BenchmarkValidationReport
 from .ingestion.cloud_sync import (
     pull_database,
     pull_mappings,
@@ -120,12 +121,14 @@ def _cmd_rank(args: argparse.Namespace) -> int:
     results = score_universe(metrics, ranking_cfg, analysis_date)
     store_ranking(db, results, analysis_date)
 
-    # 5. validate: duplicate securities must be resolved
+    # 5. validate: duplicate securities and benchmarks must be resolved
     sec_report = validate_securities(db, analysis_date)
     class_report = validate_classification(db, analysis_date)
+    bench_report = validate_benchmarks(db, analysis_date)
     print(sec_report.to_text())
     print(class_report.to_text())
-    if not (sec_report.is_valid and class_report.is_valid):
+    print(bench_report.to_text())
+    if not (sec_report.is_valid and class_report.is_valid and bench_report.is_valid):
         db.close()
         return 1
 
@@ -166,10 +169,12 @@ def _cmd_validate(args: argparse.Namespace) -> int:
     analysis_date = datetime.strptime(args.date, "%Y-%m-%d").date() if args.date else None
     sec_report = validate_securities(db, analysis_date)
     class_report = validate_classification(db, analysis_date)
+    bench_report = validate_benchmarks(db, analysis_date)
     print(sec_report.to_text())
     print(class_report.to_text())
+    print(bench_report.to_text())
     db.close()
-    return 0 if (sec_report.is_valid and class_report.is_valid) else 1
+    return 0 if (sec_report.is_valid and class_report.is_valid and bench_report.is_valid) else 1
 
 
 def _cmd_pipeline(args: argparse.Namespace) -> int:
@@ -244,9 +249,11 @@ def _cmd_pipeline(args: argparse.Namespace) -> int:
     # 4.5 validate: duplicate securities and classification must be resolved
     sec_report = validate_securities(db, analysis_date)
     class_report = validate_classification(db, analysis_date)
+    bench_report = validate_benchmarks(db, analysis_date)
     print(sec_report.to_text())
     print(class_report.to_text())
-    if not (sec_report.is_valid and class_report.is_valid):
+    print(bench_report.to_text())
+    if not (sec_report.is_valid and class_report.is_valid and bench_report.is_valid):
         db.close()
         return 1
 

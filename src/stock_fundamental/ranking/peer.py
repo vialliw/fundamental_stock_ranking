@@ -2,6 +2,11 @@ from __future__ import annotations
 
 import pandas as pd
 
+from .benchmark import (
+    LEVEL_INDUSTRY,
+    LEVEL_PEER_GROUP,
+    attach_benchmark_metadata,
+)
 
 KEY_METRICS = [
     "revenue_growth",
@@ -36,19 +41,31 @@ def add_peer_metrics(df: pd.DataFrame, key_metrics: list[str] | None = None) -> 
 
         df[metric] = vals
 
-        for group_col in ("industry", "peer_group"):
+        for group_col, level in (("industry", LEVEL_INDUSTRY), ("peer_group", LEVEL_PEER_GROUP)):
             if group_col not in df.columns:
                 continue
 
             # Do not treat "Unknown" as a real comparison group.
-            group = df[group_col].where(df[group_col].ne("Unknown"))
+            mask = df[group_col].notna() & df[group_col].ne("Unknown")
+            group = df[group_col].where(mask)
+
+            # Sample size = number of non-NaN metric values in the group.
+            sample_size = (
+                df[metric]
+                .where(mask)
+                .groupby(group)
+                .transform("count")
+                .astype("Int64")
+            )
 
             median = df[metric].groupby(group).transform("median")
-            df[f"{metric}_{group_col}_median"] = median
+            median_col = f"{metric}_{group_col}_median"
+            df[median_col] = median
+            df = attach_benchmark_metadata(df, median_col, level, df[group_col], sample_size)
 
             # Percentile within the group, 0-100; NaN stays NaN
-            df[f"{metric}_{group_col}_percentile"] = (
-                df[metric].groupby(group).rank(pct=True) * 100.0
-            )
+            percentile_col = f"{metric}_{group_col}_percentile"
+            df[percentile_col] = df[metric].groupby(group).rank(pct=True) * 100.0
+            df = attach_benchmark_metadata(df, percentile_col, level, df[group_col], sample_size)
 
     return df

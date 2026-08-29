@@ -10,6 +10,13 @@ import pandas as pd
 from ..config.loader import load_ranking_config
 from ..config.models import RankingFullConfig
 from ..storage.duckdb import DuckDBManager
+from .benchmark import (
+    LEVEL_GLOBAL,
+    LEVEL_INDUSTRY,
+    LEVEL_PEER_GROUP,
+    LEVEL_SECTOR,
+    attach_benchmark_metadata,
+)
 from .explain import add_explanation_columns
 from .flags import add_flag_columns
 from .peer import KEY_METRICS, add_peer_metrics
@@ -135,6 +142,10 @@ def score_universe(
 
     n = len(df)
     df["fundamental_percentile"] = ((n - df["rank"]) / max(1, n - 1) * 100.0).round(2)
+    global_group = pd.Series(["all_securities"] * n, index=df.index)
+    global_n = pd.Series([n] * n, index=df.index, dtype="Int64")
+    df = attach_benchmark_metadata(df, "fundamental_percentile", LEVEL_GLOBAL, global_group, global_n)
+
     df["fundamental_bucket"] = df["fundamental_percentile"].apply(_fundamental_bucket)
     df["confidence_adjusted_score"] = (df["composite_score"] * (0.5 + 0.5 * df["data_quality_score"] / 100.0)).round(2)
     df["data_completeness_score"] = df["data_quality_score"]
@@ -145,30 +156,33 @@ def score_universe(
 
     df = add_peer_metrics(df)
 
-    def _add_group_rank(col: str) -> None:
+    def _add_group_rank(col: str, level: str) -> None:
         if col not in df.columns:
             return
         mask = df[col].ne("Unknown") & df[col].notna()
         # Use the group label only for mapped rows; Unknown rows stay NaN.
         group = df[col].where(mask)
         df[f"{col}_rank"] = df["composite_score"].groupby(group).rank(ascending=False, method="min").astype("Int64")
-        df[f"{col}_count"] = df["ticker"].where(mask).groupby(group).transform("count").astype("Int64")
+        n = df["ticker"].where(mask).groupby(group).transform("count").astype("Int64")
+        df[f"{col}_count"] = n
+        df[f"{col}_rank_n"] = n
+        attach_benchmark_metadata(df, f"{col}_rank", level, df[col], n)
         df[f"best_in_{col}"] = (df[f"{col}_rank"] == 1).fillna(False)
 
-    _add_group_rank("sector")
-    _add_group_rank("industry")
-    _add_group_rank("peer_group")
+    _add_group_rank("sector", LEVEL_SECTOR)
+    _add_group_rank("industry", LEVEL_INDUSTRY)
+    _add_group_rank("peer_group", LEVEL_PEER_GROUP)
 
     return df.sort_values("rank")
 
 
 def _duckdb_type(s: pd.Series) -> str:
     dtype = str(s.dtype)
-    if dtype == "bool" or dtype == "boolean":
+    if dtype in ("bool", "boolean") or dtype.lower() in ("bool", "boolean"):
         return "BOOLEAN"
-    if dtype.startswith("int"):
-        return "INTEGER"
-    if dtype.startswith("float"):
+    if "int" in dtype.lower():
+        return "BIGINT"
+    if "float" in dtype.lower():
         return "DOUBLE"
     if "date" in dtype.lower():
         return "DATE"

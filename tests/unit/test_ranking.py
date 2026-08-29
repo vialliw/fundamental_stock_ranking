@@ -3,6 +3,7 @@ from datetime import date
 import pandas as pd
 
 from stock_fundamental.config.loader import load_ranking_config
+from stock_fundamental.ranking.benchmark import LEVEL_GLOBAL, LEVEL_NONE, LEVEL_PEER_GROUP, LEVEL_SECTOR
 from stock_fundamental.ranking.scorer import score_universe
 
 
@@ -97,6 +98,9 @@ def test_score_universe_derived_columns():
 
     for col in [
         "fundamental_percentile",
+        "fundamental_percentile_level",
+        "fundamental_percentile_group",
+        "fundamental_percentile_n",
         "fundamental_bucket",
         "confidence_adjusted_score",
         "data_completeness_score",
@@ -106,13 +110,18 @@ def test_score_universe_derived_columns():
         "red_flag_count",
         "positive_flag_count",
         "sector_rank",
+        "sector_rank_level",
         "industry_rank",
+        "industry_rank_level",
         "peer_group_rank",
+        "peer_group_rank_level",
         "peer_group_count",
         "best_in_peer_group",
         "best_in_industry",
         "roic_industry_median",
+        "roic_industry_median_level",
         "roic_industry_percentile",
+        "roic_industry_percentile_level",
         "why_good",
         "why_bad",
     ]:
@@ -124,6 +133,10 @@ def test_score_universe_derived_columns():
     assert top["investment_status"] == "GOOD"
     assert top["best_in_peer_group"] == True
     assert top["best_in_industry"] == True
+    assert top["fundamental_percentile_level"] == LEVEL_GLOBAL
+    assert top["fundamental_percentile_group"] == "all_securities"
+    assert top["fundamental_percentile_n"] == 3
+    assert top["peer_group_rank_level"] == LEVEL_PEER_GROUP
 
     low_dq = results[results["ticker"] == "B"].iloc[0]
     assert low_dq["investment_status"] == "INSUFFICIENT_DATA"
@@ -187,7 +200,18 @@ def test_score_universe_unknown_peer_group_not_ranked():
     assert pd.isna(out.loc[1, "best_in_peer_group"]) or not out.loc[1, "best_in_peer_group"]
     assert pd.isna(out.loc[2, "best_in_peer_group"]) or not out.loc[2, "best_in_peer_group"]
 
+    # Unknown peer_group ranks are explicitly NONE, not treated as a real group
+    assert out.loc[1, "peer_group_rank_level"] == LEVEL_NONE
+    assert out.loc[2, "peer_group_rank_level"] == LEVEL_NONE
+    assert out.loc[1, "peer_group_rank_group"] == "Unknown"
+    assert out.loc[2, "peer_group_rank_group"] == "Unknown"
+
     # Known peer_group A is rank 1 in its group
     assert out.loc[0, "peer_group_rank"] == 1
     assert out.loc[0, "peer_group_count"] == 1
+    assert out.loc[0, "peer_group_rank_n"] == 1
+    assert out.loc[0, "peer_group_rank_level"] == LEVEL_PEER_GROUP
     assert out.loc[0, "best_in_peer_group"] == True
+
+    # Sector rank is still calculated for A
+    assert out.loc[0, "sector_rank_level"] == LEVEL_SECTOR

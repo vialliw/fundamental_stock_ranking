@@ -1,6 +1,7 @@
 from stock_fundamental.storage.duckdb import DuckDBManager
 from stock_fundamental.validation.securities import validate_securities
 from stock_fundamental.validation.classification import validate_classification
+from stock_fundamental.validation.benchmarks import validate_benchmarks
 
 
 def test_validate_securities_multi_ticker_cik(temp_duckdb):
@@ -53,4 +54,11 @@ def test_validate_classification_coverage(temp_duckdb):
     assert report.industry_unknown == 1
     assert report.peer_group_mapped == 1
     assert report.peer_group_unknown == 1
+    assert report.is_valid
+
+
+def test_validate_benchmarks_empty_db(temp_duckdb):
+    report = validate_benchmarks(temp_duckdb)
+    assert report.total_rows == 0
+    assert report.silent_fallbacks == 0
     assert report.is_valid
