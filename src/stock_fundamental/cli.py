@@ -17,6 +17,7 @@ from .config.loader import (
 )
 from .fundamentals.metrics import MetricsEngine
 from .fundamentals.normalize import normalize_company_facts, normalize_mapped_facts
+from .validation.securities import validate_securities, SecuritiesValidationReport
 from .ingestion.cloud_sync import (
     pull_database,
     pull_mappings,
@@ -117,6 +118,14 @@ def _cmd_rank(args: argparse.Namespace) -> int:
         return 1
     results = score_universe(metrics, ranking_cfg, analysis_date)
     store_ranking(db, results, analysis_date)
+
+    # 5. validate: duplicate securities must be resolved
+    report = validate_securities(db, analysis_date)
+    print(report.to_text())
+    if not report.is_valid:
+        db.close()
+        return 1
+
     db.close()
     print(f"rank: {len(results)} companies ranked as of {analysis_date}")
     return 0
@@ -146,6 +155,16 @@ def _cmd_export(args: argparse.Namespace) -> int:
     print(f"export: ranking for {date_str} exported to {app.storage.output_directory}")
     db.close()
     return 0
+
+
+def _cmd_validate(args: argparse.Namespace) -> int:
+    app = load_app_config()
+    db = DuckDBManager(app.storage.database)
+    analysis_date = datetime.strptime(args.date, "%Y-%m-%d").date() if args.date else None
+    report = validate_securities(db, analysis_date)
+    print(report.to_text())
+    db.close()
+    return 0 if report.is_valid else 1
 
 
 def _cmd_pipeline(args: argparse.Namespace) -> int:
@@ -217,6 +236,13 @@ def _cmd_pipeline(args: argparse.Namespace) -> int:
     results = add_quadrant_columns(results)
     store_ranking(db, results, analysis_date)
 
+    # 4.5 validate: duplicate securities must be resolved
+    report = validate_securities(db, analysis_date)
+    print(report.to_text())
+    if not report.is_valid:
+        db.close()
+        return 1
+
     # 5. export
     exporter = RankingExporter(db, app.storage.output_directory)
     paths = exporter.export_all(str(analysis_date))
@@ -286,7 +312,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     export = sub.add_parser("export", help="Export ranking for a date")
     export.add_argument("--date", type=str, default=None, help="Export historical ranking as YYYY-MM-DD (default: latest)")
-    pipeline = sub.add_parser("pipeline", help="Run validate->ingest->normalize->metrics->rank->export")
+    validate = sub.add_parser("validate", help="Validate securities identity and ranking output")
+    validate.add_argument("--date", type=str, default=None, help="Validation date as YYYY-MM-DD (default: latest)")
+    pipeline = sub.add_parser("pipeline", help="Run validate->ingest->normalize->metrics->rank->validate->export")
     pipeline.add_argument("--skip-ingest", action="store_true", default=False, help="Skip SEC ingest and use existing DB/cache")
 
     ingest_bulk = sub.add_parser("ingest-bulk", help="Download and extract a bulk SEC financial statements ZIP")
@@ -314,6 +342,7 @@ def main(argv: list[str] | None = None) -> int:
         "metrics": _cmd_metrics,
         "rank": _cmd_rank,
         "export": _cmd_export,
+        "validate": _cmd_validate,
         "pipeline": _cmd_pipeline,
     }
     try:

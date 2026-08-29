@@ -134,8 +134,8 @@ class MetricsEngine:
             return pd.DataFrame()
 
         rows: list[dict[str, Any]] = []
-        for cik, grp in pivot.groupby("cik"):
-            ticker = str(grp["ticker"].iloc[0])
+        for (cik, ticker), grp in pivot.groupby(["cik", "ticker"]):
+            ticker = str(ticker)
             max_fy = int(grp["fy"].max())
             cur = grp[grp["fy"] == max_fy].iloc[0]
             prev_rows = grp[grp["fy"] == max_fy - 1]
@@ -358,10 +358,14 @@ class MetricsEngine:
             )
 
         metrics = pd.DataFrame(rows)
-        # Fetch company names and sector/industry/peer labels
-        companies = self.db.query_df("SELECT cik, company_name, sector, industry, peer_group FROM companies")
+        # Fetch company names and sector/industry/peer labels.
+        # Merge on ticker because companies may contain multiple share classes
+        # (different tickers) for the same cik.
+        companies = self.db.query_df("SELECT cik, ticker, company_name, sector, industry, peer_group FROM companies")
         if not companies.empty:
-            metrics = metrics.merge(companies, on="cik", how="left", suffixes=("", "_comp"))
+            # Keep only the metadata columns we need; cik is already in metrics.
+            companies = companies[["ticker", "company_name", "sector", "industry", "peer_group"]]
+            metrics = metrics.merge(companies, on="ticker", how="left", suffixes=("", "_comp"))
             if "company_name_comp" in metrics.columns and "company_name" in metrics.columns:
                 metrics["company_name"] = (
                     metrics["company_name"]

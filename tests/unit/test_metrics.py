@@ -145,6 +145,40 @@ def test_calculate_no_complex_dtypes(aapl_companyfacts, xbrl_mapping, temp_duckd
     assert not complex_cols, f"Complex columns found: {complex_cols}"
 
 
+def test_calculate_one_row_per_share_class(aapl_companyfacts, xbrl_mapping, temp_duckdb):
+    """Multiple tickers sharing the same cik must each produce one metrics row."""
+    temp_duckdb.insert_company(
+        "AAPL",
+        "0000320193",
+        "Apple Inc.",
+        "NMS",
+        "3571",
+        "Technology / Hardware",
+        "Electronic Computers",
+    )
+    temp_duckdb.insert_company(
+        "AAPL2",
+        "0000320193",
+        "Apple Inc.",
+        "NMS",
+        "3571",
+        "Technology / Hardware",
+        "Electronic Computers",
+    )
+    temp_duckdb.insert_raw_facts(normalize_company_facts("0000320193", "AAPL", aapl_companyfacts))
+    temp_duckdb.insert_raw_facts(normalize_company_facts("0000320193", "AAPL2", aapl_companyfacts))
+    temp_duckdb.insert_normalized_facts(normalize_mapped_facts("0000320193", "AAPL", aapl_companyfacts, xbrl_mapping))
+    temp_duckdb.insert_normalized_facts(normalize_mapped_facts("0000320193", "AAPL2", aapl_companyfacts, xbrl_mapping))
+
+    app = load_app_config()
+    engine = MetricsEngine(temp_duckdb, app_config=app, analysis_date=date(2026, 8, 22))
+    metrics = engine.calculate()
+
+    assert len(metrics) == 2
+    assert set(metrics["ticker"].unique()) == {"AAPL", "AAPL2"}
+    assert set(metrics["cik"].unique()) == {"0000320193"}
+
+
 def test_load_facts_respects_lookback(aapl_companyfacts, xbrl_mapping, temp_duckdb):
     """MetricsEngine._load_facts should drop facts older than annual_periods/quarterly_periods."""
     temp_duckdb.insert_company(
