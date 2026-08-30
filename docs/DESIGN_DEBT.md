@@ -83,3 +83,31 @@ resolve these; they require a dedicated, reviewed task.
   This is a pre-existing data gap exposed by P0.4, not a P0.4 defect.
 - **Must be resolved before:** Full amendment auditing is required for P2
   restatement-aware methodology decisions.
+
+## DEBT-008 — Companies in universe with zero metrics (universe-identity follow-up)
+- **Symptom:** 7 companies are in `companies` but have zero rows in
+  `fundamental_metrics` for the analysis date (2026-08-29): BOBS, EQR, HMH,
+  SPCX, TRAX, XOM, XPRO. They cannot be ranked (no financial data) and are
+  excluded from `ranking_results` by the P0.5-fix D2 zero-metric filter. The
+  R4 universe-completeness gate classifies them as
+  `companies_not_ranked_no_metrics` (expected, reported — not a hard gate).
+- **Consequence:** These tickers occupy rows in the `companies` universe table
+  but never produce a ranking row. Some appear to be private companies or
+  partnerships that should not be in the public stock universe at all (e.g.
+  SPCX=SpaceX, BOBS=Bob's Discount Furniture, EQR=ERP Operating LP); others may
+  be legitimate public companies with missing/delayed data (recent IPOs, foreign
+  filers). CPER (a commodity ETF) was previously ranked with a default
+  composite=50.0 despite having zero metrics — that ranking bug is fixed by
+  P0.5-fix D2.
+- **Current behaviour (intentional):** The ranking pipeline
+  (`score_universe`) skips tickers with zero non-null metrics before scoring, so
+  they do not appear in `ranking_results`. The validation layer reports them as
+  `companies_not_ranked_no_metrics` (not a hard gate).
+- **Gate:** A P0.1 universe-identity follow-up task must investigate each of
+  the 7 tickers and decide whether it belongs in the public stock universe.
+  Private companies/partnerships should be removed from `companies`; legitimate
+  companies with missing data should be flagged for re-ingestion. This is a
+  universe-identity decision, not a scoring or validation decision — do not
+  silently remove them here.
+- **Must be resolved before:** P2 universe-identity / survivorship-bias
+  analysis.

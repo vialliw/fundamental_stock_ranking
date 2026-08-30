@@ -215,3 +215,55 @@ def test_score_universe_unknown_peer_group_not_ranked():
 
     # Sector rank is still calculated for A
     assert out.loc[0, "sector_rank_level"] == LEVEL_SECTOR
+
+
+def test_zero_metric_ticker_excluded():
+    """P0.5-fix D2: a ticker with zero non-null metrics is excluded from
+    ranking_results (not scored, no ranking row produced)."""
+    df = pd.DataFrame(
+        {
+            "cik": ["1", "2", "3"],
+            "ticker": ["A", "B", "CPER"],
+            "company_name": ["A Co", "B Co", "Commodity ETF"],
+            "revenue_growth": [0.20, 0.10, None],
+            "gross_margin": [0.40, 0.50, None],
+            "data_quality_score": [80.0, 90.0, 0.0],
+            "latest_filing_date": [date(2025, 10, 31)] * 3,
+            "latest_fiscal_period": ["FY2025"] * 3,
+        }
+    )
+    cfg = load_ranking_config()
+    results = score_universe(df, cfg, date(2026, 8, 29))
+    ranked_tickers = set(results["ticker"].tolist())
+    assert "CPER" not in ranked_tickers, "zero-metric ticker must not be ranked"
+    assert ranked_tickers == {"A", "B"}
+    assert len(results) == 2
+
+
+def test_zero_metric_ticker_excluded_does_not_change_other_scores():
+    """P0.5-fix D2 (no-silent-change): removing a zero-metric ticker does not
+    change the composite_score of the remaining tickers. Scoring is per-ticker
+    and NaN values do not participate in winsorization or percentile ranking."""
+    base = pd.DataFrame(
+        {
+            "cik": ["1", "2", "3"],
+            "ticker": ["A", "B", "CPER"],
+            "company_name": ["A Co", "B Co", "Commodity ETF"],
+            "revenue_growth": [0.20, 0.10, None],
+            "gross_margin": [0.40, 0.50, None],
+            "data_quality_score": [80.0, 90.0, 0.0],
+            "latest_filing_date": [date(2025, 10, 31)] * 3,
+            "latest_fiscal_period": ["FY2025"] * 3,
+        }
+    )
+    without_cper = base[base["ticker"] != "CPER"].reset_index(drop=True)
+    cfg = load_ranking_config()
+    with_cper = score_universe(base, cfg, date(2026, 8, 29))
+    without = score_universe(without_cper, cfg, date(2026, 8, 29))
+    # composite_score for A and B must be unchanged.
+    for ticker in ("A", "B"):
+        s_with = with_cper.loc[with_cper["ticker"] == ticker, "composite_score"].iloc[0]
+        s_without = without.loc[without["ticker"] == ticker, "composite_score"].iloc[0]
+        assert abs(s_with - s_without) < 1e-9, (
+            f"{ticker} composite_score changed: {s_with} vs {s_without}"
+        )

@@ -93,6 +93,25 @@ def score_universe(
     all_factors = ranking_cfg.all_factor_names()
     present_factors = [f for f in all_factors if f in df.columns]
 
+    # P0.5-fix D2: skip tickers with zero non-null metrics (e.g. CPER, a
+    # commodity ETF with no financial data). Such tickers cannot be ranked and
+    # must not appear in ranking_results. The filter happens AFTER metrics
+    # calculation but BEFORE scoring so it does not affect any other ticker's
+    # score — scoring is per-ticker and NaN values do not participate in
+    # winsorization (quantile skips NaN) or percentile ranking (rank keeps NaN).
+    if present_factors and "ticker" in df.columns:
+        has_any_metric = df[present_factors].notna().any(axis=1)
+        skipped = df.loc[~has_any_metric, "ticker"].tolist()
+        if skipped:
+            logger.info(
+                "Skipping %d ticker(s) with zero non-null metrics (excluded from ranking): %s",
+                len(skipped),
+                skipped,
+            )
+        df = df.loc[has_any_metric]
+        if df.empty:
+            return pd.DataFrame()
+
     for f in present_factors:
         if not pd.api.types.is_numeric_dtype(df[f]):
             logger.warning("Skipping non-numeric ranking factor: %s", f)

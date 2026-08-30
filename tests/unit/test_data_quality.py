@@ -306,25 +306,88 @@ def test_value_sanity_inf_is_hard_gate(temp_duckdb):
 # R4 — Universe completeness
 # ---------------------------------------------------------------------------
 
-def test_universe_completeness(temp_duckdb):
-    """Mismatch between companies / ranking / metrics is caught."""
+def test_universe_completeness_refined(temp_duckdb):
+    """P0.5-fix D1: a company with zero metrics not in ranking is
+    companies_not_ranked_no_metrics (NOT a mismatch); a company WITH metrics
+    not in ranking IS a mismatch."""
     _insert_clean_fixture(temp_duckdb)
     _insert_filings_for_fixture(temp_duckdb)
-    # Add a company NOT in ranking (companies_not_in_ranking).
-    temp_duckdb.insert_company("ORPHAN", "8", "Orphan Co", "NMS", "1000",
+    # Add a company with NO metrics and NO ranking row — expected, not a gate.
+    temp_duckdb.insert_company("NOMETRIC", "8", "No Metric Co", "NMS", "1000",
                                "Technology", "Software", "Application Software")
+    # Add a company WITH metrics but NO ranking row — a real mismatch.
+    temp_duckdb.insert_company("HASMETRIC", "7", "Has Metric Co", "NMS", "1000",
+                               "Technology", "Software", "Application Software")
+    temp_duckdb._con.execute(
+        """
+        INSERT INTO fundamental_metrics
+            (cik, ticker, analysis_date, available_date, period_end,
+             period_type, metric_name, metric_value, source_accn,
+             source_form, source_filing_date)
+        VALUES ('7', 'HASMETRIC', '2026-08-29', '2025-10-31', '2024-12-31',
+                'annual', 'revenue', 100.0, 'ACC-1', '10-K', '2025-10-31')
+        """
+    )
 
     report = validate_data_quality(temp_duckdb, "2026-08-29", factor_count=10)
-    assert report.companies_count == 4  # AAA, BBB, CCC, ORPHAN
+    assert report.companies_count == 5  # AAA, BBB, CCC, NOMETRIC, HASMETRIC
     assert report.ranking_count == 3
-    assert report.companies_not_in_ranking == 1
-    assert "ORPHAN" in report.companies_not_in_ranking_examples
-    assert report.universe_mismatch_count == 1
+    # NOMETRIC has no metrics → companies_not_ranked_no_metrics (expected).
+    assert report.companies_not_ranked_no_metrics == 1
+    assert "NOMETRIC" in report.companies_not_ranked_no_metrics_examples
+    # HASMETRIC has metrics but is not ranked → hard gate component. It is
+    # counted in both companies_not_ranked_with_metrics AND metrics_not_ranked
+    # (it is in companies with metrics and in metrics, but not in ranking).
+    assert report.companies_not_ranked_with_metrics == 1
+    assert "HASMETRIC" in report.companies_not_ranked_with_metrics_examples
+    assert report.metrics_not_ranked == 1
+    assert "HASMETRIC" in report.metrics_not_ranked_examples
+    # universe_mismatch_count excludes companies_not_ranked_no_metrics.
+    assert report.universe_mismatch_count == 2
     assert not report.is_valid
 
 
-def test_universe_completeness_metrics_not_in_ranking(temp_duckdb):
-    """A ticker in fundamental_metrics but not in ranking_results is caught."""
+def test_universe_completeness_no_metrics_is_not_mismatch(temp_duckdb):
+    """P0.5-fix D1: a company with zero metrics not in ranking does NOT make
+    the report invalid (it is expected, not a hard gate)."""
+    _insert_clean_fixture(temp_duckdb)
+    _insert_filings_for_fixture(temp_duckdb)
+    temp_duckdb.insert_company("NOMETRIC", "8", "No Metric Co", "NMS", "1000",
+                               "Technology", "Software", "Application Software")
+
+    report = validate_data_quality(temp_duckdb, "2026-08-29", factor_count=10)
+    assert report.companies_not_ranked_no_metrics == 1
+    assert report.companies_not_ranked_with_metrics == 0
+    assert report.universe_mismatch_count == 0
+    assert report.is_valid, (
+        "companies with no metrics are expected; report must be valid"
+    )
+
+
+def test_universe_completeness_orphans(temp_duckdb):
+    """P0.5-fix D1: a ranking ticker not in companies is a mismatch (orphan)."""
+    _insert_clean_fixture(temp_duckdb)
+    _insert_filings_for_fixture(temp_duckdb)
+    # Insert a ranking row for a ticker NOT in companies.
+    temp_duckdb._con.execute(
+        """
+        INSERT INTO ranking_results
+            (analysis_date, ticker, cik, company_name, composite_score,
+             primary_source_form, primary_source_accn)
+        VALUES ('2026-08-29', 'ORPHAN', '99', 'Orphan Co', 50.0, '10-K', 'ACC-1')
+        """
+    )
+
+    report = validate_data_quality(temp_duckdb, "2026-08-29", factor_count=10)
+    assert report.ranking_orphans == 1
+    assert "ORPHAN" in report.ranking_orphans_examples
+    assert report.universe_mismatch_count >= 1
+    assert not report.is_valid
+
+
+def test_universe_completeness_metrics_not_ranked(temp_duckdb):
+    """P0.5-fix D1: a ticker in fundamental_metrics but not in ranking_results
+    is caught (metrics_not_ranked hard gate component)."""
     _insert_clean_fixture(temp_duckdb)
     _insert_filings_for_fixture(temp_duckdb)
     # Add a ticker with metrics but no ranking row.
@@ -342,8 +405,8 @@ def test_universe_completeness_metrics_not_in_ranking(temp_duckdb):
     )
 
     report = validate_data_quality(temp_duckdb, "2026-08-29", factor_count=10)
-    assert report.metrics_not_in_ranking == 1
-    assert "EXTRA" in report.metrics_not_in_ranking_examples
+    assert report.metrics_not_ranked == 1
+    assert "EXTRA" in report.metrics_not_ranked_examples
     assert report.universe_mismatch_count >= 1
     assert not report.is_valid
 

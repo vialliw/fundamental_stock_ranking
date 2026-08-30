@@ -88,8 +88,10 @@ class DataQualityValidationReport:
     - ``tickers_with_zero_filing_date`` (R2): every ticker with metrics must
       have at least one non-null ``source_filing_date``.
     - ``inf_or_nan_metric_count`` (R3): no metric row may have inf/NaN value.
-    - ``universe_mismatch_count`` (R4): companies / ranking_results /
-      fundamental_metrics ticker sets must agree.
+    - ``universe_mismatch_count`` (R4): companies-with-metrics-not-ranked +
+      ranking orphans + metrics-not-ranked. Companies with NO metrics that are
+      not ranked are expected (``companies_not_ranked_no_metrics``) and are NOT
+      counted as a mismatch.
 
     All other findings (low coverage, stale data, implausible values) are
     reported for manual review but are NOT hard gates — they may be legitimate
@@ -140,13 +142,22 @@ class DataQualityValidationReport:
     companies_count: int = 0
     ranking_count: int = 0
     metrics_ticker_count: int = 0
+    companies_not_ranked_with_metrics: int = 0  # HARD GATE component
+    companies_not_ranked_with_metrics_examples: list[str] = field(default_factory=list)
+    companies_not_ranked_no_metrics: int = 0  # reported, NOT a hard gate (expected)
+    companies_not_ranked_no_metrics_examples: list[str] = field(default_factory=list)
+    ranking_orphans: int = 0  # HARD GATE component
+    ranking_orphans_examples: list[str] = field(default_factory=list)
+    metrics_not_ranked: int = 0  # HARD GATE component
+    metrics_not_ranked_examples: list[str] = field(default_factory=list)
+    universe_mismatch_count: int = 0  # HARD GATE
+    # Legacy aliases kept for backward compatibility with existing tests/readers.
     companies_not_in_ranking: int = 0
     companies_not_in_ranking_examples: list[str] = field(default_factory=list)
     ranking_not_in_companies: int = 0
     ranking_not_in_companies_examples: list[str] = field(default_factory=list)
     metrics_not_in_ranking: int = 0
     metrics_not_in_ranking_examples: list[str] = field(default_factory=list)
-    universe_mismatch_count: int = 0  # HARD GATE
 
     # Lightweight mode flag (coverage + completeness only; skips freshness/sanity)
     lightweight: bool = False
@@ -225,15 +236,24 @@ class DataQualityValidationReport:
         lines.append(f"- companies: {self.companies_count}")
         lines.append(f"- ranking_results: {self.ranking_count}")
         lines.append(f"- fundamental_metrics tickers: {self.metrics_ticker_count}")
-        lines.append(f"- companies not in ranking: {self.companies_not_in_ranking}")
-        if self.companies_not_in_ranking_examples:
-            lines.append(f"  examples: {', '.join(self.companies_not_in_ranking_examples[:20])}")
-        lines.append(f"- ranking not in companies (orphans): {self.ranking_not_in_companies}")
-        if self.ranking_not_in_companies_examples:
-            lines.append(f"  examples: {', '.join(self.ranking_not_in_companies_examples[:20])}")
-        lines.append(f"- metrics not in ranking: {self.metrics_not_in_ranking}")
-        if self.metrics_not_in_ranking_examples:
-            lines.append(f"  examples: {', '.join(self.metrics_not_in_ranking_examples[:20])}")
+        lines.append(
+            f"- companies not ranked WITH metrics (hard gate): "
+            f"{self.companies_not_ranked_with_metrics}"
+        )
+        if self.companies_not_ranked_with_metrics_examples:
+            lines.append(f"  examples: {', '.join(self.companies_not_ranked_with_metrics_examples[:20])}")
+        lines.append(
+            f"- companies not ranked NO metrics (expected, not a gate): "
+            f"{self.companies_not_ranked_no_metrics}"
+        )
+        if self.companies_not_ranked_no_metrics_examples:
+            lines.append(f"  examples: {', '.join(self.companies_not_ranked_no_metrics_examples[:20])}")
+        lines.append(f"- ranking orphans (not in companies, hard gate): {self.ranking_orphans}")
+        if self.ranking_orphans_examples:
+            lines.append(f"  examples: {', '.join(self.ranking_orphans_examples[:20])}")
+        lines.append(f"- metrics not in ranking (hard gate): {self.metrics_not_ranked}")
+        if self.metrics_not_ranked_examples:
+            lines.append(f"  examples: {', '.join(self.metrics_not_ranked_examples[:20])}")
         lines.append(f"- HARD GATE universe_mismatch_count: {self.universe_mismatch_count}")
         lines.append("")
 
@@ -463,6 +483,10 @@ def validate_data_quality(
     # ------------------------------------------------------------------
     # R4 — Universe completeness
     # ------------------------------------------------------------------
+    # Refined gate (P0.5-fix D1): distinguish companies-with-no-metrics
+    # (expected — cannot rank without data) from companies-with-metrics-not-
+    # ranked (bug). Only the latter plus ranking orphans and metrics-not-ranked
+    # count toward universe_mismatch_count.
     companies = db.query_df("SELECT ticker FROM companies")
     report.companies_count = len(companies)
     report.ranking_count = len(ranking_tickers)
@@ -470,25 +494,38 @@ def validate_data_quality(
 
     company_tickers = set(companies["ticker"].tolist()) if not companies.empty else set()
 
-    # companies not in ranking
+    # companies not in ranking, split by whether they have metrics.
     c_not_r = company_tickers - ranking_tickers
-    report.companies_not_in_ranking = len(c_not_r)
-    report.companies_not_in_ranking_examples = sorted(c_not_r)[:20]
+    c_not_r_with_metrics = c_not_r & metric_tickers
+    c_not_r_no_metrics = c_not_r - metric_tickers
+    report.companies_not_ranked_with_metrics = len(c_not_r_with_metrics)
+    report.companies_not_ranked_with_metrics_examples = sorted(c_not_r_with_metrics)[:20]
+    report.companies_not_ranked_no_metrics = len(c_not_r_no_metrics)
+    report.companies_not_ranked_no_metrics_examples = sorted(c_not_r_no_metrics)[:20]
 
     # ranking not in companies (orphans)
     r_not_c = ranking_tickers - company_tickers
-    report.ranking_not_in_companies = len(r_not_c)
-    report.ranking_not_in_companies_examples = sorted(r_not_c)[:20]
+    report.ranking_orphans = len(r_not_c)
+    report.ranking_orphans_examples = sorted(r_not_c)[:20]
 
     # metrics not in ranking
     m_not_r = metric_tickers - ranking_tickers
+    report.metrics_not_ranked = len(m_not_r)
+    report.metrics_not_ranked_examples = sorted(m_not_r)[:20]
+
+    # Legacy aliases (kept for backward compatibility with existing readers).
+    report.companies_not_in_ranking = len(c_not_r)
+    report.companies_not_in_ranking_examples = sorted(c_not_r)[:20]
+    report.ranking_not_in_companies = len(r_not_c)
+    report.ranking_not_in_companies_examples = sorted(r_not_c)[:20]
     report.metrics_not_in_ranking = len(m_not_r)
     report.metrics_not_in_ranking_examples = sorted(m_not_r)[:20]
 
+    # universe_mismatch_count EXCLUDES companies_not_ranked_no_metrics (expected).
     report.universe_mismatch_count = (
-        report.companies_not_in_ranking
-        + report.ranking_not_in_companies
-        + report.metrics_not_in_ranking
+        report.companies_not_ranked_with_metrics
+        + report.ranking_orphans
+        + report.metrics_not_ranked
     )
 
     return report
