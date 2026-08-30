@@ -212,4 +212,8 @@ def build_ttm(
         "filed": latest_filed,
         "fy": latest_fy,
         "period_end": qdf["end_date"].iloc[0],
+        # P0.4 provenance markers (DEC-010): TTM is a composite; no fabricated accn.
+        "source_accn": None,
+        "source_form": "TTM",
+        "period_type": "ttm",
     }

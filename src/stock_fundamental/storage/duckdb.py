@@ -124,6 +124,9 @@ class DuckDBManager:
             """
         )
         self._con.execute("ALTER TABLE fundamental_metrics ADD COLUMN IF NOT EXISTS analysis_date DATE")
+        # P0.4 filing/data provenance (DEC-009/010)
+        self._con.execute("ALTER TABLE fundamental_metrics ADD COLUMN IF NOT EXISTS source_form TEXT")
+        self._con.execute("ALTER TABLE fundamental_metrics ADD COLUMN IF NOT EXISTS source_filing_date DATE")
 
         self._con.execute(
             """
@@ -207,6 +210,10 @@ class DuckDBManager:
         self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS fundamental_momentum DOUBLE")
         self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS quadrant TEXT")
         self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS quadrant_intensity DOUBLE")
+        # P0.4 per-ticker primary filing provenance (DEC-009)
+        self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS primary_source_accn TEXT")
+        self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS primary_source_form TEXT")
+        self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS primary_source_filing_date DATE")
 
         self._con.execute(
             """

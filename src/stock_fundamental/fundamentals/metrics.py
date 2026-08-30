@@ -70,7 +70,21 @@ class MetricsEngine:
         self.facts = self._load_facts()
 
     def _load_facts(self) -> pd.DataFrame:
-        df = self.db.query_df("SELECT * FROM normalized_facts")
+        # Push point-in-time and lookback filters into SQL so we only load the
+        # relevant slice into pandas (same selection semantics, less memory).
+        # Select only the columns consumed downstream to reduce memory pressure.
+        annual_years = self.app.analysis.annual_periods
+        quarterly_years = int(ceil(self.app.analysis.quarterly_periods / 4))
+        min_fy = self.analysis_date.year - max(annual_years, quarterly_years)
+        df = self.db.query_df(
+            """
+            SELECT cik, ticker, metric_name, concept, unit, value,
+                   start_date, end_date, instant_date, fy, fp, form, filed, frame, accn
+            FROM normalized_facts
+            WHERE filed <= ? AND fy >= ?
+            """,
+            [str(self.analysis_date), min_fy],
+        )
         if df.empty:
             return df
         for c in ["start_date", "end_date", "instant_date", "filed"]:
@@ -81,9 +95,6 @@ class MetricsEngine:
         # Point-in-time: only facts available as of the analysis date
         df = df[df["available_date"] <= pd.to_datetime(self.analysis_date)]
         # Limit to the configured lookback window
-        annual_years = self.app.analysis.annual_periods
-        quarterly_years = int(ceil(self.app.analysis.quarterly_periods / 4))
-        min_fy = self.analysis_date.year - max(annual_years, quarterly_years)
         df = df[df["fy"] >= min_fy]
         # Pre-compute period type once for the whole fact table
         df["period_type"] = classify_period_vectorized(
@@ -97,6 +108,10 @@ class MetricsEngine:
         if annual.empty:
             return pd.DataFrame()
         annual = annual.sort_values(["cik", "ticker", "metric_name", "fy", "filed"])
+        # "last by filed" selection: the winning fact per (cik, ticker, metric, fy)
+        # is the last row after sorting by filed. Carry value AND its provenance
+        # (accn/form/filed) from the SAME winning row so source matches value
+        # exactly (R1). Do NOT introduce a different selection rule.
         last = annual.groupby(["cik", "ticker", "metric_name", "fy"], as_index=False).last()
         pivot = last.pivot_table(
             index=["cik", "ticker", "fy"],
@@ -104,6 +119,23 @@ class MetricsEngine:
             values="value",
             aggfunc="last",
         ).reset_index()
+        # Parallel pivots for provenance, using the same winning-row `last` frame.
+        for src_col, out_col in [
+            ("accn", "source_accn"),
+            ("form", "source_form"),
+            ("filed", "source_filing_date"),
+        ]:
+            src_pivot = last.pivot_table(
+                index=["cik", "ticker", "fy"],
+                columns="metric_name",
+                values=src_col,
+                aggfunc="last",
+            ).reset_index()
+            # Rename metric columns to {metric}_{out_col} to avoid collisions
+            src_pivot = src_pivot.rename(
+                columns={c: f"{c}_{out_col}" for c in src_pivot.columns if c not in ("cik", "ticker", "fy")}
+            )
+            pivot = pivot.merge(src_pivot, on=["cik", "ticker", "fy"], how="left")
         return pivot
 
     def _latest_annual_filed(self, cik: str, max_fy: int) -> pd.Timestamp | None:
@@ -134,6 +166,7 @@ class MetricsEngine:
             return pd.DataFrame()
 
         rows: list[dict[str, Any]] = []
+        sources_rows: list[dict[str, Any]] = []
         for (cik, ticker), grp in pivot.groupby(["cik", "ticker"]):
             ticker = str(ticker)
             max_fy = int(grp["fy"].max())
@@ -148,6 +181,32 @@ class MetricsEngine:
                 if row is None:
                     return np.nan
                 return _to_float(row.get(col, np.nan))
+
+            def get_source(row: pd.Series | None, metric: str) -> dict[str, Any]:
+                """Return the provenance {accn, form, filing_date} for the winning
+                fact of `metric` from a pivot row. The pivot carries
+                {metric}_source_accn/_source_form/_source_filing_date columns
+                produced by _pivot_yearly from the same winning row as the value
+                (R1). Returns all-None if unavailable."""
+                empty = {"accn": None, "form": None, "filing_date": None}
+                if row is None:
+                    return empty
+                accn = row.get(f"{metric}_source_accn", None)
+                form = row.get(f"{metric}_source_form", None)
+                filed = row.get(f"{metric}_source_filing_date", None)
+                return {
+                    "accn": accn if pd.notna(accn) else None,
+                    "form": form if pd.notna(form) else None,
+                    "filing_date": filed if pd.notna(filed) else None,
+                }
+
+            # Per-output-metric provenance map: metric_name -> source dict.
+            # For annual metrics the source is the winning fact's accn/form/filed
+            # carried through the pivot (R1). Derived ratios inherit the source of
+            # their primary input (the income-statement line on the same FY row,
+            # which comes from the same 10-K filing). TTM-overridden metrics get
+            # the TTM composite marker (DEC-010).
+            sources: dict[str, dict[str, Any]] = {}
 
             revenue = get(cur, "revenue")
             revenue_prev = get(prev, "revenue")
@@ -169,6 +228,17 @@ class MetricsEngine:
             income_tax = get(cur, "income_tax")
             income_before_tax = get(cur, "income_before_tax")
             depreciation_amortization = get(cur, "depreciation_amortization")
+
+            # Capture annual provenance for each raw input metric from the cur row.
+            annual_sources: dict[str, dict[str, Any]] = {}
+            for m in [
+                "revenue", "gross_profit", "operating_income", "net_income",
+                "eps_diluted", "total_assets", "equity", "cash", "total_debt",
+                "operating_cash_flow", "capital_expenditure", "diluted_shares",
+                "current_assets", "current_liabilities", "income_tax",
+                "income_before_tax", "depreciation_amortization",
+            ]:
+                annual_sources[m] = get_source(cur, m)
 
             # Use TTM when the latest 10-K is more than 6 months stale
             use_ttm = self._should_use_ttm(cik, max_fy)
@@ -321,6 +391,158 @@ class MetricsEngine:
             else:
                 latest_fiscal_period = f"FY{max_fy}"
 
+            # --- Build per-output-metric provenance (R2) ---
+            # TTM composite source marker (DEC-010): no fabricated accn.
+            ttm_source = {"accn": None, "form": "TTM", "filing_date": None}
+            if use_ttm:
+                # source_filing_date for TTM = latest-filed quarter's filed date.
+                # All TTM metrics share the latest-filed quarter among those built.
+                ttm_filed_candidates = []
+                for ttm_res in (ttm_revenue, ttm_oi, ttm_ni, ttm_ocf, ttm_capex):
+                    if ttm_res is not None and pd.notna(ttm_res.get("filed")):
+                        ttm_filed_candidates.append(pd.to_datetime(ttm_res["filed"]))
+                if ttm_filed_candidates:
+                    ttm_source["filing_date"] = max(ttm_filed_candidates)
+
+            # Map each output metric to its source. Raw metrics inherit the
+            # annual source of their input fact; TTM-overridden metrics get the
+            # TTM marker. Derived ratios inherit the source of their primary
+            # income-statement / balance-sheet input (same FY 10-K filing).
+            def src_for(metric: str) -> dict[str, Any]:
+                return annual_sources.get(metric, {"accn": None, "form": None, "filing_date": None})
+
+            # TTM overrides: these metrics were replaced by TTM values above.
+            ttm_metrics = set()
+            if use_ttm:
+                if ttm_revenue is not None:
+                    ttm_metrics.add("revenue")
+                if ttm_oi is not None:
+                    ttm_metrics.add("operating_income")
+                if ttm_ni is not None:
+                    ttm_metrics.add("net_income")
+                if ttm_ocf is not None:
+                    ttm_metrics.add("operating_cash_flow")
+                if ttm_capex is not None:
+                    ttm_metrics.add("capital_expenditure")
+
+            # Output metric -> primary input metric for source attribution.
+            # Ratios derive from the numerator/denominator on the same FY row,
+            # so they share that 10-K's accn/form/filed.
+            metric_input_map = {
+                "revenue": "revenue",
+                "gross_profit": "gross_profit",
+                "operating_income": "operating_income",
+                "net_income": "net_income",
+                "eps_diluted": "eps_diluted",
+                "total_assets": "total_assets",
+                "equity": "equity",
+                "cash": "cash",
+                "total_debt": "total_debt",
+                "operating_cash_flow": "operating_cash_flow",
+                "capital_expenditure": "capital_expenditure",
+                "diluted_shares": "diluted_shares",
+                "current_assets": "current_assets",
+                "current_liabilities": "current_liabilities",
+                "income_tax": "income_tax",
+                "income_before_tax": "income_before_tax",
+                "depreciation_amortization": "depreciation_amortization",
+                "gross_margin": "revenue",
+                "operating_margin": "revenue",
+                "net_margin": "revenue",
+                "roa": "net_income",
+                "roe": "net_income",
+                "roic": "operating_income",
+                "fcf": "operating_cash_flow",
+                "fcf_margin": "revenue",
+                "ocf_to_net_income": "operating_cash_flow",
+                "net_debt": "total_debt",
+                "debt_to_equity": "total_debt",
+                "current_ratio": "current_assets",
+                "net_debt_to_ebitda": "total_debt",
+                "revenue_growth": "revenue",
+                "revenue_cagr": "revenue",
+                "eps_growth": "eps_diluted",
+                "fcf_growth": "operating_cash_flow",
+                "share_dilution": "diluted_shares",
+                "revenue_growth_consistency": "revenue",
+                "operating_margin_stability": "operating_income",
+                "fcf_consistency": "operating_cash_flow",
+            }
+
+            # Consistency/stability metrics are computed from multi-year annual
+            # pivot rows (not TTM), so they keep annual provenance even when TTM
+            # is used for the headline metrics.
+            annual_only_metrics = {
+                "revenue_growth_consistency",
+                "operating_margin_stability",
+                "fcf_consistency",
+                "revenue_cagr",
+            }
+
+            def latest_annual_source(metric: str) -> dict[str, Any]:
+                """Find the latest fiscal year (in the pivot group) where `metric`
+                has a non-null value, and return that fact's provenance. Used for
+                multi-year consistency metrics whose source is not tied to a
+                single fiscal year."""
+                empty = {"accn": None, "form": None, "filing_date": None}
+                for fy_val in sorted(grp["fy"].unique(), reverse=True):
+                    s = get_source(grp[grp["fy"] == fy_val].iloc[0], metric)
+                    if s.get("accn") is not None or s.get("form") is not None:
+                        return s
+                return empty
+
+            sources: dict[str, dict[str, Any]] = {}
+            for out_metric, inp_metric in metric_input_map.items():
+                # If the output metric OR its primary input was TTM-overridden,
+                # the derived metric is also TTM-sourced (DEC-010) — unless the
+                # metric is explicitly annual-only (computed from annual history).
+                if out_metric in annual_only_metrics:
+                    # Consistency metrics span multiple years; attribute to the
+                    # latest fiscal year that actually has the input metric.
+                    sources[out_metric] = latest_annual_source(inp_metric)
+                elif out_metric in ttm_metrics or inp_metric in ttm_metrics:
+                    sources[out_metric] = ttm_source
+                else:
+                    sources[out_metric] = src_for(inp_metric)
+
+            # Per-ticker primary source (R4): the filing that sourced the most
+            # non-null metrics for this ticker; ties broken by latest filing_date.
+            source_counter: dict[tuple, int] = {}
+            source_filed: dict[tuple, Any] = {}
+            for m, s in sources.items():
+                accn = s.get("accn")
+                form = s.get("form")
+                filed = s.get("filing_date")
+                # Only count metrics that actually have a value (checked later via
+                # the metric value); here we count all attributed sources. The
+                # primary-source selection below is restricted to metrics with
+                # non-null values by checking the local variable.
+                if m in ttm_metrics:
+                    # TTM metrics: count under the TTM marker key.
+                    key = (None, "TTM", filed)
+                else:
+                    key = (accn, form, filed)
+                if accn is None and form is None:
+                    continue
+                source_counter[key] = source_counter.get(key, 0) + 1
+                if filed is not None and pd.notna(filed):
+                    fd = pd.to_datetime(filed)
+                    if key not in source_filed or fd > source_filed[key]:
+                        source_filed[key] = fd
+
+            primary_key = None
+            if source_counter:
+                # Pick the key with the most metrics; tie-break by latest filing_date.
+                primary_key = max(
+                    source_counter.keys(),
+                    key=lambda k: (source_counter[k], source_filed.get(k, pd.Timestamp.min)),
+                )
+            if primary_key is not None:
+                primary_accn, primary_form, primary_filed = primary_key
+            else:
+                # No annual/TTM source attributed (e.g. all metrics NaN).
+                primary_accn, primary_form, primary_filed = None, None, None
+
             rows.append(
                 {
                     "cik": cik,
@@ -354,8 +576,28 @@ class MetricsEngine:
                     "available_date": latest_filing,
                     "latest_fiscal_period": latest_fiscal_period,
                     "latest_filing_date": latest_filing,
+                    "primary_source_accn": primary_accn,
+                    "primary_source_form": primary_form,
+                    "primary_source_filing_date": primary_filed,
                 }
             )
+            # Collect per-metric provenance rows for the long table (R2).
+            for out_metric, s in sources.items():
+                # Only emit a source row if the metric value is non-null.
+                val = locals().get(out_metric, np.nan)
+                if pd.isna(val):
+                    continue
+                sources_rows.append(
+                    {
+                        "cik": cik,
+                        "ticker": ticker,
+                        "metric_name": out_metric,
+                        "source_accn": s.get("accn"),
+                        "source_form": s.get("form"),
+                        "source_filing_date": s.get("filing_date"),
+                        "period_type": "ttm" if out_metric in ttm_metrics else "annual",
+                    }
+                )
 
         metrics = pd.DataFrame(rows)
         # Fetch company names and sector/industry/peer labels.
@@ -394,6 +636,10 @@ class MetricsEngine:
             )
             metrics["data_quality_score"] = metrics["data_quality_score"] * history_factor
 
+        # Attach per-metric provenance for store() to persist (R2). Carried via
+        # DataFrame.attrs as a list of dicts (not a DataFrame, to avoid ambiguous
+        # truth-value errors when pandas compares attrs during concat/merge).
+        metrics.attrs["_metric_sources"] = sources_rows
         return metrics
 
     def store(self, metrics: pd.DataFrame, analysis_date: date | None = None) -> None:
@@ -413,6 +659,14 @@ class MetricsEngine:
             "sector",
             "industry",
             "peer_group",
+            # Per-ticker provenance summary (R4) — not per-metric; persisted on
+            # ranking_results via store_ranking, not in the long metrics table.
+            "primary_source_accn",
+            "primary_source_form",
+            "primary_source_filing_date",
+            # historical_years is a metadata count, not a filing-sourced metric;
+            # exclude it from the long metrics table (no filing provenance applies).
+            "historical_years",
         }
         value_vars = [c for c in metrics.columns if c not in exclude]
         long = metrics.melt(
@@ -430,14 +684,35 @@ class MetricsEngine:
         long["period_end"] = long["available_date"]
         long["period_type"] = "annual"
         long["source_accn"] = None
+        long["source_form"] = None
+        long["source_filing_date"] = None
+
+        # Merge per-metric provenance (R2) carried via attrs from calculate().
+        metric_sources = metrics.attrs.get("_metric_sources")
+        if metric_sources:
+            ms = pd.DataFrame(metric_sources)
+            if "source_filing_date" in ms.columns:
+                ms["source_filing_date"] = pd.to_datetime(ms["source_filing_date"], errors="coerce")
+            long = long.merge(
+                ms[["ticker", "metric_name", "source_accn", "source_form", "source_filing_date", "period_type"]],
+                on=["ticker", "metric_name"],
+                how="left",
+                suffixes=("", "_src"),
+            )
+            # Apply the source values (override the defaults set above).
+            for col in ("source_accn", "source_form", "source_filing_date", "period_type"):
+                src_col = f"{col}_src"
+                if src_col in long.columns:
+                    long[col] = long[src_col]
+                    long = long.drop(columns=[src_col])
 
         self.db._con.execute("DELETE FROM fundamental_metrics WHERE analysis_date = ?", [today])
         self.db._con.register("metrics_df", long)
         self.db._con.execute(
             """
             INSERT INTO fundamental_metrics
-                (cik, ticker, analysis_date, available_date, period_end, period_type, metric_name, metric_value, source_accn)
-            SELECT cik, ticker, analysis_date, available_date, period_end, period_type, metric_name, metric_value, source_accn
+                (cik, ticker, analysis_date, available_date, period_end, period_type, metric_name, metric_value, source_accn, source_form, source_filing_date)
+            SELECT cik, ticker, analysis_date, available_date, period_end, period_type, metric_name, metric_value, source_accn, source_form, source_filing_date
             FROM metrics_df
             """
         )

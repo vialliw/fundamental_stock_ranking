@@ -20,6 +20,7 @@ from .fundamentals.normalize import normalize_company_facts, normalize_mapped_fa
 from .validation.securities import validate_securities, SecuritiesValidationReport
 from .validation.classification import validate_classification, ClassificationCoverageReport
 from .validation.benchmarks import validate_benchmarks, BenchmarkValidationReport
+from .validation.provenance import validate_provenance, ProvenanceValidationReport
 from .ingestion.cloud_sync import (
     pull_database,
     pull_mappings,
@@ -125,10 +126,12 @@ def _cmd_rank(args: argparse.Namespace) -> int:
     sec_report = validate_securities(db, analysis_date)
     class_report = validate_classification(db, analysis_date)
     bench_report = validate_benchmarks(db, analysis_date)
+    prov_report = validate_provenance(db, analysis_date)
     print(sec_report.to_text())
     print(class_report.to_text())
     print(bench_report.to_text())
-    if not (sec_report.is_valid and class_report.is_valid and bench_report.is_valid):
+    print(prov_report.to_text())
+    if not (sec_report.is_valid and class_report.is_valid and bench_report.is_valid and prov_report.is_valid):
         db.close()
         return 1
 
@@ -170,11 +173,13 @@ def _cmd_validate(args: argparse.Namespace) -> int:
     sec_report = validate_securities(db, analysis_date)
     class_report = validate_classification(db, analysis_date)
     bench_report = validate_benchmarks(db, analysis_date)
+    prov_report = validate_provenance(db, analysis_date)
     print(sec_report.to_text())
     print(class_report.to_text())
     print(bench_report.to_text())
+    print(prov_report.to_text())
     db.close()
-    return 0 if (sec_report.is_valid and class_report.is_valid and bench_report.is_valid) else 1
+    return 0 if (sec_report.is_valid and class_report.is_valid and bench_report.is_valid and prov_report.is_valid) else 1
 
 
 def _cmd_pipeline(args: argparse.Namespace) -> int:
@@ -250,10 +255,12 @@ def _cmd_pipeline(args: argparse.Namespace) -> int:
     sec_report = validate_securities(db, analysis_date)
     class_report = validate_classification(db, analysis_date)
     bench_report = validate_benchmarks(db, analysis_date)
+    prov_report = validate_provenance(db, analysis_date)
     print(sec_report.to_text())
     print(class_report.to_text())
     print(bench_report.to_text())
-    if not (sec_report.is_valid and class_report.is_valid and bench_report.is_valid):
+    print(prov_report.to_text())
+    if not (sec_report.is_valid and class_report.is_valid and bench_report.is_valid and prov_report.is_valid):
         db.close()
         return 1
 

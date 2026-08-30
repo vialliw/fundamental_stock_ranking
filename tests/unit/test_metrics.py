@@ -105,7 +105,7 @@ def test_store_roundtrip(aapl_companyfacts, xbrl_mapping, temp_duckdb):
     engine.store(metrics, analysis_date=date(2026, 8, 22))
 
     stored = temp_duckdb.query_df(
-        "SELECT metric_name, metric_value FROM fundamental_metrics WHERE analysis_date = ?",
+        "SELECT metric_name, metric_value, source_accn, source_form, source_filing_date, period_type FROM fundamental_metrics WHERE analysis_date = ?",
         [date(2026, 8, 22)],
     )
     exclude = {
@@ -121,9 +121,22 @@ def test_store_roundtrip(aapl_companyfacts, xbrl_mapping, temp_duckdb):
         "sector",
         "industry",
         "peer_group",
+        # Per-ticker provenance summary (R4) — not per-metric metrics.
+        "primary_source_accn",
+        "primary_source_form",
+        "primary_source_filing_date",
+        # historical_years is metadata, not a filing-sourced metric (P0.4).
+        "historical_years",
     }
     expected_count = metrics[[c for c in metrics.columns if c not in exclude]].notna().sum().sum()
     assert len(stored) == expected_count, f"stored {len(stored)} rows, expected {expected_count}"
+
+    # P0.4: annual metrics must carry real filing provenance (source_accn non-null).
+    annual = stored[stored["period_type"] == "annual"]
+    assert len(annual) > 0
+    assert annual["source_accn"].notna().all(), "annual metrics must have non-null source_accn"
+    assert annual["source_form"].notna().all(), "annual metrics must have non-null source_form"
+    assert annual["source_filing_date"].notna().all(), "annual metrics must have non-null source_filing_date"
 
 
 def test_calculate_no_complex_dtypes(aapl_companyfacts, xbrl_mapping, temp_duckdb):

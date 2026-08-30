@@ -123,3 +123,50 @@ decisions in writing. The no-silent-change rule and AC-gated acceptance still
 hold; QA remains independent and adversarial.
 Approved by: PM / Human
 Status: Accepted
+
+## DEC-009
+Date: 2026-08-30
+Decision: Provenance surface — `fundamental_metrics` (long table) holds
+per-metric `source_accn`, `source_form`, `source_filing_date`, `period_end`,
+`period_type`, `fy`, `fp`. `ranking_results` gets a per-ticker
+`primary_source_accn`, `primary_source_form`, `primary_source_filing_date`
+(the filing that sourced the most metrics for that ticker; ties broken by
+latest `filing_date`). The ranking CSV stays narrow; every metric is auditable
+via `fundamental_metrics` queried by `(ticker, analysis_date, metric_name)`.
+Reason: Per-metric columns on the ranking CSV would bloat it; the long table
+already exists for per-metric auditability. The per-ticker summary gives a
+quick "which filing drove this ranking" without per-metric CSV columns.
+Approved by: PM / Human
+Status: Accepted
+Reference: P0.4
+
+## DEC-010
+Date: 2026-08-30
+Decision: TTM provenance — TTM metrics get `source_accn = NULL`,
+`source_form = "TTM"`, `period_type = "ttm"`, with `period_end` = the last
+quarter's end date and `source_filing_date` = the latest-filed quarter's
+`filed` date. Validation treats `source_form = "TTM"` as a known composite
+gap, NOT as missing provenance. Derived ratios whose primary input was
+TTM-overridden are also marked `source_form = "TTM"`.
+Reason: A TTM value is a composite of up to four quarters from potentially
+different filings; fabricating a single accn would be misleading. Honest
+NULL accn with an explicit "TTM" marker preserves auditability without
+inventing provenance.
+Approved by: PM / Human
+Status: Accepted
+Reference: P0.4
+
+## DEC-011
+Date: 2026-08-30
+Decision: Amendment handling — the latest-filed fact for a given
+`(cik, metric, fy, fp)` wins (existing `_pivot_yearly` sort-by-`filed` +
+`aggfunc="last"` semantics). A 10-K/A filed later supersedes the original
+10-K. `validate_provenance` reports how many metrics are sourced from
+amendments (`is_amendment = true` via `filings` join) so the influence is
+auditable, but amendments are NOT rejected.
+Reason: Restatements are a legitimate data reality; rejecting amendments would
+lose corrected information. P0.4 makes amendment influence auditable; whether
+to reject amendments is a separate methodology decision.
+Approved by: PM / Human
+Status: Accepted
+Reference: P0.4
