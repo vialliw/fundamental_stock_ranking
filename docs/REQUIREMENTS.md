@@ -17,9 +17,9 @@ PM appends a row when a milestone is accepted.
 | REQ-005 | Every relative metric has benchmark provenance `*_level/_group/_n` | P0.3 | ✅ | commit `a69df87`; 25,737 + 3 rank cols reconciled |
 | REQ-006 | No silent benchmark fallbacks | P0.3 | ✅ | silent fallbacks = 0 |
 | REQ-007 | Percentile is economically direction-neutral | P0.3 | ✅ | DEC-004; review v0.3after |
-| REQ-008 | Every ranking metric traceable to its SEC filing and reporting period | P0.4 | ⬜ | NOT YET — P0.4 NEXT |
-| REQ-009 | Validation report flags missing filing provenance | P0.4 | ⬜ | NOT YET |
-| REQ-010 | Final data-quality validation across the universe | P0.5 | ⬜ | NOT YET |
+| REQ-008 | Every ranking metric traceable to its SEC filing and reporting period | P0.4 | ✅ | `validate_provenance` PASS; commit `28d82e1` (P0.4 closed) |
+| REQ-009 | Validation report flags missing filing provenance | P0.4 | ✅ | `ProvenanceValidationReport` hard gates; commit `28d82e1` |
+| REQ-010 | Final data-quality validation across the universe | P0.5 | ✅ | `validate_data_quality` + unified `DataQualityReport`; P0.5 accepted |
 
 ## Ranking-intelligence requirements (P1, gated — DEC-008)
 

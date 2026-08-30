@@ -80,3 +80,33 @@ P3 convenience.
 - QA may read the code to falsify claims, but must not edit it.
 - Disagreements between Coding and QA are resolved by the PM, who reviews both
   reports.
+
+## P0 validation matrix
+
+The P0 milestone uses 5 validation layers, each with its own hard gates. The
+unified `DataQualityReport` (P0.5) rolls all 5 into a single PASS/FAIL sign-off.
+
+| Layer | Milestone | Module | Hard gate(s) | Report |
+|-------|-----------|--------|--------------|--------|
+| Securities identity | P0.1 | `validation/securities.py` | no duplicate `(cik,ticker)` in ranking; no duplicate tickers in companies | `SecuritiesValidationReport` |
+| Classification coverage | P0.2 | `validation/classification.py` | no fake Unknown peer groups | `ClassificationCoverageReport` |
+| Benchmark integrity | P0.3 | `validation/benchmarks.py` | no silent benchmark fallbacks | `BenchmarkValidationReport` |
+| Filing provenance | P0.4 | `validation/provenance.py` | non-TTM metrics have `source_accn`; `source_form`/`source_filing_date`/`period_end`/`period_type` non-null; TTM consistency; `primary_source_*` populated | `ProvenanceValidationReport` |
+| Data quality (capstone) | P0.5 | `validation/data_quality.py` | `tickers_with_zero_metrics == 0`; `tickers_with_zero_filing_date == 0`; `inf_or_nan_metric_count == 0`; `universe_mismatch_count == 0` | `DataQualityValidationReport` |
+| **Unified sign-off** | **P0.5** | `validation/data_quality.py` | **all 5 sub-reports valid** | **`DataQualityReport`** |
+
+### P0.5 data-quality checks (R1–R4)
+
+- **R1 metric coverage:** per-ticker non-null metric count distribution;
+  low-coverage tickers (< factors/2) reported; per-metric coverage < 50%
+  flagged; hard gate: every ranking ticker has >= 1 non-null metric.
+- **R2 data freshness:** `source_filing_date` distribution; stale (> 18 months)
+  and very stale (> 24 months) reported; hard gate: every ticker with metrics
+  has >= 1 non-null `source_filing_date`. Stale data is reported, not rejected.
+- **R3 value sanity:** negative revenue, gross_margin outside [-1, 1],
+  roe/roa/roic outside [-5, 5], negative debt_to_equity, negative current_ratio
+  reported for manual review; hard gate: no inf/NaN in `metric_value`. Sanity
+  violations are NOT hard gates (may be legitimate edge cases).
+- **R4 universe completeness:** companies ↔ ranking_results ↔
+  fundamental_metrics ticker sets must agree; hard gate:
+  `universe_mismatch_count == 0`.

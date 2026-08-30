@@ -21,6 +21,12 @@ from .validation.securities import validate_securities, SecuritiesValidationRepo
 from .validation.classification import validate_classification, ClassificationCoverageReport
 from .validation.benchmarks import validate_benchmarks, BenchmarkValidationReport
 from .validation.provenance import validate_provenance, ProvenanceValidationReport
+from .validation.data_quality import (
+    DataQualityReport,
+    DataQualityValidationReport,
+    build_data_quality_report,
+    validate_data_quality,
+)
 from .ingestion.cloud_sync import (
     pull_database,
     pull_mappings,
@@ -127,11 +133,14 @@ def _cmd_rank(args: argparse.Namespace) -> int:
     class_report = validate_classification(db, analysis_date)
     bench_report = validate_benchmarks(db, analysis_date)
     prov_report = validate_provenance(db, analysis_date)
+    # P0.5: lightweight data-quality check (coverage + completeness only).
+    dq_report = validate_data_quality(db, analysis_date, lightweight=True)
     print(sec_report.to_text())
     print(class_report.to_text())
     print(bench_report.to_text())
     print(prov_report.to_text())
-    if not (sec_report.is_valid and class_report.is_valid and bench_report.is_valid and prov_report.is_valid):
+    print(dq_report.to_text())
+    if not (sec_report.is_valid and class_report.is_valid and bench_report.is_valid and prov_report.is_valid and dq_report.is_valid):
         db.close()
         return 1
 
@@ -170,16 +179,13 @@ def _cmd_validate(args: argparse.Namespace) -> int:
     app = load_app_config()
     db = DuckDBManager(app.storage.database)
     analysis_date = datetime.strptime(args.date, "%Y-%m-%d").date() if args.date else None
-    sec_report = validate_securities(db, analysis_date)
-    class_report = validate_classification(db, analysis_date)
-    bench_report = validate_benchmarks(db, analysis_date)
-    prov_report = validate_provenance(db, analysis_date)
-    print(sec_report.to_text())
-    print(class_report.to_text())
-    print(bench_report.to_text())
-    print(prov_report.to_text())
+    # P0.5: run all 5 validations and produce the unified DataQualityReport.
+    report = build_data_quality_report(db, analysis_date)
+    print(report.summary_line())
+    print()
+    print(report.to_text())
     db.close()
-    return 0 if (sec_report.is_valid and class_report.is_valid and bench_report.is_valid and prov_report.is_valid) else 1
+    return 0 if report.is_valid else 1
 
 
 def _cmd_pipeline(args: argparse.Namespace) -> int:
@@ -256,11 +262,23 @@ def _cmd_pipeline(args: argparse.Namespace) -> int:
     class_report = validate_classification(db, analysis_date)
     bench_report = validate_benchmarks(db, analysis_date)
     prov_report = validate_provenance(db, analysis_date)
+    # P0.5: lightweight data-quality check (coverage + completeness only).
+    dq_report = validate_data_quality(db, analysis_date, lightweight=True)
+    unified = DataQualityReport(
+        securities=sec_report,
+        classification=class_report,
+        benchmarks=bench_report,
+        provenance=prov_report,
+        data_quality=dq_report,
+    )
+    print(unified.summary_line())
+    print()
     print(sec_report.to_text())
     print(class_report.to_text())
     print(bench_report.to_text())
     print(prov_report.to_text())
-    if not (sec_report.is_valid and class_report.is_valid and bench_report.is_valid and prov_report.is_valid):
+    print(dq_report.to_text())
+    if not unified.is_valid:
         db.close()
         return 1
 
