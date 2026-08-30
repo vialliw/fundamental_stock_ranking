@@ -65,3 +65,27 @@ Defects (all P2, all independently re-verified by PM against runtime DB):
 Commit: `bdecf0c`
 PM verdict: PASS WITH FOLLOW-UP — three P2 defects must be fixed before final
 milestone closure. Follow-up task P0.4-fix issued.
+
+## 2026-08-30 — P0.4-fix Filing / data provenance follow-up (D1/D2/D3)
+QA: Independent Devin QA subagent | Status: PASS
+Evidence: 85 unit tests pass (81 prior + 4 new). All three defects fixed and
+independently verified by PM against runtime DB:
+- D1 fixed: 0 rows with source_form='TTM' AND period_type!='ttm' (all 6716
+  TTM rows now period_type='ttm'). validate_provenance reports
+  ttm_period_type_inconsistency=0, included in is_valid.
+- D2 fixed: fy (INTEGER) and fp (TEXT) columns exist in fundamental_metrics;
+  0 NULLs across all 18835 rows. fp distribution: FY=12119, TTM=6716.
+  Spot-check (AAPL/JPM/MSFT): 0 fy/fp mismatches vs normalized_facts.
+- D3 fixed: validate_provenance reports amendment_sourced_count=171
+  (108 10-K/A + 63 20-F/A) via source_form-fallback (filings table empty).
+  filings-join path retained for when filings is populated (DEBT-007).
+No-silent-change: zero diffs on scorer/peer/benchmark/flags/quadrant/explain/
+periods/ranking.yaml. Only 5 files changed (metrics/duckdb/provenance + 2
+test files).
+Regression: PM independently verified full runtime DB (1126/1126 tickers,
+max abs diff = 0.00e+00, 0 diffs > 1e-9). QA subagent verified 20-ticker
+subset (max abs diff = 0.0) due to MemoryError in subagent; PM resolved
+this by querying ranking_results directly via DuckDB.
+Commit: `8ddf042`
+PM verdict: PASS — P0.4 CLOSED. All acceptance criteria met (AC-D1a/b,
+AC-D2a/b, AC-D3a/b, AC-REGRESSION, AC-TESTS). P0.5 unblocked.

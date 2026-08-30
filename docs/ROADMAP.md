@@ -20,8 +20,8 @@ position.
 | P0.1 | Security identity / duplicate handling | PASS | `b292685` | 1,126 rows; 0 dup `(cik,ticker)`; 6 multi-ticker CIK groups documented |
 | P0.2 | Classification taxonomy | PASS | `cdd2c62` | Investment taxonomy; Unknown explicit; coverage sector 91.0% / industry 60.2% / peer 48.5% |
 | P0.3 | Benchmark integrity | PASS | `a69df87` | Per-metric `_level/_group/_n`; silent fallbacks = 0; 70 tests |
-| P0.4 | Filing / data provenance | PASS WITH FOLLOW-UP | `bdecf0c` | Core R1-R7 done; regression clean; 3 P2 defects to fix (D1 TTM period_type, D2 fy/fp columns, D3 filings/amendment count) |
-| P0.5 | Final data-quality validation | Pending | — | Depends on P0.4 closure |
+| P0.4 | Filing / data provenance | PASS | `8ddf042` | Core + 3 P2 defect fixes (D1/D2/D3). 85 tests; regression clean (max abs diff 0.0). Closed. |
+| P0.5 | Final data-quality validation | NEXT | — | P0.4 closed; P0.5 unblocked |
 
 ## P1 — Ranking intelligence (can we trust the investment score?)
 

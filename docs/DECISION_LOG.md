@@ -147,6 +147,25 @@ leave the provenance metadata internally inconsistent.
 Approved by: PM
 Status: Accepted (follow-up task P0.4-fix to be issued)
 
+## DEC-014
+Date: 2026-08-30
+Decision: P0.4 is CLOSED (PASS). The P0.4-fix (commit `8ddf042`) resolved all
+three P2 defects from DEC-013:
+- D1: TTM period_type inconsistency fixed (0 rows with source_form='TTM' and
+  period_type!='ttm'). validate_provenance now includes a consistency guard.
+- D2: fy/fp columns added to fundamental_metrics (0 NULLs, all 18835 rows).
+- D3: amendment count uses source_form-fallback when filings is empty
+  (171 amendments counted). filings-join path retained (DEBT-007).
+Regression: PM independently verified full runtime DB — 1126/1126 tickers,
+composite_score max abs diff = 0.00e+00 vs P0.3 baseline. No-silent-change
+holds (zero diffs on all scoring files). 85 tests pass.
+Reason: All acceptance criteria (AC-D1a/b, AC-D2a/b, AC-D3a/b, AC-REGRESSION,
+AC-TESTS) independently verified by QA subagent + PM. P0.4 is the final
+provenance milestone — every ranking result is now auditable back to its SEC
+filing/source observation.
+Approved by: PM
+Status: Accepted — P0.4 CLOSED. P0.5 (final data-quality validation) unblocked.
+
 ## DEC-009
 Date: 2026-08-30
 Decision: Provenance surface — `fundamental_metrics` (long table) holds
