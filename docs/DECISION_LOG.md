@@ -124,6 +124,29 @@ hold; QA remains independent and adversarial.
 Approved by: PM / Human
 Status: Accepted
 
+## DEC-013
+Date: 2026-08-30
+Decision: P0.4 is PASS WITH FOLLOW-UP. The core implementation (commit
+`bdecf0c`) is accepted: R1 pivot-source-matches-value is correct and tested;
+regression is clean (composite_score unchanged vs P0.3); no-silent-change
+holds; validate_provenance gates pass. Three P2 defects must be fixed before
+final milestone closure:
+- D1: 6008 rows have source_form='TTM' but period_type='annual' (derived TTM
+  metrics). validate_provenance must check source_form/period_type consistency.
+- D2: fy and fp columns are absent from fundamental_metrics (DEC-009/AC7
+  require them).
+- D3: filings table is empty (pre-existing); 171 amendment-sourced metrics
+  exist but validate_provenance reports 0. Need a source_form-based fallback
+  for amendment detection when filings is empty, AND a follow-up to populate
+  the filings table via re-ingestion.
+Reason: The defects are P2 (metadata/provenance completeness), not P0/P1 —
+scores are unaffected and the core auditability (source_accn → filing) works.
+But AC3 (TTM consistency), AC7 (fy/fp recoverable), and AC8 (amendment
+counting) are not fully met end-to-end. Closing P0.4 with these unfixed would
+leave the provenance metadata internally inconsistent.
+Approved by: PM
+Status: Accepted (follow-up task P0.4-fix to be issued)
+
 ## DEC-009
 Date: 2026-08-30
 Decision: Provenance surface — `fundamental_metrics` (long table) holds
