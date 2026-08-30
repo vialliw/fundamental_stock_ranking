@@ -107,3 +107,19 @@ normalization, look-ahead/survivorship bias, and that momentum measures change
 in fundamentals rather than price.
 Approved by: PM / Human
 Status: Accepted
+
+## DEC-012
+Date: 2026-08-30
+Decision: The PM orchestrates the three-agent workflow by spawning subagents
+directly. The PM is the human's sole contact point: PM spawns a coding
+subagent (`subagent_general`) to implement an approved task, then spawns a
+separate QA subagent to independently validate, and returns the PASS/FAIL
+verdict to the human. The human does not relay between tabs.
+Reason: The human wants a single contact point and the PM has the capability
+to spawn subagents. Tradeoff accepted: spawned coding subagents start fresh
+(no accumulated P0.1–P0.3 context), mitigated by the committed control docs
+(`docs/*.md`) which capture repo architecture, data model, methodology, and
+decisions in writing. The no-silent-change rule and AC-gated acceptance still
+hold; QA remains independent and adversarial.
+Approved by: PM / Human
+Status: Accepted
