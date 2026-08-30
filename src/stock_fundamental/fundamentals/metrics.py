@@ -120,10 +120,14 @@ class MetricsEngine:
             aggfunc="last",
         ).reset_index()
         # Parallel pivots for provenance, using the same winning-row `last` frame.
+        # P0.4-fix D2: carry fp from the same winning row (DEC-009/AC7). fy is
+        # already the pivot index, so it does not need a separate source pivot
+        # (using fy as both index and values causes a duplicate-column error).
         for src_col, out_col in [
             ("accn", "source_accn"),
             ("form", "source_form"),
             ("filed", "source_filing_date"),
+            ("fp", "source_fp"),
         ]:
             src_pivot = last.pivot_table(
                 index=["cik", "ticker", "fy"],
@@ -183,21 +187,27 @@ class MetricsEngine:
                 return _to_float(row.get(col, np.nan))
 
             def get_source(row: pd.Series | None, metric: str) -> dict[str, Any]:
-                """Return the provenance {accn, form, filing_date} for the winning
-                fact of `metric` from a pivot row. The pivot carries
-                {metric}_source_accn/_source_form/_source_filing_date columns
-                produced by _pivot_yearly from the same winning row as the value
-                (R1). Returns all-None if unavailable."""
-                empty = {"accn": None, "form": None, "filing_date": None}
+                """Return the provenance {accn, form, filing_date, fy, fp} for the
+                winning fact of `metric` from a pivot row. The pivot carries
+                {metric}_source_accn/_source_form/_source_filing_date/_source_fp
+                columns produced by _pivot_yearly from the same winning row as
+                the value (R1). fy comes from the pivot index (the winning fact's
+                fiscal year). Returns all-None if unavailable."""
+                empty = {"accn": None, "form": None, "filing_date": None, "fy": None, "fp": None}
                 if row is None:
                     return empty
                 accn = row.get(f"{metric}_source_accn", None)
                 form = row.get(f"{metric}_source_form", None)
                 filed = row.get(f"{metric}_source_filing_date", None)
+                fp = row.get(f"{metric}_source_fp", None)
+                # fy is the pivot index fy = the winning fact's fiscal year.
+                fy = row.get("fy", None)
                 return {
                     "accn": accn if pd.notna(accn) else None,
                     "form": form if pd.notna(form) else None,
                     "filing_date": filed if pd.notna(filed) else None,
+                    "fy": int(fy) if pd.notna(fy) else None,
+                    "fp": fp if pd.notna(fp) else None,
                 }
 
             # Per-output-metric provenance map: metric_name -> source dict.
@@ -393,23 +403,33 @@ class MetricsEngine:
 
             # --- Build per-output-metric provenance (R2) ---
             # TTM composite source marker (DEC-010): no fabricated accn.
-            ttm_source = {"accn": None, "form": "TTM", "filing_date": None}
+            # P0.4-fix D2: fp='TTM'; fy = latest quarter's fy (convention per D2).
+            ttm_source = {"accn": None, "form": "TTM", "filing_date": None, "fy": None, "fp": "TTM"}
             if use_ttm:
                 # source_filing_date for TTM = latest-filed quarter's filed date.
                 # All TTM metrics share the latest-filed quarter among those built.
                 ttm_filed_candidates = []
+                ttm_fy_candidates = []
                 for ttm_res in (ttm_revenue, ttm_oi, ttm_ni, ttm_ocf, ttm_capex):
                     if ttm_res is not None and pd.notna(ttm_res.get("filed")):
                         ttm_filed_candidates.append(pd.to_datetime(ttm_res["filed"]))
+                        ttm_fy_candidates.append(ttm_res.get("fy"))
                 if ttm_filed_candidates:
-                    ttm_source["filing_date"] = max(ttm_filed_candidates)
+                    max_filed = max(ttm_filed_candidates)
+                    ttm_source["filing_date"] = max_filed
+                    # fy = the latest-filed quarter's fy (build_ttm returns the
+                    # latest quarter's fy; all TTM metrics share the same latest
+                    # quarter). Use the fy from the result with the latest filed
+                    # date for consistency with source_filing_date (D2/DEC-010).
+                    max_idx = ttm_filed_candidates.index(max_filed)
+                    ttm_source["fy"] = ttm_fy_candidates[max_idx]
 
             # Map each output metric to its source. Raw metrics inherit the
             # annual source of their input fact; TTM-overridden metrics get the
             # TTM marker. Derived ratios inherit the source of their primary
             # income-statement / balance-sheet input (same FY 10-K filing).
             def src_for(metric: str) -> dict[str, Any]:
-                return annual_sources.get(metric, {"accn": None, "form": None, "filing_date": None})
+                return annual_sources.get(metric, {"accn": None, "form": None, "filing_date": None, "fy": None, "fp": None})
 
             # TTM overrides: these metrics were replaced by TTM values above.
             ttm_metrics = set()
@@ -484,7 +504,7 @@ class MetricsEngine:
                 has a non-null value, and return that fact's provenance. Used for
                 multi-year consistency metrics whose source is not tied to a
                 single fiscal year."""
-                empty = {"accn": None, "form": None, "filing_date": None}
+                empty = {"accn": None, "form": None, "filing_date": None, "fy": None, "fp": None}
                 for fy_val in sorted(grp["fy"].unique(), reverse=True):
                     s = get_source(grp[grp["fy"] == fy_val].iloc[0], metric)
                     if s.get("accn") is not None or s.get("form") is not None:
@@ -587,6 +607,11 @@ class MetricsEngine:
                 val = locals().get(out_metric, np.nan)
                 if pd.isna(val):
                     continue
+                # P0.4-fix D1: period_type must follow source_form — if the
+                # metric's source_form is 'TTM' (raw TTM or a derived ratio whose
+                # primary input was TTM-overridden), period_type must be 'ttm'.
+                # This is a metadata-only label fix; it does NOT change which
+                # facts are selected or the metric value (no-silent-change rule).
                 sources_rows.append(
                     {
                         "cik": cik,
@@ -595,7 +620,9 @@ class MetricsEngine:
                         "source_accn": s.get("accn"),
                         "source_form": s.get("form"),
                         "source_filing_date": s.get("filing_date"),
-                        "period_type": "ttm" if out_metric in ttm_metrics else "annual",
+                        "period_type": "ttm" if s.get("form") == "TTM" else "annual",
+                        "fy": s.get("fy"),
+                        "fp": s.get("fp"),
                     }
                 )
 
@@ -686,6 +713,9 @@ class MetricsEngine:
         long["source_accn"] = None
         long["source_form"] = None
         long["source_filing_date"] = None
+        # P0.4-fix D2: fy/fp defaults (overridden by per-metric provenance merge).
+        long["fy"] = None
+        long["fp"] = None
 
         # Merge per-metric provenance (R2) carried via attrs from calculate().
         metric_sources = metrics.attrs.get("_metric_sources")
@@ -693,14 +723,17 @@ class MetricsEngine:
             ms = pd.DataFrame(metric_sources)
             if "source_filing_date" in ms.columns:
                 ms["source_filing_date"] = pd.to_datetime(ms["source_filing_date"], errors="coerce")
+            # P0.4-fix D2: include fy/fp in the provenance merge.
+            merge_cols = ["ticker", "metric_name", "source_accn", "source_form",
+                          "source_filing_date", "period_type", "fy", "fp"]
             long = long.merge(
-                ms[["ticker", "metric_name", "source_accn", "source_form", "source_filing_date", "period_type"]],
+                ms[merge_cols],
                 on=["ticker", "metric_name"],
                 how="left",
                 suffixes=("", "_src"),
             )
             # Apply the source values (override the defaults set above).
-            for col in ("source_accn", "source_form", "source_filing_date", "period_type"):
+            for col in ("source_accn", "source_form", "source_filing_date", "period_type", "fy", "fp"):
                 src_col = f"{col}_src"
                 if src_col in long.columns:
                     long[col] = long[src_col]
@@ -711,8 +744,8 @@ class MetricsEngine:
         self.db._con.execute(
             """
             INSERT INTO fundamental_metrics
-                (cik, ticker, analysis_date, available_date, period_end, period_type, metric_name, metric_value, source_accn, source_form, source_filing_date)
-            SELECT cik, ticker, analysis_date, available_date, period_end, period_type, metric_name, metric_value, source_accn, source_form, source_filing_date
+                (cik, ticker, analysis_date, available_date, period_end, period_type, metric_name, metric_value, source_accn, source_form, source_filing_date, fy, fp)
+            SELECT cik, ticker, analysis_date, available_date, period_end, period_type, metric_name, metric_value, source_accn, source_form, source_filing_date, fy, fp
             FROM metrics_df
             """
         )

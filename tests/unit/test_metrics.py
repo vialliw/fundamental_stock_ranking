@@ -105,7 +105,7 @@ def test_store_roundtrip(aapl_companyfacts, xbrl_mapping, temp_duckdb):
     engine.store(metrics, analysis_date=date(2026, 8, 22))
 
     stored = temp_duckdb.query_df(
-        "SELECT metric_name, metric_value, source_accn, source_form, source_filing_date, period_type FROM fundamental_metrics WHERE analysis_date = ?",
+        "SELECT metric_name, metric_value, source_accn, source_form, source_filing_date, period_type, fy, fp FROM fundamental_metrics WHERE analysis_date = ?",
         [date(2026, 8, 22)],
     )
     exclude = {
@@ -137,6 +137,17 @@ def test_store_roundtrip(aapl_companyfacts, xbrl_mapping, temp_duckdb):
     assert annual["source_accn"].notna().all(), "annual metrics must have non-null source_accn"
     assert annual["source_form"].notna().all(), "annual metrics must have non-null source_form"
     assert annual["source_filing_date"].notna().all(), "annual metrics must have non-null source_filing_date"
+
+    # P0.4-fix D2: fy/fp columns must be populated for annual metrics.
+    assert "fy" in stored.columns, "fundamental_metrics must have fy column"
+    assert "fp" in stored.columns, "fundamental_metrics must have fp column"
+    assert annual["fy"].notna().all(), "annual metrics must have non-null fy"
+    assert annual["fp"].notna().all(), "annual metrics must have non-null fp"
+    # TTM metrics (if any) must have fp='TTM' and non-null fy.
+    ttm = stored[stored["period_type"] == "ttm"]
+    if not ttm.empty:
+        assert (ttm["fp"] == "TTM").all(), "TTM metrics must have fp='TTM'"
+        assert ttm["fy"].notna().all(), "TTM metrics must have non-null fy"
 
 
 def test_calculate_no_complex_dtypes(aapl_companyfacts, xbrl_mapping, temp_duckdb):

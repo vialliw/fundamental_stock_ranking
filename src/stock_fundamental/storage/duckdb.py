@@ -127,6 +127,10 @@ class DuckDBManager:
         # P0.4 filing/data provenance (DEC-009/010)
         self._con.execute("ALTER TABLE fundamental_metrics ADD COLUMN IF NOT EXISTS source_form TEXT")
         self._con.execute("ALTER TABLE fundamental_metrics ADD COLUMN IF NOT EXISTS source_filing_date DATE")
+        # P0.4-fix D2 (DEC-009/AC7): fy/fp recoverable from fundamental_metrics
+        # without joining to normalized_facts.
+        self._con.execute("ALTER TABLE fundamental_metrics ADD COLUMN IF NOT EXISTS fy INTEGER")
+        self._con.execute("ALTER TABLE fundamental_metrics ADD COLUMN IF NOT EXISTS fp TEXT")
 
         self._con.execute(
             """

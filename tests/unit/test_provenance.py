@@ -100,6 +100,53 @@ def _insert_hand_facts(db, facts: pd.DataFrame) -> None:
     db.insert_normalized_facts(rows)
 
 
+def _build_hand_facts_with_quarters() -> pd.DataFrame:
+    """Hand-built facts with quarterly 10-Q data so build_ttm can construct TTM.
+
+    Extends _build_hand_facts() with Q1, Q2-YTD, Q3-YTD facts for FY2024 and
+    FY2025 for the 5 TTM metrics (revenue, operating_income, net_income,
+    operating_cash_flow, capital_expenditure). Combined with the annual FY
+    facts, this allows build_ttm to derive Q4 from (FY annual - Q3 YTD) and
+    build a TTM from the last 4 quarters by end_date.
+    """
+    facts = _build_hand_facts()
+    ttm_metric_names = [
+        "revenue", "operating_income", "net_income",
+        "operating_cash_flow", "capital_expenditure",
+    ]
+    # Base annual values matching _build_hand_facts (for revenue FY2024 the
+    # amendment value 3124 wins; other metrics are the same in both filings).
+    annual_base = {
+        "revenue": {2024: 3124.0, 2023: 2123.0},  # amendment adds 1000
+        "operating_income": {2024: 2044.0, 2023: 2043.0},
+        "net_income": {2024: 2039.0, 2023: 2038.0},
+        "operating_cash_flow": {2024: 2049.0, 2023: 2048.0},
+        "capital_expenditure": {2024: -2029.0, 2023: -2028.0},
+    }
+    quarterly_rows = []
+    for fy in (2024, 2025):
+        for metric in ttm_metric_names:
+            base = annual_base[metric].get(fy, 100.0 + fy)
+            # Q1 (3-month), Q2 YTD (6-month), Q3 YTD (9-month) — cumulative.
+            q1_val = base * 0.2
+            q2_ytd = base * 0.5
+            q3_ytd = base * 0.75
+            for fp, end_month, val in [
+                ("Q1", 3, q1_val),
+                ("Q2", 6, q2_ytd),
+                ("Q3", 9, q3_ytd),
+            ]:
+                filed_date = date(fy, end_month + 1, 30)
+                quarterly_rows.append({
+                    "cik": "1", "ticker": "TEST", "metric_name": metric,
+                    "concept": "x", "unit": "USD", "value": float(val),
+                    "start_date": date(fy, 1, 1), "end_date": date(fy, end_month, 30),
+                    "instant_date": None, "fy": fy, "fp": fp, "form": "10-Q",
+                    "filed": filed_date, "frame": None, "accn": f"10Q-{fy}-{fp}",
+                })
+    return pd.concat([facts, pd.DataFrame(quarterly_rows)], ignore_index=True)
+
+
 def _insert_filings_for_hand(db) -> None:
     """Insert filings rows matching the hand-built facts (for amendment join)."""
     db._con.execute(
@@ -391,3 +438,151 @@ def test_rank_fails_when_provenance_invalid(temp_duckdb, monkeypatch):
     )
     rc = _cmd_rank(args)
     assert rc != 0, "rank must return non-zero when provenance is invalid"
+
+
+# ---------------------------------------------------------------------------
+# P0.4-fix tests (D1 / D2 / D3)
+# ---------------------------------------------------------------------------
+
+def test_ttm_period_type_consistency(temp_duckdb):
+    """D1: a TTM-derived metric (e.g. operating_margin computed from TTM
+    operating_income and TTM revenue) has period_type='ttm' and
+    source_form='TTM' — not period_type='annual'."""
+    facts = _build_hand_facts_with_quarters()
+    _insert_hand_facts(temp_duckdb, facts)
+    app = load_app_config()
+    # analysis_date 2026-08-22 is > 183 days after the latest 10-K (2025-03-15
+    # amendment), so TTM is triggered. The quarterly facts allow build_ttm to
+    # construct TTM values for the 5 raw TTM metrics.
+    engine = MetricsEngine(temp_duckdb, app_config=app, analysis_date=date(2026, 8, 22))
+    metrics = engine.calculate()
+    engine.store(metrics, analysis_date=date(2026, 8, 22))
+
+    # operating_margin is a derived ratio whose primary input (revenue) is
+    # TTM-overridden → source_form must be 'TTM' and period_type must be 'ttm'.
+    df = temp_duckdb.query_df(
+        "SELECT * FROM fundamental_metrics WHERE analysis_date = ? AND metric_name = 'operating_margin'",
+        [date(2026, 8, 22)],
+    )
+    assert not df.empty, "operating_margin must be stored (TTM revenue and OI are non-null)"
+    row = df.iloc[0]
+    assert row["source_form"] == "TTM", (
+        f"operating_margin source_form expected TTM, got {row['source_form']}"
+    )
+    assert row["period_type"] == "ttm", (
+        f"operating_margin period_type expected ttm, got {row['period_type']}"
+    )
+
+    # Also verify the global consistency: no row has source_form='TTM' and
+    # period_type != 'ttm' (the D1 defect condition).
+    all_df = temp_duckdb.query_df(
+        "SELECT COUNT(*) AS n FROM fundamental_metrics WHERE source_form = 'TTM' AND period_type != 'ttm'",
+    )
+    assert int(all_df.iloc[0]["n"]) == 0, "no TTM/annual inconsistency expected"
+
+
+def test_validate_provenance_catches_ttm_inconsistency(temp_duckdb):
+    """D1 guard: inject a row with source_form='TTM' and period_type='annual'
+    → is_valid == False, ttm_period_type_inconsistency == 1."""
+    facts = _build_hand_facts()
+    _insert_hand_facts(temp_duckdb, facts)
+    _insert_filings_for_hand(temp_duckdb)
+    app = load_app_config()
+    engine = MetricsEngine(temp_duckdb, app_config=app, analysis_date=date(2026, 8, 22))
+    metrics = engine.calculate()
+    engine.store(metrics, analysis_date=date(2026, 8, 22))
+    cfg = load_ranking_config()
+    results = score_universe(metrics, cfg, date(2026, 8, 22))
+    store_ranking(temp_duckdb, results, date(2026, 8, 22))
+
+    # Inject a contradictory row: source_form='TTM' but period_type='annual'.
+    temp_duckdb._con.execute(
+        """
+        INSERT INTO fundamental_metrics
+            (cik, ticker, analysis_date, available_date, period_end, period_type,
+             metric_name, metric_value, source_accn, source_form, source_filing_date)
+        VALUES ('1', 'TEST', '2026-08-22', '2025-09-30', '2025-09-30', 'annual',
+                'bad_ttm', 99.0, NULL, 'TTM', '2025-09-30')
+        """
+    )
+
+    report = validate_provenance(temp_duckdb, date(2026, 8, 22))
+    assert not report.is_valid, "TTM/annual inconsistency must cause failure"
+    assert report.ttm_period_type_inconsistency == 1, (
+        f"expected 1 inconsistency, got {report.ttm_period_type_inconsistency}"
+    )
+
+
+def test_fy_fp_columns_populated(temp_duckdb):
+    """D2: annual metric has fy/fp from the winning fact; TTM metric has fy
+    from latest quarter and fp='TTM'."""
+    facts = _build_hand_facts_with_quarters()
+    _insert_hand_facts(temp_duckdb, facts)
+    app = load_app_config()
+    engine = MetricsEngine(temp_duckdb, app_config=app, analysis_date=date(2026, 8, 22))
+    metrics = engine.calculate()
+    engine.store(metrics, analysis_date=date(2026, 8, 22))
+
+    # Verify the columns exist.
+    cols = temp_duckdb.query_df(
+        "SELECT column_name FROM information_schema.columns WHERE table_name = 'fundamental_metrics'"
+    )
+    col_names = set(cols["column_name"].tolist())
+    assert "fy" in col_names, "fundamental_metrics must have fy column"
+    assert "fp" in col_names, "fundamental_metrics must have fp column"
+
+    # Annual metric (cash is not TTM-overridden): fy/fp from the winning 10-K
+    # fact. The amendment (AMEND-2024, 10-K/A) wins for FY2024.
+    annual = temp_duckdb.query_df(
+        "SELECT * FROM fundamental_metrics WHERE analysis_date = ? AND metric_name = 'cash'",
+        [date(2026, 8, 22)],
+    )
+    assert not annual.empty, "cash metric must exist"
+    row = annual.iloc[0]
+    assert pd.notna(row["fy"]), "annual metric fy must be non-null"
+    assert pd.notna(row["fp"]), "annual metric fp must be non-null"
+    assert row["period_type"] == "annual"
+    assert int(row["fy"]) == 2024, f"annual cash fy expected 2024, got {row['fy']}"
+
+    # TTM metric (revenue is TTM-overridden): fp='TTM', fy from latest quarter.
+    ttm = temp_duckdb.query_df(
+        "SELECT * FROM fundamental_metrics WHERE analysis_date = ? AND metric_name = 'revenue' AND source_form = 'TTM'",
+        [date(2026, 8, 22)],
+    )
+    assert not ttm.empty, "TTM revenue metric must exist"
+    row = ttm.iloc[0]
+    assert row["fp"] == "TTM", f"TTM metric fp expected 'TTM', got {row['fp']}"
+    assert pd.notna(row["fy"]), "TTM metric fy must be non-null"
+    assert row["period_type"] == "ttm"
+
+
+def test_amendment_count_source_form_fallback(temp_duckdb):
+    """D3: when the filings table is empty, validate_provenance counts
+    amendments by source_form LIKE '%/A' (fallback method)."""
+    facts = _build_hand_facts()
+    _insert_hand_facts(temp_duckdb, facts)
+    # Deliberately do NOT insert filings rows → filings table is empty.
+    app = load_app_config()
+    engine = MetricsEngine(temp_duckdb, app_config=app, analysis_date=date(2026, 8, 22))
+    metrics = engine.calculate()
+    engine.store(metrics, analysis_date=date(2026, 8, 22))
+    cfg = load_ranking_config()
+    results = score_universe(metrics, cfg, date(2026, 8, 22))
+    store_ranking(temp_duckdb, results, date(2026, 8, 22))
+
+    # Verify filings table is empty.
+    filings_count = temp_duckdb.query_df("SELECT COUNT(*) AS n FROM filings")
+    assert int(filings_count.iloc[0]["n"]) == 0, "filings table must be empty for this test"
+
+    report = validate_provenance(temp_duckdb, date(2026, 8, 22))
+    # The fallback method must be used.
+    assert report.amendment_count_method == "source_form-fallback", (
+        f"expected source_form-fallback, got {report.amendment_count_method}"
+    )
+    # The hand-built fixture has a 10-K/A (AMEND-2024) that wins for FY2024, so
+    # amendment_sourced_count must be > 0 (all FY2024 metrics are 10-K/A-sourced).
+    assert report.amendment_sourced_count > 0, (
+        "expected amendment-sourced metrics via source_form fallback"
+    )
+    # The report must still pass (amendments are auditable, not rejected).
+    assert report.is_valid, "amendments must not cause validation failure"
