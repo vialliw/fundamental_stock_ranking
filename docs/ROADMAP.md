@@ -19,7 +19,7 @@ position.
 | P0.1 | Security identity / duplicate handling | ✅ | `b292685` | 1,126 rows; 0 dup `(cik,ticker)`; 6 multi-ticker CIK groups documented |
 | P0.2 | Classification taxonomy | ✅ | `cdd2c62` | Investment taxonomy; Unknown explicit; coverage sector 91.0% / industry 60.2% / peer 48.5% |
 | P0.3 | Benchmark integrity | ✅ | `a69df87` | Per-metric `_level/_group/_n`; silent fallbacks = 0; 70 tests |
-| P0.4 | Filing / data provenance | 🔵 NEXT | — | Every ranking auditable to SEC filing/period |
+| P0.4 | Filing / data provenance | � In progress | — | Task issued to Coding Agent; spec `docs/tasks/P0.4_filing_provenance.md` |
 | P0.5 | Final data-quality validation | ⬜ | — | Depends on P0.4 |
 
 ## P1 — Ranking intelligence (can we trust the investment score?)

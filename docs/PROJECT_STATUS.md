@@ -6,8 +6,9 @@ Short-form status. The PM updates this after each accepted milestone.
 **Repo:** `vialliw/fundamental_stock_ranking` (branch `master`)
 **Last accepted commit:** `a69df87` — P0.3: benchmark integrity and provenance
 **Last QA result:** PASS (P0.3, reviewer ACCEPTED/CLOSED)
-**Current milestone:** P0.4 — Filing / data provenance
+**Current milestone:** P0.4 — Filing / data provenance (task ISSUED to Coding Agent)
 **Current blocking issues:** None
+**Active task spec:** `docs/tasks/P0.4_filing_provenance.md`
 
 ## Completed
 - P0.1 Security identity — PASS (`b292685`)
