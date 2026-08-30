@@ -62,3 +62,24 @@ resolve these; they require a dedicated, reviewed task.
   semantics must be documented for consumers.
 - **Gate:** Document explicitly in DATA_PROVENANCE.md during P0.4; revisit at
   P1 look-ahead-bias analysis.
+
+## DEBT-007 — `filings` table not populated (amendment auditing fallback)
+- **Symptom:** The `filings` table has 0 rows on the runtime DB — it was built
+  without populating it. 171 amendment-sourced metrics exist (108 10-K/A + 63
+  20-F/A by `source_form LIKE '%/A'`) but `validate_provenance` cannot join
+  `source_accn` to `filings.is_amendment` to audit them authoritatively.
+- **Consequence:** `validate_provenance` uses a `source_form LIKE '%/A'` fallback
+  (P0.4-fix D3) to count amendment-sourced metrics. This is a lower-bound audit:
+  `source_form '%/A'` is a superset (includes 20-F/A, 40-F/A which may not all be
+  in `filings`), and the `is_amendment` flag from the submissions JSON is more
+  authoritative than form-type inference. The fallback count may differ from the
+  filings-join count when `filings` is populated.
+- **Current behaviour (intentional):** `validate_provenance` reports
+  `amendment_count_method = 'source_form-fallback'` and
+  `amendment_sourced_count` by `source_form LIKE '%/A'`. The filings-join path is
+  retained and used automatically when `filings` is populated.
+- **Gate:** A separate operational ingestion task must populate the `filings`
+  table via re-ingestion (submissions JSON → `filings` rows with `is_amendment`).
+  This is a pre-existing data gap exposed by P0.4, not a P0.4 defect.
+- **Must be resolved before:** Full amendment auditing is required for P2
+  restatement-aware methodology decisions.
