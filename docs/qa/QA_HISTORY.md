@@ -113,3 +113,24 @@ Metrics->ranking mismatch=0.
 Commit: `c8b972c`
 PM verdict: PASS WITH FOLLOW-UP — two P2 defects to fix before final P0
 milestone closure. Follow-up task P0.5-fix issued.
+
+## 2026-08-31 — P0.5-fix Data-quality validation follow-up (D1/D2)
+QA: Independent Devin QA subagent | Status: PASS
+Evidence: 103 unit tests pass (99 prior + 6 new - 2 removed). Both defects
+fixed and independently verified by PM against runtime DB:
+- D1 fixed: universe_mismatch_count=0. R4 gate refined to distinguish
+  companies_not_ranked_no_metrics (8: BOBS, CPER, EQR, HMH, SPCX, TRAX, XOM,
+  XPRO — reported, not a gate) from companies_not_ranked_with_metrics (0,
+  hard gate). ranking_orphans=0, metrics_not_ranked=0.
+- D2 fixed: CPER NOT in ranking_results (0 rows). Ranking count=1125 (down
+  from 1126). Zero-metric filter in score_universe removes all-NaN tickers
+  before scoring. tickers_with_zero_metrics=0.
+Regression: PM independently verified full runtime DB — 1125/1125 tickers
+matched, composite_score max abs diff = 0.0 vs P0.3 baseline. CPER (baseline
+score 50.0) correctly removed. No-silent-change holds (scorer.py only change
+is the 19-line D2 filter; zero diffs on all other scoring files).
+Full DataQualityReport on runtime DB: PASS | 1125 tickers | 5 sub-reports |
+all hard gates 0.
+DEBT-008 recorded (7 no-metric companies, P0.1 universe follow-up).
+Commit: `5fde20c`
+PM verdict: PASS — P0.5 CLOSED. P0 milestone COMPLETE.

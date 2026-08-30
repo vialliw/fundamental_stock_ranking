@@ -4,22 +4,25 @@ Short-form status. The PM updates this after each accepted milestone.
 
 **Project:** Fundamental Stock Ranking
 **Repo:** `vialliw/fundamental_stock_ranking` (branch `master`)
-**Last accepted commit:** `c8b972c` — P0.5: data-quality validation (PASS WITH FOLLOW-UP)
-**Last QA result:** PASS WITH FOLLOW-UP (P0.5 — 2 P2 defects to fix: D1 R4 gate, D2 CPER zero-metric)
-**Current milestone:** P0.5 — Final data-quality validation (PASS WITH FOLLOW-UP, fixes pending)
-**Current blocking issues:** None (follow-up fixes are in-scope, not blocking)
-**Active task spec:** `docs/tasks/P0.5-fix_data_quality_defects.md` (issued)
+**Last accepted commit:** `5fde20c` — P0.5: data-quality validation (CLOSED)
+**Last QA result:** PASS (P0.5-fix — both defects fixed, regression clean)
+**Current milestone:** P0 milestone COMPLETE. P1 (ranking intelligence) is NEXT but GATED.
+**Current blocking issues:** None (P1 requires PM architecture spec + external review)
+**Active task spec:** None — P1 architecture spec to be drafted by PM
 
 ## Completed
 - P0.1 Security identity — PASS (`b292685`)
 - P0.2 Classification taxonomy — PASS (`cdd2c62`)
 - P0.3 Benchmark integrity — PASS (`a69df87`)
+- P0.4 Data / filing provenance — PASS (`8ddf042`)
+- P0.5 Final data-quality validation — PASS (`5fde20c`)
+- **P0 milestone COMPLETE** — 103 tests; 1125 tickers; 5-layer validation all PASS
 
 ## Current
-- P0.4 Data / filing provenance — spec to be drafted by PM
+- None (P0 complete)
 
 ## Next
-- P0.5 Final data-quality validation
+- P1 architecture spec (PM draft + external review, gated by DEC-008)
 - (P1 is gated; see ROADMAP.md)
 
 ## Known design debt (see DESIGN_DEBT.md)

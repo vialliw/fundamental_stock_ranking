@@ -21,7 +21,7 @@ position.
 | P0.2 | Classification taxonomy | PASS | `cdd2c62` | Investment taxonomy; Unknown explicit; coverage sector 91.0% / industry 60.2% / peer 48.5% |
 | P0.3 | Benchmark integrity | PASS | `a69df87` | Per-metric `_level/_group/_n`; silent fallbacks = 0; 70 tests |
 | P0.4 | Filing / data provenance | PASS | `8ddf042` | Core + 3 P2 defect fixes (D1/D2/D3). 85 tests; regression clean (max abs diff 0.0). Closed. |
-| P0.5 | Final data-quality validation | PASS WITH FOLLOW-UP | `c8b972c` | Validation layer correct (99 tests, regression clean); 2 P2 defects to fix (D1 R4 gate too strict, D2 CPER zero-metric ranking bug) |
+| P0.5 | Final data-quality validation | PASS | `5fde20c` | 5-layer validation + unified DataQualityReport; 103 tests; regression clean; CPER removed (1125 tickers). P0 milestone COMPLETE. |
 
 ## P1 — Ranking intelligence (can we trust the investment score?)
 

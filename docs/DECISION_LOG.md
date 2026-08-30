@@ -186,6 +186,28 @@ unfixed would leave the validation gate failing on the runtime DB.
 Approved by: PM
 Status: Accepted (follow-up task P0.5-fix to be issued)
 
+## DEC-016
+Date: 2026-08-31
+Decision: P0.5 is CLOSED (PASS). The P0.5-fix (commit `5fde20c`) resolved
+both P2 defects from DEC-015:
+- D1: R4 universe-completeness gate refined — distinguishes
+  companies_not_ranked_no_metrics (8, reported) from
+  companies_not_ranked_with_metrics (0, hard gate). universe_mismatch_count=0.
+- D2: Zero-metric ticker filter added to score_universe — CPER (commodity ETF
+  with no financial data) removed from ranking_results. Ranking count
+  1126 → 1125. DEBT-008 records 7 no-metric companies (P0.1 universe
+  follow-up).
+Regression: PM independently verified full runtime DB — 1125/1125 tickers,
+composite_score max abs diff = 0.0 vs P0.3 baseline. No-silent-change holds.
+103 tests pass. Full DataQualityReport: PASS (all 5 sub-reports, all gates 0).
+**P0 milestone is COMPLETE.** All data-integrity requirements (REQ-001 through
+REQ-010) are met. The universe is trustworthy end-to-end: identity (P0.1),
+classification (P0.2), benchmarks (P0.3), provenance (P0.4), and data-quality
+validation (P0.5) all pass. P1 (ranking intelligence) is next but gated by
+DEC-008 (PM architecture spec + external methodology review).
+Approved by: PM
+Status: Accepted — P0.5 CLOSED. P0 milestone COMPLETE. P1 gated.
+
 ## DEC-009
 Date: 2026-08-30
 Decision: Provenance surface — `fundamental_metrics` (long table) holds

@@ -19,7 +19,7 @@ PM appends a row when a milestone is accepted.
 | REQ-007 | Percentile is economically direction-neutral | P0.3 | ✅ | DEC-004; review v0.3after |
 | REQ-008 | Every ranking metric traceable to its SEC filing and reporting period | P0.4 | ✅ | `validate_provenance` PASS; commit `28d82e1` (P0.4 closed) |
 | REQ-009 | Validation report flags missing filing provenance | P0.4 | ✅ | `ProvenanceValidationReport` hard gates; commit `28d82e1` |
-| REQ-010 | Final data-quality validation across the universe | P0.5 | ✅ | `validate_data_quality` + unified `DataQualityReport`; P0.5 accepted |
+| REQ-010 | Final data-quality validation across the universe | P0.5 | ✅ | `validate_data_quality` + unified `DataQualityReport`; 5-layer validation all PASS; commit `5fde20c` (P0.5 closed, P0 milestone complete) |
 
 ## Ranking-intelligence requirements (P1, gated — DEC-008)
 
