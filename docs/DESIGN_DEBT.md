@@ -1,0 +1,64 @@
+# Design Debt
+
+Recorded issues that are intentionally **not** fixed inline, to avoid
+methodological drift. Each item states the consequence and the gate that must
+clear before it becomes an implementation task. The PM does not silently
+resolve these; they require a dedicated, reviewed task.
+
+## DEBT-001 — Small peer-group sample sizes
+- **Symptom:** Median peer group n=15, industry n=17. Minimum n=1. 31 peer
+  groups and 37 industries have at least one metric with n<10.
+- **Consequence:** Percentiles are statistically calculable but not
+  investment-useful. "100th percentile of a 1-company peer group" is
+  misleading.
+- **Current behaviour (intentional):** Values are still calculated and
+  surfaced with their `*_n`; nothing is silently discarded (DEC-006).
+- **Gate before resolution:** A dedicated benchmark-reliability design task
+  must define reliability bands (conceptually INVALID/LOW/MODERATE/GOOD/STRONG
+  over n) and decide how reliability weights scoring/screening. Thresholds are
+  a ranking-design decision, not to be handed to the coding agent as
+  mandatory until settled.
+- **Must be resolved before:** P2 "best-in-class" screening and before
+  peer/industry-relative metrics materially influence investment status.
+
+## DEBT-002 — Benchmark reliability not yet adjusted
+- **Symptom:** No `*_benchmark_reliability` field exists yet.
+- **Consequence:** A ROIC peer percentile of 99 on n=3 is treated identically
+  to n=69 by the current scoring path.
+- **Related:** DEBT-001.
+- **Gate:** Same dedicated design task as DEBT-001.
+- **Conceptual target:** Add `peer_benchmark_n`, `peer_benchmark_reliability`,
+  `industry_benchmark_n`, `industry_benchmark_reliability`. Do **not** change
+  the percentile calculation itself (DEC-004).
+
+## DEBT-003 — Incomplete classification coverage
+- **Symptom:** `investment_sector` mapped 91.0%, `investment_industry` 60.2%,
+  `peer_group` 48.5% of the universe.
+- **Consequence:** A large share of companies have no peer-relative analysis;
+  they fall back to industry/sector/global evidence.
+- **Rule:** `Unknown` must remain explicit (DEC-002, DEC-003). Never force
+  classify to inflate coverage.
+- **Gate:** A classification-coverage improvement task may be scheduled at P2
+  priority, but coverage is never inflated by silent fallback.
+
+## DEBT-004 — Fundamental momentum not implemented
+- **Symptom:** No fundamental-momentum factor exists.
+- **Consequence:** P1.2 cannot produce "change in fundamentals" signals.
+- **Gate:** Gated by the P1 architecture spec and external methodology review
+  (DEC-008). Must define historical snapshots, annual vs TTM, restatement
+  handling, missing-history treatment, normalization, look-ahead/survivorship
+  bias, and confirm momentum measures fundamentals, not price.
+
+## DEBT-005 — Bulk-SEC is foundation only
+- **Symptom:** `ingest-bulk` downloads and extracts the SEC quarterly Financial
+  Statement Data Sets (DERA) TSVs, but they are not loaded into the pipeline.
+- **Consequence:** Bulk data is unused for ranking.
+- **Gate:** A future ingestion task; not on the P0/P1 critical path.
+
+## DEBT-006 — Point-in-time is filed-date based
+- **Symptom:** Point-in-time is enforced by `filed` dates, not event dates.
+  `analysis_date` means "after market close on this date".
+- **Consequence:** Subtle look-ahead is possible if a filing is back-dated; the
+  semantics must be documented for consumers.
+- **Gate:** Document explicitly in DATA_PROVENANCE.md during P0.4; revisit at
+  P1 look-ahead-bias analysis.
