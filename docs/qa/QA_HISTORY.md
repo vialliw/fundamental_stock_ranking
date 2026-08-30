@@ -89,3 +89,27 @@ this by querying ranking_results directly via DuckDB.
 Commit: `8ddf042`
 PM verdict: PASS — P0.4 CLOSED. All acceptance criteria met (AC-D1a/b,
 AC-D2a/b, AC-D3a/b, AC-REGRESSION, AC-TESTS). P0.5 unblocked.
+
+## 2026-08-30 — P0.5 Final data-quality validation (first validation round)
+QA: Independent Devin QA subagent | Status: PASS WITH FOLLOW-UP
+Evidence: 99 unit tests pass (85 prior + 14 new). R1-R7 all match spec.
+No-silent-change holds (zero diffs on scorer/peer/benchmark/flags/quadrant/
+explain/periods/metrics/ranking.yaml). No schema changes. DataQualityReport
+aggregation logic correct (is_valid iff all 5 sub-reports valid). Lightweight
+mode verified skipping R2/R3. inf/NaN hard gate verified working. AC5
+PARTIAL: 2 of 4 hard gates fail on runtime DB — both are real data-quality
+issues correctly surfaced by the validation layer (NOT implementation defects):
+- D1 (P2): R4 universe_mismatch gate too strict — counts 7 companies with
+  zero metrics (BOBS, EQR, HMH, SPCX, TRAX, XOM, XPRO) as mismatches when
+  their absence from ranking is expected (can't rank without data).
+- D2 (P2): CPER (commodity ETF) in ranking_results with composite=50.0 but
+  0 metrics — pre-existing ranking pipeline bug (zero-metric ticker should
+  not be ranked). P0.5 correctly surfaces it via tickers_with_zero_metrics
+  gate. PM independently verified: CPER in companies, 0 metrics, composite
+  =50.0, dq=0.0.
+PM independently verified both defects against runtime DB. companies=1133,
+ranking=1126, metrics tickers=1125. Orphans (ranking->companies)=0.
+Metrics->ranking mismatch=0.
+Commit: `c8b972c`
+PM verdict: PASS WITH FOLLOW-UP — two P2 defects to fix before final P0
+milestone closure. Follow-up task P0.5-fix issued.

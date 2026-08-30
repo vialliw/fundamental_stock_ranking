@@ -4,11 +4,11 @@ Short-form status. The PM updates this after each accepted milestone.
 
 **Project:** Fundamental Stock Ranking
 **Repo:** `vialliw/fundamental_stock_ranking` (branch `master`)
-**Last accepted commit:** `8ddf042` — P0.4: filing/data provenance (CLOSED)
-**Last QA result:** PASS (P0.4-fix — all 3 defects fixed, regression clean)
-**Current milestone:** P0.5 — Final data-quality validation (NEXT)
-**Current blocking issues:** None
-**Active task spec:** None — P0.5 spec to be drafted by PM
+**Last accepted commit:** `c8b972c` — P0.5: data-quality validation (PASS WITH FOLLOW-UP)
+**Last QA result:** PASS WITH FOLLOW-UP (P0.5 — 2 P2 defects to fix: D1 R4 gate, D2 CPER zero-metric)
+**Current milestone:** P0.5 — Final data-quality validation (PASS WITH FOLLOW-UP, fixes pending)
+**Current blocking issues:** None (follow-up fixes are in-scope, not blocking)
+**Active task spec:** `docs/tasks/P0.5-fix_data_quality_defects.md` (issued)
 
 ## Completed
 - P0.1 Security identity — PASS (`b292685`)

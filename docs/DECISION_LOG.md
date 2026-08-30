@@ -166,6 +166,26 @@ filing/source observation.
 Approved by: PM
 Status: Accepted — P0.4 CLOSED. P0.5 (final data-quality validation) unblocked.
 
+## DEC-015
+Date: 2026-08-30
+Decision: P0.5 is PASS WITH FOLLOW-UP. The validation layer (commit `c8b972c`)
+is correctly implemented: R1-R7 all match spec, 99 tests pass, no-silent-change
+holds, DataQualityReport aggregation correct. Two P2 defects must be fixed
+before final P0 milestone closure:
+- D1: R4 universe_mismatch gate too strict — counts 7 companies with zero
+  metrics as mismatches when their absence from ranking is expected. Fix:
+  refine gate to distinguish "no metrics (expected)" from "has metrics but
+  not ranked (bug)".
+- D2: CPER (commodity ETF) in ranking_results with composite=50.0 but 0
+  metrics — pre-existing ranking pipeline bug. Fix: skip zero-metric tickers
+  in ranking pipeline. Track 7 no-metric companies as DEBT-008.
+Reason: The defects are P2 (gate design + pre-existing ranking bug), not P0/P1.
+The validation layer itself is correct — it surfaces real data-quality issues.
+But AC5 (all hard gates pass) is not met end-to-end. Closing P0.5 with these
+unfixed would leave the validation gate failing on the runtime DB.
+Approved by: PM
+Status: Accepted (follow-up task P0.5-fix to be issued)
+
 ## DEC-009
 Date: 2026-08-30
 Decision: Provenance surface — `fundamental_metrics` (long table) holds
