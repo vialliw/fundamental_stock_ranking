@@ -208,6 +208,24 @@ DEC-008 (PM architecture spec + external methodology review).
 Approved by: PM
 Status: Accepted — P0.5 CLOSED. P0 milestone COMPLETE. P1 gated.
 
+## DEC-017
+Date: 2026-08-31
+Decision: P0.6 is CLOSED (PASS). The ChatGPT master spec §9 lists P0.6
+(stability fixes regression tests) as part of the P0 exit criteria. Both
+stability fixes were already in the codebase (CAGR complex128 guard at
+metrics.py:343-349; empty export NaT handling at export.py:32-34) but lacked
+targeted regression tests. Commit `2c814cf` adds 4 tests:
+- test_cagr_negative_revenue_is_nan_not_complex (3 edge cases: revenue_ago<0,
+  revenue<0, both negative — verifies NaN not complex128, exercises non-TTM
+  CAGR guard path).
+- test_export_empty_ranking_returns_none (all 3 formats return None, no file).
+- test_export_all_empty_ranking_no_crash (export_all returns {}, no exception).
+- test_export_nat_in_date_columns_no_crash (NaT in date columns, to_csv works).
+No production code changed. No bugs found — existing fixes confirmed correct.
+107 tests pass (103 prior + 4 new). P0 exit criteria fully met.
+Approved by: PM
+Status: Accepted — P0.6 CLOSED. P0 exit criteria complete. P1 gated.
+
 ## DEC-009
 Date: 2026-08-30
 Decision: Provenance surface — `fundamental_metrics` (long table) holds

@@ -134,3 +134,20 @@ all hard gates 0.
 DEBT-008 recorded (7 no-metric companies, P0.1 universe follow-up).
 Commit: `5fde20c`
 PM verdict: PASS — P0.5 CLOSED. P0 milestone COMPLETE.
+
+## 2026-08-31 — P0.6 Stability fixes regression tests
+QA: Independent Devin QA subagent | Status: PASS
+Evidence: 107 unit tests pass (103 prior + 4 new). All 4 tests genuine:
+- test_cagr_negative_revenue_is_nan_not_complex: 3 edge cases (revenue_ago<0,
+  revenue<0, both negative). Verifies NaN not complex128. Exercises CAGR guard
+  at metrics.py:343-349 (confirmed non-TTM path via latest_fiscal_period check).
+- test_export_empty_ranking_returns_none: all 3 formats return None, no file.
+- test_export_all_empty_ranking_no_crash: export_all returns {}, no exception.
+- test_export_nat_in_date_columns_no_crash: NaT in date columns, to_csv works.
+No production code changed (tests only). No bugs found — existing stability
+fixes confirmed correct.
+P3 observation (non-blocking): CAGR test loops 3 cases against single temp DB;
+facts accumulate but verified empirically correct. Mildly fragile against
+future pivot sort changes; recommend fresh DB per case in future.
+Commit: `2c814cf`
+PM verdict: PASS — P0.6 CLOSED. P0 exit criteria fully met.

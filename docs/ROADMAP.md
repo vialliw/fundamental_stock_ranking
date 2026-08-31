@@ -22,6 +22,7 @@ position.
 | P0.3 | Benchmark integrity | PASS | `a69df87` | Per-metric `_level/_group/_n`; silent fallbacks = 0; 70 tests |
 | P0.4 | Filing / data provenance | PASS | `8ddf042` | Core + 3 P2 defect fixes (D1/D2/D3). 85 tests; regression clean (max abs diff 0.0). Closed. |
 | P0.5 | Final data-quality validation | PASS | `5fde20c` | 5-layer validation + unified DataQualityReport; 103 tests; regression clean; CPER removed (1125 tickers). P0 milestone COMPLETE. |
+| P0.6 | Stability fixes regression tests | PASS | `2c814cf` | 4 tests (CAGR complex128, empty export NaT); 107 tests total; no production code changed |
 
 ## P1 — Ranking intelligence (can we trust the investment score?)
 

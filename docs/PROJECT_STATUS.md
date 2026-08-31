@@ -4,9 +4,9 @@ Short-form status. The PM updates this after each accepted milestone.
 
 **Project:** Fundamental Stock Ranking
 **Repo:** `vialliw/fundamental_stock_ranking` (branch `master`)
-**Last accepted commit:** `5fde20c` — P0.5: data-quality validation (CLOSED)
-**Last QA result:** PASS (P0.5-fix — both defects fixed, regression clean)
-**Current milestone:** P0 milestone COMPLETE. P1 (ranking intelligence) is NEXT but GATED.
+**Last accepted commit:** `2c814cf` — P0.6: stability regression tests (CLOSED)
+**Last QA result:** PASS (P0.6 — 4 tests, 107 total, no production code changed)
+**Current milestone:** P0 milestone COMPLETE (P0.1-P0.6 all closed). P1 is NEXT but GATED.
 **Current blocking issues:** None (P1 requires PM architecture spec + external review)
 **Active task spec:** None — P1 architecture spec to be drafted by PM
 
@@ -16,7 +16,8 @@ Short-form status. The PM updates this after each accepted milestone.
 - P0.3 Benchmark integrity — PASS (`a69df87`)
 - P0.4 Data / filing provenance — PASS (`8ddf042`)
 - P0.5 Final data-quality validation — PASS (`5fde20c`)
-- **P0 milestone COMPLETE** — 103 tests; 1125 tickers; 5-layer validation all PASS
+- P0.6 Stability fixes regression tests — PASS (`2c814cf`)
+- **P0 milestone COMPLETE** — 107 tests; 1125 tickers; 5-layer validation all PASS; P0 exit criteria met
 
 ## Current
 - None (P0 complete)
