@@ -1,10 +1,10 @@
-# P1 Architecture Spec v2 — Ranking Intelligence
+# P1 Architecture Spec v3 — Ranking Intelligence
 
-**Status:** DRAFT v2 — pending final external (ChatGPT) methodology gate (DEC-008)
+**Status:** DRAFT v3 — pending final external (ChatGPT) methodology gate (DEC-008)
 **Author:** PM / System Architect
 **Date:** 2026-08-31
 **Predecessor:** P0 milestone complete (P0.1–P0.6, DEC-017)
-**Replaces:** P1 Architecture Spec v1 (commit `3f39570`)
+**Replaces:** P1 Architecture Spec v2 (commit `482333c`)
 **Gating decision:** DEC-008 — P1 implementation cannot begin until this spec
 passes the final external "P1 methodology gate."
 
@@ -14,8 +14,8 @@ passes the final external "P1 methodology gate."
 > of truth for P1 implementation. The coding agent receives task specs
 > derived from this document — never this document directly.
 >
-> **v2 changes:** Addresses all 8 MUST-FIX items and 3 STRONGLY RECOMMENDED
-> items from the external review (chatgpt.review.P1_ARCHITECTURE_SPEC.md).
+> **v3 changes:** Addresses all 5 MUST-FIX items and 2 RECOMMENDED items
+> from the second external review (chatgpt.review.P1_ARCHITECTURE_SPEC2.md).
 > See §16 (Change log) for a summary of corrections.
 
 ---
@@ -164,7 +164,7 @@ went bankrupt or were acquired are not in the historical series. This is
 acceptable for a stock-ranking tool (you can only buy existing stocks) but
 is documented as a known limitation.
 
-### 4.6 Frozen reference distribution (corrected per review Issue 5)
+### 4.6 Frozen reference distribution (corrected per review Issue 5 + v2 review Issue 2)
 **Historical scoring MUST reuse the exact same factor transformation and
 weighting logic as current scoring, with the reference distribution frozen
 from the current analysis universe. No alternative normalization formula
@@ -174,28 +174,80 @@ The following parameters are computed once from the current analysis_date
 run and frozen for all historical snapshots:
 
 1. **Winsorization bounds** — for each factor, the P5 and P95 values from
-   the current universe. Historical factor values are clipped to these
-   bounds.
+   the current universe (computed via the same `quantile(interpolation="lower")`
+   and `quantile(interpolation="higher")` logic as the current scorer).
+   Historical factor values are clipped to these bounds BEFORE percentile
+   mapping.
 2. **Percentile mapping** — the current universe's empirical distribution
-   for each factor. A historical factor value is mapped to a percentile by
-   asking "where would this value rank in today's universe?" Concretely:
-   the frozen reference is the sorted array of current-universe winsorized
-   values for each factor. The historical value's percentile is computed
-   via `rank` against this frozen array (same `rank(pct=True) * 100` logic
-   as the current scorer, but against the frozen reference instead of the
-   live universe).
+   for each factor. The frozen reference is the sorted array of
+   current-universe winsorized values for each factor. A historical factor
+   value is mapped to a percentile by the exact procedure below.
 3. **Factor direction** — `inverse_factors` are inverted the same way
    (`100 - percentile`) for historical scores.
 4. **Group weighting** — the same `config/ranking.yaml` group weights.
 5. **Missing-factor handling** — missing historical values receive neutral
    50 (same `missing_factor_policy: neutral`).
 
+#### Exact historical percentile procedure
+
+Given:
+- `reference_values`: the frozen array of current-universe winsorized
+  values for a factor (length N, may contain NaN which are dropped → N').
+- `x`: a historical factor value (already winsorized/clipped to frozen
+  bounds).
+
+The historical percentile is computed as:
+
+```
+def historical_percentile(reference_values, x):
+    if x is NaN:
+        return NaN  # → neutral 50 downstream
+    clean = [v for v in reference_values if not NaN(v)]  # drop NaN
+    N = len(clean)
+    if N == 0:
+        return NaN
+    sorted_ref = sorted(clean)
+    # Count how many reference values are strictly less than x
+    n_less = sum(1 for v in sorted_ref if v < x)
+    # Count how many reference values are equal to x (tie handling)
+    n_equal = sum(1 for v in sorted_ref if v == x)
+    # Average rank percentile (matches pandas rank(pct=True, method='average'))
+    # rank = n_less + (n_equal + 1) / 2
+    percentile = (n_less + (n_equal + 1) / 2) / (N + 1) * 100
+    return percentile
+```
+
+**Tie handling:** Average rank (matches `pandas.rank(pct=True, method="average")`
+which is the pandas default). For the example in the review (reference =
+[10, 20, 20, 30, 40], x = 20): n_less=1, n_equal=2, rank = 1 + 1.5 = 2.5,
+percentile = 2.5 / 6 * 100 = 41.67%.
+
+**Values below minimum:** If x < min(sorted_ref), n_less=0, n_equal=0,
+percentile = 0.5 / (N+1) * 100 (small positive, not 0). This matches the
+behavior of ranking an external value just below the reference range.
+
+**Values above maximum:** If x > max(sorted_ref), n_less=N, n_equal=0,
+percentile = (N + 0.5) / (N+1) * 100 (close to 100 but not exactly 100).
+This matches the behavior of ranking an external value just above the
+reference range.
+
+**NaN handling:** If x is NaN, the percentile is NaN, and the downstream
+missing-factor policy assigns neutral 50 (same as current scorer).
+
+**Why this exact formula:** It is the natural extension of
+`pandas.rank(pct=True)` to an external observation. It uses the `(N+1)`
+denominator (not `N`) so that the minimum reference value gets a non-zero
+percentile and the maximum gets less than 100 — consistent with how a new
+observation would be ranked among the reference set. The average-rank tie
+handling matches the pandas default used by the current scorer.
+
 **What this means concretely:** A historical ROIC of 20% is clipped to the
 frozen P5/P95 bounds, then percentile-ranked against the current universe's
-ROIC distribution. If 20% ROIC is at the 85th percentile of today's
-universe, the historical ROIC score is 85 — regardless of what the universe
-looked like at the historical date. The trajectory thus reflects "change in
-fundamentals" not "change in universe composition."
+ROIC distribution using the procedure above. If 20% ROIC is at the 85th
+percentile of today's universe, the historical ROIC score is 85 —
+regardless of what the universe looked like at the historical date. The
+trajectory thus reflects "change in fundamentals" not "change in universe
+composition."
 
 ### 4.7 Point-in-time guarantee at metric level (corrected per review Issue 6)
 **No metric may contain any underlying fact whose filing/accessibility date
@@ -223,6 +275,33 @@ snapshot date does not leak into the historical metric. The test constructs
 a fixture where the original 10-K reports revenue=100 and a 10-K/A filed 6
 months later reports revenue=120. At a snapshot date between the two
 filings, the metric must use revenue=100, not 120.
+
+### 4.7.1 Current-date parity test (P1.1 acceptance criterion)
+**When historical reconstruction is run for the current analysis_date, it
+must reproduce the existing current scorer's factor scores and
+composite_score for every eligible ticker within tolerance.**
+
+This is the most important P1.1 test. It proves that the historical engine
+has not silently created a second scoring implementation. The test must
+verify the complete transformation chain:
+winsorization → percentile mapping → inverse factors → group scores →
+weights → composite.
+
+**Acceptance criterion:**
+- For the current analysis_date, run historical reconstruction with
+  snapshot_date = analysis_date.
+- For every ticker in the current universe, compare:
+  - Each factor score (`{factor}_score`).
+  - Each group score (`{group}_score`).
+  - `composite_score`.
+- Tolerance: exact equality where deterministic (same floats in, same
+  floats out). If any floating-point divergence is found, document it and
+  use tolerance ≤ 1e-9.
+- This test must run on the full 1125-ticker universe, not just a sample.
+
+If this test fails, the historical engine has a bug in winsorization,
+percentile mapping, tie handling, or factor direction. It must pass before
+P1.1 is accepted.
 
 ### 4.8 Missing history handling
 - A ticker with insufficient facts at a snapshot date gets `NaN` for that
@@ -305,6 +384,15 @@ comparable. A company improving +2 points/quarter via 1Q change, +2
 points/quarter via 1Y annualized rate, and +2 points/quarter via slope
 would get momentum = 0.5*2 + 0.3*2 + 0.2*2 = 2.0.
 
+**NOTE: These weights (0.5/0.3/0.2) are an initial heuristic — NOT
+empirically validated.** They are a reasonable starting point based on
+the intuition that short-term change (1Q) matters most, followed by
+year-over-year trend, followed by the longer-term slope. The weights must
+NOT be optimized in P1 — that requires historical backtesting (P2/P3
+research question: does fundamental momentum actually predict subsequent
+returns?). The weights are configuration-driven so they can be tuned
+later without code changes.
+
 **Configuration:**
 ```yaml
 momentum:
@@ -314,23 +402,43 @@ momentum:
     slope: 0.2
 ```
 
-### 5.4 Momentum confidence (corrected per review Issue 9)
+### 5.4 Momentum confidence (corrected per review v2 Issue 4)
 `momentum_confidence` must not be the only evidence of trajectory quality.
 Three fields are produced:
 
 - `momentum_observation_count` (0–8): raw count of non-NaN snapshots.
 - `momentum_history_years` (0.0–3.0): time span of available history.
-- `momentum_confidence` (0.0–1.0): a composite measure combining count and
-  span:
+- `momentum_confidence` (0.0–1.0): a **multiplicative** measure combining
+  count and span (corrected from v2's additive formula, which over-rewarded
+  sparse long-span trajectories):
+
   ```
-  momentum_confidence = min(1.0,
-    (momentum_observation_count / min_required_observations) * 0.5
-    + (momentum_history_years / max_history_years) * 0.5
-  )
+  if momentum_observation_count < 2:
+      momentum_confidence = 0.0
+  else:
+      observation_factor = min(1.0, momentum_observation_count / min_required_observations)
+      history_factor = min(1.0, momentum_history_years / max_history_years)
+      momentum_confidence = observation_factor * history_factor
   ```
+
   where `min_required_observations` = 4 (default) and `max_history_years` =
-  3. This distinguishes 2 observations over 3 years from 7 observations
-  over 3 years.
+  3.
+
+  This produces intuitive values:
+
+  | Observations | History | Confidence |
+  |-------------|---------|-----------|
+  | 1 | 3Y | 0.0 (insufficient) |
+  | 2 | 3Y | 0.50 |
+  | 4 | 3Y | 1.00 |
+  | 7 | 3Y | 1.00 |
+  | 4 | 1Y | 0.33 |
+  | 2 | 1Y | 0.17 |
+
+  The multiplicative form ensures that BOTH sufficient observations AND
+  sufficient history are required for high confidence. A trajectory with
+  only 2 observations over 3 years gets 0.50 (not 0.75 as in v2's additive
+  formula). A single observation gets 0.0 regardless of span.
 
 Future work (P2+): trend fit quality (R²) can be added as an additional
 confidence dimension. Not in P1.2 scope.
@@ -412,15 +520,28 @@ high-quality AND high-risk, but the current model forces it into one bucket.
 composite_score and data_quality_score thresholds only. Momentum, peer
 group quality, and benchmark reliability are separate dimensions.
 
+**Precedence rule (corrected per review v2 Issue 5):** `INSUFFICIENT_DATA`
+is checked FIRST, before any quality classification. This resolves the
+ambiguity where (composite=85, dq=20) qualifies for both POOR and
+INSUFFICIENT_DATA.
+
 ```
-EXCEPTIONAL:  composite ≥ 80 AND dq ≥ 80
-EXCELLENT:    composite ≥ 70 AND dq ≥ 70
-GOOD:         composite ≥ 60 AND dq ≥ 60
-AVERAGE:      composite ≥ 50 AND dq ≥ 50
-WEAK:         composite ≥ 40 AND dq ≥ 40
-POOR:         composite < 40 OR dq < 40
-INSUFFICIENT_DATA: dq < 30
+if dq < 30:
+    quality_status = INSUFFICIENT_DATA
+elif composite >= 80 and dq >= 80:
+    quality_status = EXCEPTIONAL
+elif composite >= 70 and dq >= 70:
+    quality_status = EXCELLENT
+elif composite >= 60 and dq >= 60:
+    quality_status = GOOD
+elif composite >= 50 and dq >= 50:
+    quality_status = AVERAGE
+elif composite >= 40 and dq >= 40:
+    quality_status = WEAK
+else:
+    quality_status = POOR
 ```
+
 Thresholds are configuration-driven. A company with composite=82 but dq=55
 is GOOD (not EXCELLENT) because data quality limits confidence in the
 score. This is the intended behavior — `quality_status` reflects "what the
@@ -456,14 +577,32 @@ flags:
 risk_score = sum of severity_weights for all red flags
 ```
 
-**Risk status:**
+**Risk status (with explicit precedence — corrected per review v2 Issue 5):**
+
+Genuine risk flags remain visible even when data quality is poor. We do
+NOT hide a CRITICAL risk signal just because DQ is low — "we don't know
+much about this company, but the data we do have shows negative equity"
+is a valid risk signal. `INSUFFICIENT_DATA` is the fallback when there are
+no risk flags AND data quality is poor.
+
 ```
-CRITICAL:          any CRITICAL flag, OR risk_score >= 8
-HIGH_RISK:         risk_score >= 4 (e.g., one HIGH flag, or two MEDIUM)
-CAUTION:           risk_score >= 2 (e.g., one MEDIUM flag, or two LOW)
-NORMAL:            risk_score = 0
-INSUFFICIENT_DATA: dq < 30
+if any CRITICAL flag OR risk_score >= 8:
+    risk_status = CRITICAL
+elif risk_score >= 4:
+    risk_status = HIGH_RISK
+elif risk_score >= 2:
+    risk_status = CAUTION
+elif dq < 30:
+    risk_status = INSUFFICIENT_DATA
+else:
+    risk_status = NORMAL
 ```
+
+This means:
+- (dq=20, NEGATIVE_EQUITY=CRITICAL) → CRITICAL (risk visible despite low DQ).
+- (dq=20, no flags) → INSUFFICIENT_DATA (no risk signal, just poor data).
+- (dq=70, risk_score=6) → HIGH_RISK.
+- (dq=70, risk_score=0) → NORMAL.
 
 This prevents 3 minor flags (risk_score=3) from being treated as worse
 than 1 catastrophic flag (risk_score=8). Risk is independent of quality —
@@ -511,7 +650,7 @@ candidate curves with exact values at the requested DQ points:
 
 | DQ | Current (linear) | Candidate A (logistic) | Candidate B (piecewise) | Candidate C (linear+cutoff) |
 |----|------------------|------------------------|------------------------|----------------------------|
-| 25 | 0.625 | 0.305 | 0.300 → ineligible | ineligible |
+| 25 | 0.625 | 0.305 | ineligible | ineligible |
 | 40 | 0.700 | 0.456 | 0.491 | 0.700 |
 | 50 | 0.750 | 0.568 | 0.618 | 0.750 |
 | 60 | 0.800 | 0.680 | 0.745 | 0.800 |
@@ -527,14 +666,31 @@ multiplier = logistic(0.04 * (dq - 50)) / logistic(0.04 * (100 - 50))
 Smooth S-curve. Gentle at the top, steep in the middle, gentle at the
 bottom. At DQ=40, multiplier=0.456 (severe penalty). Ineligible below DQ=25.
 
-**Candidate B — Piecewise linear (no penalty ≥80, ramp 25–80, ineligible <25):**
+**Candidate B — Piecewise linear (no penalty ≥80, ramp 25–80, ineligible ≤25):**
 ```
-if dq < 25: ineligible
-if dq >= 80: multiplier = 1.0
-else: multiplier = 0.3 + 0.7 * (dq - 25) / 55
+if dq <= 25:
+    eligible = False
+    confidence_adjusted_score = NaN
+elif dq >= 80:
+    eligible = True
+    multiplier = 1.0
+else:
+    eligible = True
+    multiplier = 0.3 + 0.7 * (dq - 25) / 55
 ```
 Transparent and predictable. No penalty above DQ=80 (data is good enough).
-Linear ramp from 0.3 to 1.0 between DQ=25 and DQ=80. Ineligible below DQ=25.
+Linear ramp from ~0.3 to 1.0 between DQ=25 and DQ=80. Ineligible at DQ ≤ 25.
+
+| DQ | Result |
+|----|--------|
+| 24.9 | ineligible (NaN) |
+| 25.0 | ineligible (NaN) |
+| 25.1 | eligible, multiplier ≈ 0.301 |
+| 40 | eligible, multiplier = 0.491 |
+| 60 | eligible, multiplier = 0.745 |
+| 79.9 | eligible, multiplier ≈ 0.999 |
+| 80 | eligible, multiplier = 1.000 |
+| 100 | eligible, multiplier = 1.000 |
 
 **Candidate C — Current linear + eligibility threshold at 25:**
 ```
@@ -579,9 +735,9 @@ Retains the gentle linear penalty.
 ```yaml
 confidence:
   model: piecewise_linear  # piecewise_linear | logistic | linear_cutoff
-  eligibility_threshold: 25
-  no_penalty_threshold: 80
-  ramp_floor: 0.3
+  eligibility_threshold: 25        # dq <= 25 → ineligible
+  no_penalty_threshold: 80         # dq >= 80 → multiplier 1.0
+  ramp_floor: 0.3                  # multiplier at dq just above threshold
   # logistic parameters (used if model: logistic):
   logistic_k: 0.04
   logistic_midpoint: 50
@@ -590,10 +746,32 @@ confidence:
 ### 7.6 Tests
 - DQ=100: multiplier=1.0, eligible.
 - DQ=80: multiplier=1.0, eligible.
+- DQ=79.9: multiplier≈0.999, eligible.
 - DQ=60: multiplier=0.745, eligible.
 - DQ=40: multiplier=0.491, eligible.
-- DQ=25: ineligible (NaN).
+- DQ=25.1: multiplier≈0.301, eligible.
+- DQ=25.0: ineligible (NaN).
+- DQ=24.9: ineligible (NaN).
 - DQ=10: ineligible (NaN).
+
+### 7.7 Confidence dimensions are distinct (per review v2 Issue 6)
+P1 introduces four confidence-related concepts that represent different
+things and must NOT be collapsed into a single "confidence score":
+
+| Concept | What it measures | Range |
+|---------|-----------------|-------|
+| `data_quality_score` | Percentage of ranking factors that are non-missing, penalized for insufficient history | 0–100 |
+| `confidence_adjusted_score` | Fundamental score adjusted for data completeness (the score you actually rank by) | 0–100 or NaN |
+| `eligible` | Hard eligibility gate — below DQ=25, the security is not rankable | boolean |
+| `momentum_confidence` | Quality of the momentum trajectory (observations × history span) | 0.0–1.0 |
+
+Example: A company with DQ=90 but only 2 historical observations has:
+- high data quality confidence (DQ=90 → multiplier≈1.0),
+- low momentum confidence (2 observations → 0.50).
+
+These are independent dimensions. A user might trust the current
+fundamental score but not the momentum signal, or vice versa. Do not
+combine them into one measure.
 
 ## 8. P1.5 — Relative ranking hierarchy
 
@@ -736,40 +914,49 @@ P0 regression baseline (composite_score unchanged) applies only to:
 
 ## 13. Open questions for external review
 
-The following questions remain for the final methodology gate:
+The following questions remain for the final methodology gate. Most items
+from v1/v2 reviews are now resolved (see §16 change log). The remaining
+open questions are:
 
 1. **Confidence curve choice.** PM recommends Candidate B (piecewise
    linear). Does the reviewer approve, or prefer Candidate A (logistic) or
    C (linear + cutoff)?
 
-2. **Momentum formula weights.** `0.5 * 1q + 0.3 * (1y/4) + 0.2 * slope` —
-   all components now in points/quarter. Are these weights reasonable?
-
-3. **Momentum thresholds.** IMPROVING > +3.0, DETERIORATING < -3.0 — are
+2. **Momentum thresholds.** IMPROVING > +3.0, DETERIORATING < -3.0 — are
    these appropriate for a 0–100 composite score?
 
-4. **Quality status thresholds.** Absolute thresholds (≥80=EXCEPTIONAL,
-   etc.) — confirmed appropriate, or should they be percentile-based?
-
-5. **Risk severity weights.** LOW=1, MEDIUM=2, HIGH=4, CRITICAL=8 — are
+3. **Risk severity weights.** LOW=1, MEDIUM=2, HIGH=4, CRITICAL=8 — are
    these the right weights? Is the CRITICAL threshold (any CRITICAL flag OR
    risk_score ≥ 8) appropriate?
 
-6. **Quadrant threshold.** Quality ≥ 60 for "high quality" — is this the
+4. **Quadrant threshold.** Quality ≥ 60 for "high quality" — is this the
    right cutoff?
 
-7. **Trajectory anchors.** 7 anchors (1Q, 2Q, 1Y, 1Y+1Q, 1Y+2Q, 2Y, 3Y) —
-   is this sufficient? Should we add more (e.g., 4Y, 5Y)?
-
-8. **`investment_status` deprecation.** Is retaining it as a derived field
+5. **`investment_status` deprecation.** Is retaining it as a derived field
    acceptable, or should it be removed entirely?
 
-9. **Methodology version string.** `"P1.0"` for the initial P1 release —
-   is this naming convention acceptable?
+6. **Slope regression method.** Ordinary least squares on (elapsed
+   quarters, composite_score) pairs. Should this be weighted (e.g., more
+   recent observations weighted higher)?
 
-10. **Slope regression method.** Ordinary least squares on (elapsed
-    quarters, composite_score) pairs. Should this be weighted (e.g., more
-    recent observations weighted higher)?
+The following v2 items are now RESOLVED (per reviewer "DO NOT CHANGE" list):
+- Trajectory anchors (1Q, 2Q, 1Y, 1Y+1Q, 1Y+2Q, 2Y, 3Y) — approved.
+- Actual elapsed-time slope — approved.
+- PIT metric-level guarantee — approved.
+- Frozen current reference distribution — approved (semantics now precise).
+- Intentional survivorship limitation — approved.
+- Quality/risk separation — approved.
+- Severity-weighted risk — approved.
+- rank_meaningful with configurable minimum group size — approved.
+- Benchmark reliability as future work — approved.
+- methodology_version — approved.
+- P1 sequencing (P1.5 → P1.3 → P1.4 → P1.1 → P1.2) — approved.
+- Momentum formula (0.5/0.3/0.2 heuristic) — approved as P1 heuristic.
+- Historical percentile mapping — now precisely defined (§4.6).
+- Current-date parity test — now P1.1 acceptance criterion (§4.7.1).
+- Momentum confidence — now multiplicative (§5.4).
+- Status precedence — now explicit (§6.3, §6.4).
+- DQ=25 boundary — now `dq <= 25 → ineligible` (§7.2).
 
 ## 14. P1 exit criteria (from ChatGPT master spec §15)
 
@@ -798,7 +985,9 @@ After P1 completion, the validation report must include:
 - Output: row count, unique securities, duplicates, null count for
   mandatory columns, methodology_version
 
-## 16. Change log (v1 → v2)
+## 16. Change log
+
+### v1 → v2 (review 1)
 
 | # | Review issue | Correction |
 |---|-------------|------------|
@@ -816,6 +1005,18 @@ After P1 completion, the validation report must include:
 | 12 | 🟡 "meaningful" terminology | §8.2: `rank_meaningful` = passes min group size rule. Statistical reliability is separate (future). |
 | — | Methodology version recommended | §9: `methodology_version` field added to ranking_results and historical_scores. |
 | — | Sequencing changed | §11: P1.5 → P1.3 → P1.4 → P1.1 → P1.2 (per reviewer). |
+
+### v2 → v3 (review 2)
+
+| # | Review issue | Correction |
+|---|-------------|------------|
+| 1 | 🔴 DQ=25 boundary contradiction | §7.2/7.6: Changed to `dq <= 25 → ineligible`. Added boundary tests (24.9, 25.0, 25.1, 79.9, 80.0). |
+| 2 | 🔴 Historical percentile mapping ambiguous | §4.6: Added exact `historical_percentile()` procedure with tie handling (average rank), below-min/above-max behavior, NaN handling. |
+| 3 | 🔴 No current-date parity test | §4.7.1: Added P1.1 acceptance criterion — historical reconstruction at current date must reproduce current scorer's scores within ≤1e-9 tolerance, full universe. |
+| 4 | 🔴 momentum_confidence over-rewards sparse trajectories | §5.4: Replaced additive formula with multiplicative `observation_factor * history_factor`. 2 obs/3Y → 0.50 (not 0.75). <2 obs → 0.0. |
+| 5 | 🔴 Quality/risk status precedence ambiguous | §6.3: INSUFFICIENT_DATA checked first for quality. §6.4: Risk flags take precedence over INSUFFICIENT_DATA (genuine risk visible despite low DQ). |
+| 6 | 🟠 Momentum weights not labeled as heuristic | §5.3: Explicitly marked 0.5/0.3/0.2 as "initial heuristic, NOT empirically validated." No optimization in P1. |
+| 7 | 🟠 Confidence dimensions may be conflated | §7.7: Added table documenting that data_quality_score, confidence_adjusted_score, eligible, and momentum_confidence are distinct concepts. |
 
 ## 17. Files likely affected
 

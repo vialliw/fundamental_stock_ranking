@@ -276,6 +276,51 @@ Spec: docs/P1_ARCHITECTURE_SPEC.md (v2)
 Approved by: PM (pending final external methodology gate)
 Status: Pending — awaiting final ChatGPT review of v2 before P1 coding begins.
 
+## DEC-019
+Date: 2026-08-31
+Decision: P1 architecture spec v3 methodology decisions. Second external
+review (chatgpt.review.P1_ARCHITECTURE_SPEC2.md) identified 5 MUST-FIX and
+2 RECOMMENDED items. All corrected in v3. Key decisions:
+
+1. **Confidence model boundary (P1.4):** `dq <= 25 → ineligible` (not
+   `dq < 25`). Boundary tests added for 24.9, 25.0, 25.1, 79.9, 80.0.
+
+2. **Historical percentile mapping (P1.1):** Exact `historical_percentile()`
+   procedure defined — average-rank tie handling (matches pandas default),
+   (N+1) denominator, below-min/above-max behavior, NaN handling. No
+   ambiguity remains.
+
+3. **Current-date parity test (P1.1):** Added as P1.1 acceptance criterion.
+   Historical reconstruction at current analysis_date must reproduce
+   current scorer's factor scores + composite_score for full universe
+   within ≤1e-9 tolerance. Proves no second scoring implementation.
+
+4. **Momentum confidence (P1.2):** Replaced additive formula with
+   multiplicative `observation_factor * history_factor`. 2 obs/3Y → 0.50
+   (not 0.75). <2 obs → 0.0. Intuitive table added.
+
+5. **Status precedence (P1.3):** Quality: INSUFFICIENT_DATA checked first
+   (dq < 30). Risk: genuine flags take precedence over INSUFFICIENT_DATA
+   (CRITICAL risk visible even at low DQ); INSUFFICIENT_DATA is fallback
+   when no flags AND dq < 30.
+
+6. **Momentum weights (P1.2):** Explicitly labeled as "initial heuristic,
+   NOT empirically validated." No optimization in P1.
+
+7. **Confidence dimensions (P1.4):** Documented that data_quality_score,
+   confidence_adjusted_score, eligible, and momentum_confidence are
+   distinct concepts and must not be collapsed into one measure.
+
+Reviewer's "DO NOT CHANGE" list (v2 decisions accepted as-is):
+trajectory anchors, elapsed-time slope, PIT guarantee, frozen reference,
+survivorship wording, quality/risk separation, severity-weighted risk,
+rank_meaningful, benchmark reliability as future work, methodology_version,
+P1 sequencing.
+
+Spec: docs/P1_ARCHITECTURE_SPEC.md (v3)
+Approved by: PM (pending final external methodology gate)
+Status: Pending — awaiting final ChatGPT review of v3 before P1 coding begins.
+
 ## DEC-009
 Date: 2026-08-30
 Decision: Provenance surface — `fundamental_metrics` (long table) holds
