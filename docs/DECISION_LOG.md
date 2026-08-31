@@ -226,6 +226,56 @@ No production code changed. No bugs found — existing fixes confirmed correct.
 Approved by: PM
 Status: Accepted — P0.6 CLOSED. P0 exit criteria complete. P1 gated.
 
+## DEC-018
+Date: 2026-08-31
+Decision: P1 architecture spec v2 methodology decisions. External review
+(chatgpt.review.P1_ARCHITECTURE_SPEC.md) identified 8 MUST-FIX and 3
+STRONGLY RECOMMENDED items in v1. All are corrected in v2. Key methodology
+decisions recorded:
+
+1. **Confidence model (P1.4):** PM recommends Candidate B (piecewise linear):
+   no penalty for DQ≥80, linear ramp 0.3→1.0 for DQ 25–80, ineligible below
+   DQ=25. Replaces the current linear `0.5 + 0.5*dq/100` which never makes
+   securities ineligible and is too gentle at low DQ. Pending final external
+   approval of curve choice.
+
+2. **Historical reconstruction (P1.1):** Option A (per-ticker with frozen
+   reference distribution). Survivorship bias is intentionally accepted for
+   the historical company set; additional bias from historical universe
+   reconstruction is avoided. Frozen reference = current universe's
+   winsorization bounds + empirical CDF for percentile mapping. No new
+   normalization formula introduced.
+
+3. **Trajectory anchors (P1.1):** 7 irregularly-spaced anchors (1Q, 2Q, 1Y,
+   1Y+1Q, 1Y+2Q, 2Y, 3Y), NOT "quarterly." Terminology corrected.
+
+4. **Momentum formula (P1.2):** `0.5*score_change_1q + 0.3*(score_change_1y/4)
+   + 0.2*slope` — all components normalized to points/quarter. Slope uses
+   actual elapsed time (quarters), not snapshot index.
+
+5. **Momentum confidence (P1.2):** Three fields: momentum_observation_count,
+   momentum_history_years, and composite momentum_confidence (not just
+   fraction non-NaN).
+
+6. **Quality/risk separation (P1.3):** Two independent classifications.
+   quality_status = absolute thresholds (kept simple). risk_status =
+   severity-weighted (LOW=1, MEDIUM=2, HIGH=4, CRITICAL=8), not count-based.
+
+7. **Methodology version (§9):** `methodology_version` field added to
+   ranking_results and historical_scores for auditability.
+
+8. **Sequencing:** P1.5 → P1.3 → P1.4 → P1.1 → P1.2 (per reviewer).
+
+9. **PIT guarantee (P1.1):** Every underlying fact in a historical metric
+   must satisfy filed ≤ snapshot_date. Test required with 10-K/A fixture.
+
+10. **Meaningful leaders (P1.5):** `rank_meaningful` = passes min group size
+    rule (default 5). Statistical reliability is separate (future DEBT-001/002).
+
+Spec: docs/P1_ARCHITECTURE_SPEC.md (v2)
+Approved by: PM (pending final external methodology gate)
+Status: Pending — awaiting final ChatGPT review of v2 before P1 coding begins.
+
 ## DEC-009
 Date: 2026-08-30
 Decision: Provenance surface — `fundamental_metrics` (long table) holds

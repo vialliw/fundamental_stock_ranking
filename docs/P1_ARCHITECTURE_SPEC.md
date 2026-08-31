@@ -1,17 +1,22 @@
-# P1 Architecture Spec — Ranking Intelligence
+# P1 Architecture Spec v2 — Ranking Intelligence
 
-**Status:** DRAFT — pending external (ChatGPT) methodology review (DEC-008)
+**Status:** DRAFT v2 — pending final external (ChatGPT) methodology gate (DEC-008)
 **Author:** PM / System Architect
 **Date:** 2026-08-31
 **Predecessor:** P0 milestone complete (P0.1–P0.6, DEC-017)
+**Replaces:** P1 Architecture Spec v1 (commit `3f39570`)
 **Gating decision:** DEC-008 — P1 implementation cannot begin until this spec
-is reviewed and approved by external methodology review.
+passes the final external "P1 methodology gate."
 
 > This spec settles the open methodological questions for P1: historical
 > score reconstruction, fundamental momentum, quality vs risk separation,
 > confidence model, and relative ranking hierarchy. It is the single source
 > of truth for P1 implementation. The coding agent receives task specs
 > derived from this document — never this document directly.
+>
+> **v2 changes:** Addresses all 8 MUST-FIX items and 3 STRONGLY RECOMMENDED
+> items from the external review (chatgpt.review.P1_ARCHITECTURE_SPEC.md).
+> See §16 (Change log) for a summary of corrections.
 
 ---
 
@@ -23,6 +28,12 @@ composite score) into a **dynamic intelligence layer** (historical trajectory
 output answers not just "how good are this company's fundamentals?" but also
 "are they getting better or worse, and how confident are we?"
 
+The ultimate goal is **decision usefulness**: enabling users to quickly
+identify strong quality candidates (high quality + improving), deteriorating
+quality (high quality + declining), turnarounds (low quality + improving),
+and avoids (low quality + declining) — with a second dimension of data
+confidence distinguishing trustworthy signals from insufficient evidence.
+
 ## 2. Current state (post-P0)
 
 ### What exists
@@ -31,7 +42,8 @@ output answers not just "how good are this company's fundamentals?" but also
 - **Data quality score**: percentage of non-missing factors, penalized when
   fewer than `min_historical_years` (5) of annual data exist.
 - **Confidence-adjusted score**: `composite_score * (0.5 + 0.5 * dq/100)` —
-  a linear soft multiplier.
+  a linear soft multiplier. At DQ=100 → 1.00×; DQ=80 → 0.90×; DQ=60 →
+  0.80×; DQ=40 → 0.70×; DQ=20 → 0.60×. (Corrected per review Issue 2.)
 - **Investment status** (`_investment_status`): a single classification mixing
   quality and risk (EXCEPTIONAL/GOOD/WATCH/WEAK/HIGH_RISK/INSUFFICIENT_DATA).
 - **Momentum** (`momentum.py`): `score_change_1q`, `score_change_1y`,
@@ -43,8 +55,9 @@ output answers not just "how good are this company's fundamentals?" but also
   composite_score ≥ 60 and fundamental_momentum ≥ 0. Currently produces
   AVOID for everything (momentum is null/0).
 - **Flags** (`flags.py`): 7 red flags + 6 positive flags, unstructured
-  string lists.
+  string lists, no severity levels.
 - **Relative ranks**: global/sector/industry/peer rank + count + best_in_*.
+  `best_in_*` is true for rank 1 regardless of group size.
 
 ### What is missing (the P1 gap)
 1. **Historical factor scores** — no historical snapshots of composite_score
@@ -56,8 +69,8 @@ output answers not just "how good are this company's fundamentals?" but also
 3. **Quality vs risk separation** — `investment_status` conflates quality
    and risk into one label.
 4. **Confidence model** — the linear `composite * (0.5 + 0.5 * dq/100)` is
-   economically crude; moderate data incompleteness (dq=60) halves the
-   effective score.
+   economically crude; it never fully penalizes low data quality (DQ=20
+   still gets 0.60×) and never makes a security ineligible.
 5. **Relative ranking hierarchy** — `best_in_*` lacks a meaningfulness
    threshold (a 1-company industry can be "best in industry").
 
@@ -78,95 +91,171 @@ metrics + scoring pipeline at past dates.
 
 ## 4. P1.1 — Historical factor scores
 
-### Problem
+### 4.1 Problem
 To compute momentum, we need composite_score at past points in time. But
 `fundamental_metrics` has only one analysis_date. Running the full pipeline
 at N past dates is expensive and produces cross-sectional scores that depend
-on the universe at each date (survivorship bias).
+on the universe at each date.
 
-### Approach: Historical snapshot reconstruction
+### 4.2 Approach: Historical snapshot reconstruction
 For each ticker, reconstruct what its factor values and composite_score
 **would have been** at a series of past analysis dates, using only facts
 available at each date (point-in-time).
 
-**Snapshot dates:** Quarterly, going back `max_history_years` (default 3).
-For analysis_date 2026-08-29, snapshots at:
-- 2026-05-29 (1 quarter ago)
-- 2026-02-28 (2 quarters ago / 1y ago if 2025-08-29)
-- 2025-08-29 (1 year ago)
-- 2025-05-29 (1y + 1q)
-- 2025-02-28 (1y + 2q)
-- 2024-08-29 (2 years ago)
-- 2023-08-29 (3 years ago)
+### 4.3 Trajectory anchor snapshots (corrected per review Issue 3)
+The snapshots are **not quarterly** — they are irregularly spaced trajectory
+anchors designed to capture the score trajectory at meaningful intervals:
 
-That's 7 snapshots for 3 years of history. The exact dates can be
-configurable (`history_snapshots: quarterly, max_years: 3`).
+| Anchor | Offset from analysis_date | Purpose |
+|--------|--------------------------|---------|
+| 1Q | -3 months | Short-term change |
+| 2Q | -6 months | Short-term trend |
+| 1Y | -12 months | Year-over-year change |
+| 1Y+1Q | -15 months | Intermediate trend |
+| 1Y+2Q | -18 months | Intermediate trend |
+| 2Y | -24 months | Medium-term trend |
+| 3Y | -36 months | Long-term trend |
 
-### Cross-sectional vs per-ticker reconstruction
+For analysis_date 2026-08-29, the 7 anchor dates are:
+- 2026-05-29 (1Q), 2026-02-28 (2Q), 2025-08-29 (1Y), 2025-05-29 (1Y+1Q),
+  2025-02-28 (1Y+2Q), 2024-08-29 (2Y), 2023-08-29 (3Y)
+
+Plus the current analysis_date = 8 total observations per ticker.
+
+**Configuration:**
+```yaml
+momentum:
+  trajectory_anchors: [1Q, 2Q, 1Y, 1Y+1Q, 1Y+2Q, 2Y, 3Y]
+  max_history_years: 3
+  min_history_snapshots: 2
+```
+
+The terminology is "trajectory anchor snapshots," NOT "quarterly." The
+irregular spacing is intentional — fundamental data is noisy at quarterly
+resolution, and the anchors prioritize the 1Q/1Y/2Y/3Y comparisons that
+matter most for momentum.
+
+### 4.4 Cross-sectional vs per-ticker reconstruction
 **Critical decision:** The composite_score is cross-sectional — it depends
 on the universe of tickers at each date. Two options:
 
 **Option A (per-ticker, recommended):** Reconstruct each ticker's **factor
-values** at each snapshot date (using point-in-time facts), then compute a
-**per-ticker historical composite** using the SAME factor weights but a
-**fixed percentile baseline** (the current universe's winsorization
-percentiles). This avoids survivorship bias (we don't reconstruct the past
-universe) and produces a comparable trajectory. The historical composite is
-NOT identical to what a past ranking run would have produced (different
-universe), but it IS a consistent measure of "where this company's
-fundamentals stood relative to today's benchmark."
+values** at each anchor date (using point-in-time facts), then compute a
+**per-ticker historical composite** using the SAME factor transformation
+logic as current scoring, but with a **frozen reference distribution** from
+the current universe. This avoids the cost and bias of reconstructing the
+past universe and produces a comparable per-ticker trajectory.
 
 **Option B (full cross-sectional replay):** Reconstruct the full universe at
-each snapshot date and re-run cross-sectional scoring. More accurate but
-expensive (7× the compute) and introduces survivorship bias (only companies
-that exist today have historical scores).
+each anchor date and re-run cross-sectional scoring. More historically
+accurate but expensive (7× compute) and introduces the question of which
+companies existed at each past date.
 
 **Recommendation: Option A.** The trajectory is what matters for momentum,
-not the absolute level. Option A is cheaper, avoids survivorship bias, and
-produces a consistent per-ticker time series. The tradeoff (historical
-composite ≠ past ranking composite) is documented and acceptable for
-momentum purposes.
+not the absolute level. Option A is cheaper and produces a consistent
+per-ticker time series.
 
-### Restatement handling
-- Facts are point-in-time: only `filed <= snapshot_date` facts are used.
-- If a company filed a 10-K/A (amendment) after the snapshot date, the
-  amendment is NOT used for that snapshot (it wasn't available). The original
-  10-K values are used. This is correct PIT behavior.
-- If a company restated a prior period in a later filing, the later filing's
-  values for that prior period are used ONLY at snapshot dates after the
-  later filing was filed. This is correct PIT behavior (you saw the restated
-  value only after it was filed).
+### 4.5 Survivorship bias (corrected per review Issue 7)
+Option A does **not** eliminate survivorship bias. It **intentionally
+accepts** survivorship bias for the historical company set (only today's
+1125 tickers have historical scores), while **avoiding additional bias**
+from reconstructing historical cross-sectional universes. Companies that
+went bankrupt or were acquired are not in the historical series. This is
+acceptable for a stock-ranking tool (you can only buy existing stocks) but
+is documented as a known limitation.
 
-### Missing history handling
+### 4.6 Frozen reference distribution (corrected per review Issue 5)
+**Historical scoring MUST reuse the exact same factor transformation and
+weighting logic as current scoring, with the reference distribution frozen
+from the current analysis universe. No alternative normalization formula
+may be introduced.**
+
+The following parameters are computed once from the current analysis_date
+run and frozen for all historical snapshots:
+
+1. **Winsorization bounds** — for each factor, the P5 and P95 values from
+   the current universe. Historical factor values are clipped to these
+   bounds.
+2. **Percentile mapping** — the current universe's empirical distribution
+   for each factor. A historical factor value is mapped to a percentile by
+   asking "where would this value rank in today's universe?" Concretely:
+   the frozen reference is the sorted array of current-universe winsorized
+   values for each factor. The historical value's percentile is computed
+   via `rank` against this frozen array (same `rank(pct=True) * 100` logic
+   as the current scorer, but against the frozen reference instead of the
+   live universe).
+3. **Factor direction** — `inverse_factors` are inverted the same way
+   (`100 - percentile`) for historical scores.
+4. **Group weighting** — the same `config/ranking.yaml` group weights.
+5. **Missing-factor handling** — missing historical values receive neutral
+   50 (same `missing_factor_policy: neutral`).
+
+**What this means concretely:** A historical ROIC of 20% is clipped to the
+frozen P5/P95 bounds, then percentile-ranked against the current universe's
+ROIC distribution. If 20% ROIC is at the 85th percentile of today's
+universe, the historical ROIC score is 85 — regardless of what the universe
+looked like at the historical date. The trajectory thus reflects "change in
+fundamentals" not "change in universe composition."
+
+### 4.7 Point-in-time guarantee at metric level (corrected per review Issue 6)
+**No metric may contain any underlying fact whose filing/accessibility date
+is later than the snapshot date.**
+
+The current `MetricsEngine` filters facts by `filed <= analysis_date` at the
+SQL level. For historical reconstruction, the same filter is applied with
+`filed <= snapshot_date`. But a single metric may combine multiple facts
+(e.g., `revenue_growth` uses current and prior revenue; `debt_to_equity`
+uses total debt and equity). The guarantee must hold at the **metric** level:
+
+- Every fact used in a historical metric calculation must have
+  `filed <= snapshot_date`.
+- This is enforced by the `MetricsEngine` filtering ALL facts by
+  `filed <= snapshot_date` before any metric calculation begins (the
+  existing `df[df["available_date"] <= pd.to_datetime(snapshot_date)]` filter
+  in `metrics.py:96`).
+- A 10-K/A (amendment) filed after the snapshot date does NOT appear in
+  that snapshot's metrics. The original 10-K values are used.
+- A restatement filed in a later 10-K is only visible at snapshot dates
+  after the later 10-K was filed.
+
+**Test requirement:** A unit test must verify that a 10-K/A filed after the
+snapshot date does not leak into the historical metric. The test constructs
+a fixture where the original 10-K reports revenue=100 and a 10-K/A filed 6
+months later reports revenue=120. At a snapshot date between the two
+filings, the metric must use revenue=100, not 120.
+
+### 4.8 Missing history handling
 - A ticker with insufficient facts at a snapshot date gets `NaN` for that
   snapshot's factor values and composite.
 - `INSUFFICIENT_HISTORY` is assigned when fewer than `min_history_snapshots`
   (default 2) non-NaN snapshots exist. This is reported, not silently
   filled.
 
-### Output
+### 4.9 Output
 New table `historical_scores`:
-- `(ticker, snapshot_date, composite_score, growth_score,
-  profitability_score, cash_generation_score, balance_sheet_score,
-  shareholder_quality_score, stability_score, data_quality_score)`
-- One row per (ticker, snapshot_date). 1125 tickers × 7 snapshots ≈ 7875
-  rows (plus current = 8 snapshots).
+- `(ticker, snapshot_date, methodology_version, composite_score,
+  growth_score, profitability_score, cash_generation_score,
+  balance_sheet_score, shareholder_quality_score, stability_score,
+  data_quality_score, snapshot_observation_count)`
+- One row per (ticker, snapshot_date). 1125 tickers × 8 snapshots (7
+  historical + current) ≈ 9000 rows.
 - Stored in DuckDB; queryable for trajectory analysis.
 
-### Implementation
+### 4.10 Implementation
 - New `ranking/historical.py`: `reconstruct_historical_scores(db,
-  analysis_date, ranking_cfg, app_config) -> pd.DataFrame`.
+  analysis_date, ranking_cfg, app_config, frozen_reference) -> pd.DataFrame`.
 - Reuses `MetricsEngine.calculate(analysis_date=snapshot_date)` for each
-  snapshot, then applies the current universe's winsorization percentiles
-  (cached from the current run) to compute per-ticker historical composites.
-- The current universe's winsorization bounds are computed once (from the
-  current analysis_date run) and reused for all snapshots. This ensures the
-  trajectory reflects "change in fundamentals" not "change in universe
-  composition."
+  snapshot, then applies the frozen reference distribution to compute
+  per-ticker historical composites.
+- The frozen reference (winsorization bounds + sorted factor arrays) is
+  computed once from the current analysis_date run and passed to all
+  snapshot calculations.
+- Optimization: cache the `normalized_facts` DataFrame across snapshots
+  (only the PIT filter changes per snapshot).
 
 ## 5. P1.2 — Fundamental momentum
 
-### Definition
+### 5.1 Definition
 Fundamental momentum is the **trajectory of the composite score over time**,
 NOT the change in raw revenue or earnings. The conceptual model:
 
@@ -178,33 +267,99 @@ historical financial observations
 → fundamental momentum
 ```
 
-### Metrics
-- `score_change_1q`: composite_score(now) - composite_score(1q ago).
-- `score_change_1y`: composite_score(now) - composite_score(1y ago).
+### 5.2 Metrics
+- `score_change_1q`: composite_score(now) - composite_score(1Q anchor).
+- `score_change_1y`: composite_score(now) - composite_score(1Y anchor).
 - `quality_trend`: categorical label from `score_change_1q`:
   - IMPROVING: `score_change_1q > threshold_improving` (default +3.0)
   - DETERIORATING: `score_change_1q < threshold_deteriorating` (default -3.0)
   - STABLE: otherwise
   - INSUFFICIENT_HISTORY: fewer than `min_history_snapshots` non-NaN
     snapshots.
-- `fundamental_momentum`: a composite momentum signal, not just 1q diff.
-  Formula (to be reviewed):
-  ```
-  momentum = 0.5 * score_change_1q + 0.3 * score_change_1y + 0.2 * slope
-  ```
-  where `slope` is the linear regression slope of composite_score over all
-  available snapshots (normalized to per-quarter rate). This captures both
-  short-term change and longer-term trend.
-- `momentum_confidence`: fraction of snapshots that are non-NaN (0.0–1.0).
-  Low confidence → momentum is less reliable.
+- `fundamental_momentum`: a composite momentum signal (see §5.3).
+- `momentum_observation_count`: number of non-NaN historical snapshots
+  (0–8). (Added per review Issue 9.)
+- `momentum_history_years`: time span from earliest non-NaN snapshot to
+  current (0.0–3.0). (Added per review Issue 9.)
+- `momentum_confidence`: a composite confidence measure, NOT just the
+  fraction of non-NaN snapshots. See §5.4.
 
-### What momentum is NOT
+### 5.3 Momentum formula (corrected per review Issue 8)
+**All three components are normalized to the same unit: points per quarter.**
+
+- `score_change_1q` is already points/quarter (change over 1 quarter).
+- `score_change_1y` is points/year. Normalized to points/quarter:
+  `score_change_1y / 4`.
+- `slope` is the linear regression slope of composite_score over all
+  available snapshots, using **actual elapsed time** (see §5.5), expressed
+  as points/quarter.
+
+```
+fundamental_momentum = 0.5 * score_change_1q
+                     + 0.3 * (score_change_1y / 4)
+                     + 0.2 * slope
+```
+
+All three components are now in points/quarter, making the weights
+comparable. A company improving +2 points/quarter via 1Q change, +2
+points/quarter via 1Y annualized rate, and +2 points/quarter via slope
+would get momentum = 0.5*2 + 0.3*2 + 0.2*2 = 2.0.
+
+**Configuration:**
+```yaml
+momentum:
+  momentum_weights:
+    score_change_1q: 0.5
+    score_change_1y: 0.3  # applied to (score_change_1y / 4)
+    slope: 0.2
+```
+
+### 5.4 Momentum confidence (corrected per review Issue 9)
+`momentum_confidence` must not be the only evidence of trajectory quality.
+Three fields are produced:
+
+- `momentum_observation_count` (0–8): raw count of non-NaN snapshots.
+- `momentum_history_years` (0.0–3.0): time span of available history.
+- `momentum_confidence` (0.0–1.0): a composite measure combining count and
+  span:
+  ```
+  momentum_confidence = min(1.0,
+    (momentum_observation_count / min_required_observations) * 0.5
+    + (momentum_history_years / max_history_years) * 0.5
+  )
+  ```
+  where `min_required_observations` = 4 (default) and `max_history_years` =
+  3. This distinguishes 2 observations over 3 years from 7 observations
+  over 3 years.
+
+Future work (P2+): trend fit quality (R²) can be added as an additional
+confidence dimension. Not in P1.2 scope.
+
+### 5.5 Slope calculation (corrected per review Issue 4)
+**Slope MUST use actual elapsed time between snapshot dates, not snapshot
+index.**
+
+```
+x = elapsed quarters from current date = (snapshot_date - analysis_date).days / 91.25
+y = historical composite_score at each snapshot
+slope = linear_regression_slope(x, y)  # points per quarter
+```
+
+Using actual elapsed time (in quarters) ensures the slope is mathematically
+meaningful even with irregularly spaced snapshots and missing observations.
+Only non-NaN (snapshot, score) pairs participate in the regression.
+
+**Test requirement:** A unit test must verify slope calculation with
+deliberately irregular snapshot dates (e.g., snapshots at 1Q, 2Q, 1Y, 2Y,
+3Y) and confirm the slope is in points/quarter.
+
+### 5.6 What momentum is NOT
 - NOT price momentum (no market data used).
 - NOT raw revenue/earnings change (that's already in `revenue_growth`).
-- NOT a re-ranking (the cross-sectional percentile at each snapshot is
-  relative to today's benchmark, not the past universe).
+- NOT a re-ranking (the percentile at each snapshot is relative to today's
+  frozen reference distribution, not the past universe).
 
-### Quadrant (revised)
+### 5.7 Quadrant (revised)
 The quadrant classifier is updated to use the new `fundamental_momentum`:
 
 | | Momentum > 0 (IMPROVING) | Momentum ≤ 0 (DETERIORATING) |
@@ -213,19 +368,27 @@ The quadrant classifier is updated to use the new `fundamental_momentum`:
 | Quality < 60 (LOW) | LOW_QUALITY_IMPROVING | LOW_QUALITY_DETERIORATING |
 
 - `quadrant` replaces the old STAR/WATCH/TURNAROUND/AVOID labels.
-- `quadrant_intensity`: how far from the thresholds (quality_dev * 0.5 +
-  momentum_dev * 0.5, scaled 0–100).
+- `quadrant_intensity`: how far from the thresholds
+  (`quality_dev * 0.5 + momentum_dev * 0.5`, scaled 0–100).
 - If `INSUFFICIENT_HISTORY`: quadrant = `INSUFFICIENT_HISTORY`, intensity = 0.
 
-### Configuration
-New `config/ranking.yaml` section:
+**Quadrant threshold:** Quality ≥ 60 for "high quality." This is an
+absolute threshold on the 0–100 composite score. The reviewer asked whether
+this should be the median (~50) instead. PM recommendation: keep 60 as the
+default, configurable via `config/ranking.yaml`. The threshold should be
+high enough that "high quality" is meaningful (top ~40% of the universe)
+but not so high that only a few tickers qualify.
+
+### 5.8 Configuration
 ```yaml
 momentum:
-  history_snapshots: quarterly  # quarterly | monthly
+  trajectory_anchors: [1Q, 2Q, 1Y, 1Y+1Q, 1Y+2Q, 2Y, 3Y]
   max_history_years: 3
   min_history_snapshots: 2
+  min_required_observations: 4
   threshold_improving: 3.0
   threshold_deteriorating: -3.0
+  quadrant_quality_threshold: 60.0
   momentum_weights:
     score_change_1q: 0.5
     score_change_1y: 0.3
@@ -234,16 +397,21 @@ momentum:
 
 ## 6. P1.3 — Quality vs risk separation
 
-### Problem
+### 6.1 Problem
 The current `investment_status` mixes quality (composite_score, positive
 flags) and risk (red flags, data quality) into one label. A company can be
 high-quality AND high-risk, but the current model forces it into one bucket.
 
-### Approach: Two independent classifications
+### 6.2 Approach: Two independent classifications
 - `quality_status`: based on composite_score and data quality.
-- `risk_status`: based on red flags, leverage, data quality, and momentum.
+- `risk_status`: based on red flags with severity weighting, data quality,
+  and momentum.
 
-### Quality status
+### 6.3 Quality status (kept simple per review Issue 10)
+`quality_status` should NOT try to do too much. It is based on absolute
+composite_score and data_quality_score thresholds only. Momentum, peer
+group quality, and benchmark reliability are separate dimensions.
+
 ```
 EXCEPTIONAL:  composite ≥ 80 AND dq ≥ 80
 EXCELLENT:    composite ≥ 70 AND dq ≥ 70
@@ -253,30 +421,66 @@ WEAK:         composite ≥ 40 AND dq ≥ 40
 POOR:         composite < 40 OR dq < 40
 INSUFFICIENT_DATA: dq < 30
 ```
-Thresholds are configuration-driven (`config/quality_status.yaml` or section
-in `ranking.yaml`).
+Thresholds are configuration-driven. A company with composite=82 but dq=55
+is GOOD (not EXCELLENT) because data quality limits confidence in the
+score. This is the intended behavior — `quality_status` reflects "what the
+data supports saying about quality."
 
-### Risk status
+### 6.4 Risk status (corrected per review Issue 11)
+Risk is based on **severity-weighted** flags, not just count.
+
+**Flag severity weights (configuration-driven):**
+```yaml
+flags:
+  severity_weights:
+    LOW: 1
+    MEDIUM: 2
+    HIGH: 4
+    CRITICAL: 8
 ```
-NORMAL:       red_flag_count = 0 AND no HIGH/CRITICAL flags
-CAUTION:      red_flag_count ≤ 2 AND no CRITICAL flags
-HIGH_RISK:    red_flag_count ≥ 3 OR any HIGH flag
-CRITICAL:     any CRITICAL flag (e.g., NEGATIVE_EQUITY + COLLAPSING_REVENUE)
+
+**Flag severity assignments (configuration-driven):**
+```yaml
+flags:
+  red_flag_severity:
+    NEGATIVE_EQUITY: CRITICAL
+    COLLAPSING_REVENUE: HIGH
+    HIGH_LEVERAGE: HIGH
+    NEGATIVE_FCF: HIGH
+    DILUTION: MEDIUM
+    LOW_DATA_CONFIDENCE: LOW
+```
+
+**Risk score calculation:**
+```
+risk_score = sum of severity_weights for all red flags
+```
+
+**Risk status:**
+```
+CRITICAL:          any CRITICAL flag, OR risk_score >= 8
+HIGH_RISK:         risk_score >= 4 (e.g., one HIGH flag, or two MEDIUM)
+CAUTION:           risk_score >= 2 (e.g., one MEDIUM flag, or two LOW)
+NORMAL:            risk_score = 0
 INSUFFICIENT_DATA: dq < 30
 ```
-Risk is independent of quality — a company can be EXCELLENT quality and
-HIGH_RISK (e.g., great fundamentals but heavily leveraged).
 
-### Flag severity upgrade
-The current flags (`flags.py`) need severity levels:
-- LOW: e.g., LOW_DATA_CONFIDENCE
-- MEDIUM: e.g., DILUTION, COLLAPSING_REVENUE
-- HIGH: e.g., HIGH_LEVERAGE, NEGATIVE_FCF
-- CRITICAL: e.g., NEGATIVE_EQUITY (combination of multiple HIGH flags)
+This prevents 3 minor flags (risk_score=3) from being treated as worse
+than 1 catastrophic flag (risk_score=8). Risk is independent of quality —
+a company can be EXCELLENT quality and HIGH_RISK.
 
-Severity is configuration-driven.
+### 6.5 Flag severity upgrade
+The current flags (`flags.py`) need severity levels. Each red flag has a
+severity assigned via configuration (see §6.4). Positive flags do not have
+severity (they are signals of strength, not risk).
 
-### Migration
+New output columns:
+- `red_flag_details`: list of `{code, severity, metric, threshold}` dicts
+  (machine-readable; replaces the unstructured `red_flags` string).
+- `red_flag_count`: count of red flags (retained for backward compat).
+- `risk_score`: severity-weighted sum (new).
+
+### 6.6 Migration
 - `investment_status` is **retained** for backward compatibility but
   **deprecated**. It is derived from `quality_status` + `risk_status`:
   - EXCEPTIONAL + NORMAL → EXCEPTIONAL
@@ -288,182 +492,286 @@ Severity is configuration-driven.
 
 ## 7. P1.4 — Confidence model
 
-### Problem
+### 7.1 Problem (corrected per review Issue 2)
 The current `confidence_adjusted_score = composite * (0.5 + 0.5 * dq/100)`
-is a linear multiplier. At dq=60, the effective score is 80% of composite.
-At dq=40, it's 70%. At dq=20, it's 60%. This is too gentle at the low end
-and too harsh in the middle.
+is a linear multiplier:
+- DQ=100 → 1.00× (no penalty)
+- DQ=80 → 0.90×
+- DQ=60 → 0.80×
+- DQ=40 → 0.70×
+- DQ=20 → 0.60×
 
-### Approach: Soft multiplier + hard eligibility threshold
+This model is too gentle at the low end: a company with DQ=20 still retains
+60% of its composite score, and no company is ever made ineligible. A
+company with 20% data completeness should not be a top research candidate.
+
+### 7.2 Candidate confidence curves (corrected per review Issue 1)
+The v1 spec proposed a logistic formula but the math was wrong. Here are 3
+candidate curves with exact values at the requested DQ points:
+
+| DQ | Current (linear) | Candidate A (logistic) | Candidate B (piecewise) | Candidate C (linear+cutoff) |
+|----|------------------|------------------------|------------------------|----------------------------|
+| 25 | 0.625 | 0.305 | 0.300 → ineligible | ineligible |
+| 40 | 0.700 | 0.456 | 0.491 | 0.700 |
+| 50 | 0.750 | 0.568 | 0.618 | 0.750 |
+| 60 | 0.800 | 0.680 | 0.745 | 0.800 |
+| 70 | 0.850 | 0.783 | 0.873 | 0.850 |
+| 80 | 0.900 | 0.873 | 1.000 | 0.900 |
+| 90 | 0.950 | 0.945 | 1.000 | 0.950 |
+| 100 | 1.000 | 1.000 | 1.000 | 1.000 |
+
+**Candidate A — Scaled logistic (k=0.04, midpoint=50):**
 ```
-if dq < eligibility_threshold (default 25):
-    confidence_adjusted_score = NaN  # ineligible
-    eligible = False
-else:
-    # soft multiplier: gentle in the middle, steep at the low end
-    multiplier = 1.0 / (1.0 + exp(-k * (dq - midpoint)))
-    # scaled so that multiplier=1.0 at dq=100, multiplier≈0.5 at dq=midpoint
-    confidence_adjusted_score = composite * multiplier
-    eligible = True
+multiplier = logistic(0.04 * (dq - 50)) / logistic(0.04 * (100 - 50))
 ```
-Parameters (configuration-driven):
-- `eligibility_threshold`: 25 (below this, ineligible)
-- `midpoint`: 60 (the dq at which the multiplier is 0.5)
-- `k`: 0.05 (steepness)
+Smooth S-curve. Gentle at the top, steep in the middle, gentle at the
+bottom. At DQ=40, multiplier=0.456 (severe penalty). Ineligible below DQ=25.
 
-At dq=100: multiplier ≈ 1.0 (no penalty).
-At dq=80: multiplier ≈ 0.95 (slight penalty).
-At dq=60: multiplier = 0.5 (moderate penalty — this is the midpoint).
-At dq=40: multiplier ≈ 0.05 (severe penalty).
-At dq=25: ineligible (NaN).
+**Candidate B — Piecewise linear (no penalty ≥80, ramp 25–80, ineligible <25):**
+```
+if dq < 25: ineligible
+if dq >= 80: multiplier = 1.0
+else: multiplier = 0.3 + 0.7 * (dq - 25) / 55
+```
+Transparent and predictable. No penalty above DQ=80 (data is good enough).
+Linear ramp from 0.3 to 1.0 between DQ=25 and DQ=80. Ineligible below DQ=25.
 
-**This is harsher than the current model at the low end** (dq=40 → 0.05x
-vs current 0.70x), which is intentional: a company with 40% data
-completeness should not be a top research candidate. But it preserves the
-raw `composite_score` for transparency.
+**Candidate C — Current linear + eligibility threshold at 25:**
+```
+if dq < 25: ineligible
+else: multiplier = 0.5 + 0.5 * dq / 100
+```
+Minimal change from current model. Just adds a hard cutoff at DQ=25.
+Retains the gentle linear penalty.
 
-### Alternative considered: piecewise linear
-A piecewise linear model (100% above dq=80, linear ramp down to 0 at
-dq=25) is simpler but less smooth. The logistic model is preferred for
-smoothness and because it naturally creates a "knee" at the midpoint.
+### 7.3 PM recommendation: Candidate B (piecewise linear)
+**Economic rationale:**
+- **DQ ≥ 80: no penalty.** A company with 80%+ factor coverage is
+  fundamentally assessable. Penalizing it for missing 20% of factors
+  (some of which may not be relevant to its industry) is unjustified.
+- **DQ 25–80: linear ramp.** Each percentage point of data quality
+  costs ~1.27% of the multiplier. This is transparent, predictable, and
+  easy to explain. A company with DQ=50 retains 61.8% of its composite —
+  meaningful but clearly penalized.
+- **DQ < 25: ineligible.** A company with less than 25% factor coverage
+  cannot be reliably assessed fundamentally. It should not appear as a
+  top research candidate. The raw `composite_score` remains available for
+  transparency, but `confidence_adjusted_score` is NaN and `eligible` is
+  False.
+- **Why not logistic (A):** The logistic curve is smoother but harder to
+  explain and the penalty at DQ=40 (0.456) is very steep. The piecewise
+  linear is more transparent and the "knee" at DQ=80 is easier to justify
+  ("above 80% data, we trust the score").
+- **Why not current+cutoff (C):** The current linear model is too gentle
+  (DQ=40 → 0.70 is barely penalized). Candidate B's DQ=40 → 0.491 is a
+  meaningful penalty without being catastrophic.
 
-### Output
+### 7.4 Output
 - `composite_score` (raw, unchanged — always available).
 - `data_quality_score` (unchanged).
-- `confidence_adjusted_score` (new formula).
-- `eligible` (boolean — new; false if dq < threshold).
+- `confidence_adjusted_score` (new formula — Candidate B if approved).
 - `confidence_multiplier` (the multiplier value — new, for transparency).
+- `eligible` (boolean — new; false if dq < 25).
+- `confidence_adjusted_score_legacy` (old formula, retained for one release
+  for comparison).
 
-### Tests
-- dq=100: multiplier ≈ 1.0, eligible.
-- dq=80: multiplier ≈ 0.95, eligible.
-- dq=60: multiplier = 0.5, eligible.
-- dq=40: multiplier ≈ 0.05, eligible.
-- dq=25: ineligible (NaN).
-- dq=10: ineligible (NaN).
+### 7.5 Configuration
+```yaml
+confidence:
+  model: piecewise_linear  # piecewise_linear | logistic | linear_cutoff
+  eligibility_threshold: 25
+  no_penalty_threshold: 80
+  ramp_floor: 0.3
+  # logistic parameters (used if model: logistic):
+  logistic_k: 0.04
+  logistic_midpoint: 50
+```
 
-## 8. Relative ranking hierarchy (P1.5)
+### 7.6 Tests
+- DQ=100: multiplier=1.0, eligible.
+- DQ=80: multiplier=1.0, eligible.
+- DQ=60: multiplier=0.745, eligible.
+- DQ=40: multiplier=0.491, eligible.
+- DQ=25: ineligible (NaN).
+- DQ=10: ineligible (NaN).
 
-### Problem
+## 8. P1.5 — Relative ranking hierarchy
+
+### 8.1 Problem
 `best_in_industry` is true for rank 1 in the industry, even if the industry
 has only 1 company. This is not meaningful.
 
-### Approach: Meaningful leader fields
-- `best_in_{level}`: true if rank == 1 AND group_n >=
-  `min_meaningful_group_size` (default 5).
-- `best_in_{level}_meaningful`: same as `best_in_{level}` but explicitly
-  requires the minimum group size. (Redundant with the above, but makes the
-  semantics explicit in the column name.)
-- `{level}_rank`, `{level}_rank_n`, `{level}_percentile`: already exist.
-- New: `{level}_rank_meaningful` (boolean: rank_n >= min_meaningful_group_size).
+### 8.2 Approach: Meaningful leader fields (corrected per review Issue 12)
+- `{level}_rank_meaningful`: boolean — true if `rank_n >=
+  min_meaningful_group_size`. This means "the rank passes the configured
+  minimum group-size rule." It does NOT mean "statistically reliable."
+- `best_in_{level}`: true if `rank == 1 AND rank_meaningful`.
+- Statistical reliability is a separate concept (`benchmark_reliability`,
+  future work — DEBT-001/DEBT-002). Do not conflate "passes min group size"
+  with "statistically reliable."
 
-### Configuration
+### 8.3 Configuration
 ```yaml
 ranking:
   min_meaningful_group_size: 5
 ```
 
-### Scope
-This is a small change — just adding the meaningfulness check to the
-existing `_add_group_rank` function in `scorer.py`. It can be bundled with
-P1.1 or done as a standalone task.
+### 8.4 Scope
+Small change — adding the meaningfulness check to the existing
+`_add_group_rank` function in `scorer.py`. Can be done as a standalone task.
 
-## 9. Implementation sequencing
+## 9. Methodology version (per review recommendation)
 
-P1 is broken into 5 tasks, each with its own task spec, coding subagent,
-and QA validation:
+### 9.1 Requirement
+Add a `methodology_version` field to `ranking_results` and
+`historical_scores` so P0/P1/P2 outputs remain auditable and comparable.
 
-| Task | Title | Depends on | Estimated complexity |
-|------|-------|------------|---------------------|
-| P1.1 | Historical factor scores (snapshot reconstruction) | — | High |
-| P1.2 | Fundamental momentum (trajectory + quadrant) | P1.1 | Medium |
-| P1.3 | Quality vs risk separation (flags severity + dual status) | — | Medium |
-| P1.4 | Confidence model (logistic multiplier + eligibility) | — | Low |
-| P1.5 | Relative ranking hierarchy (meaningful leader fields) | — | Low |
+### 9.2 Implementation
+- `methodology_version` is a string (e.g., `"P1.0"`, `"P1.1"`, `"P2.0"`).
+- Set by the scorer at ranking time, based on a version string in
+  `config/ranking.yaml`:
+  ```yaml
+  ranking:
+    methodology_version: "P1.0"
+  ```
+- Stored in `ranking_results.methodology_version` and
+  `historical_scores.methodology_version`.
+- Incremented when any methodology change is made (new confidence formula,
+  new momentum formula, quality/risk separation, etc.).
+- The P0 baseline is implicitly `"P0.x"` (retroactively; existing rows have
+  NULL and are treated as P0).
 
-**Recommended order:** P1.4 → P1.5 → P1.3 → P1.1 → P1.2
+## 10. Benchmark reliability (per review recommendation #10)
 
-- P1.4 and P1.5 are low-complexity, independent, and can be done first to
-  build momentum.
-- P1.3 (quality/risk separation) is independent of P1.1/P1.2 and can be
-  done in parallel.
-- P1.1 (historical scores) is the highest-complexity task and the
-  prerequisite for P1.2 (momentum).
-- P1.2 (momentum + quadrant) depends on P1.1 and is the capstone.
+### 10.1 Current state
+Benchmark sample size (`*_n`) is already surfaced but not used to weight
+percentiles (DEC-006). Small n (1, 3, 5) is treated the same as large n
+(69) in the percentile calculation.
 
-## 10. No-silent-change rule
+### 10.2 P1 scope
+**No change to percentile calculation in P1.** The separation is maintained:
+- `*_n` is surfaced (existing).
+- `{level}_rank_meaningful` is added (P1.5).
+- `benchmark_reliability` (a weighted confidence measure) is **future work**
+  (DEBT-001/DEBT-002, post-P1).
+
+This is documented to avoid implying that `min_meaningful_group_size = 5`
+makes peer comparisons statistically reliable. It is a minimum threshold,
+not a reliability measure.
+
+## 11. Implementation sequencing (corrected per review)
+
+The reviewer recommends a different sequence from v1:
+
+```
+                PM
+                 │
+        ┌────────┴────────┐
+        ▼                 ▼
+      P1.5              P1.3
+        │                 │
+        └────────┬────────┘
+                 ▼
+               P1.4
+                 │
+                 ▼
+               P1.1
+                 │
+                 ▼
+               P1.2
+```
+
+**Phase A — small independent changes (P1.5, P1.3):**
+These can be developed in parallel by separate coding subagents since they
+touch different parts of `scorer.py` / `flags.py`. However, only one coding
+agent should modify the production branch at a time (no parallel commits to
+master). PM will sequence: P1.5 first (smaller), then P1.3.
+
+**Phase B — confidence (P1.4):**
+After the confidence curve is approved. Independent of P1.1/P1.2.
+
+**Phase C — historical engine (P1.1):**
+The highest-complexity task. Requires the frozen reference distribution
+logic.
+
+**Phase D — momentum (P1.2):**
+Depends on P1.1. The capstone of P1.
+
+**Final sequence:** P1.5 → P1.3 → P1.4 → P1.1 → P1.2
+
+## 12. No-silent-change rule
 
 P1 changes the investment score itself. The following are **methodology
 changes** that require DECISION_LOG entries and external review:
 
 1. **Historical composite ≠ past ranking composite** (P1.1 Option A). The
-   historical score uses today's winsorization baseline, not the past
-   universe's. This is a deliberate choice for trajectory consistency.
-2. **Momentum formula** (P1.2): `0.5 * 1q + 0.3 * 1y + 0.2 * slope`. The
-   weights are heuristic and must be reviewed.
+   historical score uses today's frozen reference distribution, not the
+   past universe's. This is a deliberate choice for trajectory consistency.
+2. **Momentum formula** (P1.2): `0.5 * 1q + 0.3 * (1y/4) + 0.2 * slope`,
+   all in points/quarter. The weights are heuristic and documented.
 3. **Quality/risk separation** (P1.3): replaces `investment_status` with
    two independent classifications. `investment_status` is retained
    (deprecated) for backward compatibility.
-4. **Confidence model** (P1.4): replaces the linear multiplier with a
-   logistic function. The `confidence_adjusted_score` values will change
-   for most tickers. This is a deliberate methodology change.
+4. **Confidence model** (P1.4): replaces the linear multiplier with
+   Candidate B (piecewise linear). The `confidence_adjusted_score` values
+   will change for most tickers. The old formula is retained as
+   `confidence_adjusted_score_legacy` for one release.
 5. **Quadrant labels** (P1.2): STAR/WATCH/TURNAROUND/AVOID →
    HIGH_QUALITY_IMPROVING / HIGH_QUALITY_DETERIORATING /
    LOW_QUALITY_IMPROVING / LOW_QUALITY_DETERIORATING.
+6. **Risk scoring** (P1.3): severity-weighted instead of count-based.
+7. **Methodology version** (§9): new field for auditability.
 
 **Regression strategy:** Because P1 intentionally changes scores, the
-P0 regression baseline (composite_score unchanged) does NOT apply. Instead:
+P0 regression baseline (composite_score unchanged) applies only to:
 - P1.1/P1.2: `composite_score` for the current analysis_date must remain
   unchanged (historical reconstruction is additive, not modifying current
   scores).
 - P1.3: `investment_status` must be derivable from `quality_status` +
   `risk_status` (backward-compatible mapping).
-- P1.4: `confidence_adjusted_score` will change. The old formula is retained
-  as `confidence_adjusted_score_legacy` for one release for comparison.
+- P1.4: `confidence_adjusted_score` will change. The old formula is
+  retained as `confidence_adjusted_score_legacy` for comparison.
 - P1.5: `best_in_*` semantics change (now requires min group size). This is
   a deliberate correction, not a regression.
 
-## 11. Open questions for external review
+## 13. Open questions for external review
 
-1. **Historical reconstruction approach (Option A vs B).** Is per-ticker
-   reconstruction with a fixed winsorization baseline acceptable, or does
-   the reviewer require full cross-sectional replay (Option B)? The
-   tradeoff is survivorship bias avoidance (A) vs historical accuracy (B).
+The following questions remain for the final methodology gate:
 
-2. **Momentum formula weights.** `0.5 * 1q + 0.3 * 1y + 0.2 * slope` — are
-   these weights reasonable? Should slope have higher weight? Should we
-   use a different functional form (e.g., exponential weighting)?
+1. **Confidence curve choice.** PM recommends Candidate B (piecewise
+   linear). Does the reviewer approve, or prefer Candidate A (logistic) or
+   C (linear + cutoff)?
+
+2. **Momentum formula weights.** `0.5 * 1q + 0.3 * (1y/4) + 0.2 * slope` —
+   all components now in points/quarter. Are these weights reasonable?
 
 3. **Momentum thresholds.** IMPROVING > +3.0, DETERIORATING < -3.0 — are
-   these thresholds appropriate for a 0–100 composite score? Too tight?
-   Too loose?
+   these appropriate for a 0–100 composite score?
 
-4. **Quality status thresholds.** EXCEPTIONAL ≥ 80, EXCELLENT ≥ 70, etc.
-   — are these the right cutoffs? Should they be percentile-based (top 10%
-   = EXCEPTIONAL) rather than absolute?
+4. **Quality status thresholds.** Absolute thresholds (≥80=EXCEPTIONAL,
+   etc.) — confirmed appropriate, or should they be percentile-based?
 
-5. **Risk status thresholds.** red_flag_count ≥ 3 = HIGH_RISK — is count
-   the right measure, or should it be severity-weighted?
+5. **Risk severity weights.** LOW=1, MEDIUM=2, HIGH=4, CRITICAL=8 — are
+   these the right weights? Is the CRITICAL threshold (any CRITICAL flag OR
+   risk_score ≥ 8) appropriate?
 
-6. **Confidence model parameters.** midpoint=60, k=0.05,
-   eligibility_threshold=25 — are these appropriate? Is the logistic form
-   better than piecewise linear?
+6. **Quadrant threshold.** Quality ≥ 60 for "high quality" — is this the
+   right cutoff?
 
-7. **Flag severity assignments.** Which flags are LOW/MEDIUM/HIGH/CRITICAL?
-   Is NEGATIVE_EQUITY always CRITICAL, or only in combination with other
-   flags?
+7. **Trajectory anchors.** 7 anchors (1Q, 2Q, 1Y, 1Y+1Q, 1Y+2Q, 2Y, 3Y) —
+   is this sufficient? Should we add more (e.g., 4Y, 5Y)?
 
-8. **Quadrant threshold.** Quality ≥ 60 for "high quality" — is this the
-   right cutoff? Should it be the median composite_score (which is ~50)?
+8. **`investment_status` deprecation.** Is retaining it as a derived field
+   acceptable, or should it be removed entirely?
 
-9. **Snapshot frequency.** Quarterly snapshots for 3 years (7 snapshots) —
-   is this sufficient? Should we go back further (5 years)? Should
-   snapshots be monthly for the first year?
+9. **Methodology version string.** `"P1.0"` for the initial P1 release —
+   is this naming convention acceptable?
 
-10. **`investment_status` deprecation.** Is retaining it as a derived field
-    acceptable, or should it be removed entirely (breaking change)?
+10. **Slope regression method.** Ordinary least squares on (elapsed
+    quarters, composite_score) pairs. Should this be weighted (e.g., more
+    recent observations weighted higher)?
 
-## 12. P1 exit criteria (from ChatGPT master spec §15)
+## 14. P1 exit criteria (from ChatGPT master spec §15)
 
 - [ ] Fundamental momentum is populated correctly
 - [ ] Historical score trajectory works
@@ -474,7 +782,7 @@ P0 regression baseline (composite_score unchanged) does NOT apply. Instead:
 - [ ] Benchmark provenance works
 - [ ] Full 1125-security test run passes
 
-## 13. Validation report (from ChatGPT master spec §25)
+## 15. Validation report (from ChatGPT master spec §25)
 
 After P1 completion, the validation report must include:
 - Universe: configured/ingested/ranked securities
@@ -484,31 +792,50 @@ After P1 completion, the validation report must include:
 - Ranking: score distribution, percentile distribution, quality-status
   distribution, risk-status distribution
 - Momentum: historical-score coverage, momentum coverage, quadrant
-  distribution
+  distribution, momentum_observation_count distribution
 - Benchmarks: source distribution, fallback count, sample-size distribution
-- Flags: positive/red/critical flag counts
+- Flags: positive/red/critical flag counts, risk_score distribution
 - Output: row count, unique securities, duplicates, null count for
-  mandatory columns
+  mandatory columns, methodology_version
 
-## 14. Files likely affected
+## 16. Change log (v1 → v2)
+
+| # | Review issue | Correction |
+|---|-------------|------------|
+| 1 | 🔴 P1.4 formula mathematically wrong | Replaced with 3 candidate curves + exact values. PM recommends Candidate B (piecewise linear). |
+| 2 | 🔴 Current confidence model description wrong | Corrected: DQ=60 → 0.80×, not 0.50×. Full table added. |
+| 3 | 🔴 "quarterly" terminology wrong | Renamed to "trajectory anchor snapshots" with explicit anchor list. |
+| 4 | 🔴 Slope used snapshot index, not elapsed time | Slope now uses actual elapsed quarters. Test required with irregular dates. |
+| 5 | 🔴 "Fixed winsorization baseline" ambiguous | §4.6 now precisely defines: winsorization bounds + percentile mapping (frozen empirical CDF) + factor direction + group weighting + missing-factor handling. No new normalization formula. |
+| 6 | 🔴 PIT guarantee not at metric level | §4.7 requires every underlying fact satisfy filed ≤ snapshot_date. Test required with 10-K/A fixture. |
+| 7 | 🔴 Survivorship wording inaccurate | §4.5 corrected: "survivorship bias is intentionally accepted for the historical company set, while avoiding additional bias from reconstructing historical cross-sectional universes." |
+| 8 | 🟠 Momentum scale inconsistency | §5.3: all 3 components normalized to points/quarter. `score_change_1y / 4` before weighting. |
+| 9 | 🟠 momentum_confidence too simplistic | §5.4: added `momentum_observation_count`, `momentum_history_years`, and composite `momentum_confidence` formula. |
+| 10 | 🟠 quality_status doing too much | §6.3: kept simple (absolute thresholds only). Momentum/peer/benchmark are separate dimensions. |
+| 11 | 🟠 risk_status should be severity-weighted | §6.4: severity weights (LOW=1, MEDIUM=2, HIGH=4, CRITICAL=8) + risk_score. |
+| 12 | 🟡 "meaningful" terminology | §8.2: `rank_meaningful` = passes min group size rule. Statistical reliability is separate (future). |
+| — | Methodology version recommended | §9: `methodology_version` field added to ranking_results and historical_scores. |
+| — | Sequencing changed | §11: P1.5 → P1.3 → P1.4 → P1.1 → P1.2 (per reviewer). |
+
+## 17. Files likely affected
 
 | File | P1 task | Change |
 |------|---------|--------|
-| `ranking/historical.py` (new) | P1.1 | Historical snapshot reconstruction |
-| `ranking/momentum.py` | P1.2 | Rewrite to use historical_scores; new momentum formula |
+| `ranking/historical.py` (new) | P1.1 | Historical snapshot reconstruction + frozen reference |
+| `ranking/momentum.py` | P1.2 | Rewrite: trajectory-based; new formula; slope with elapsed time |
 | `ranking/quadrant.py` | P1.2 | New quadrant labels; INSUFFICIENT_HISTORY handling |
-| `ranking/scorer.py` | P1.3, P1.4, P1.5 | quality_status, risk_status, confidence model, meaningful leaders |
-| `ranking/flags.py` | P1.3 | Flag severity levels |
-| `config/ranking.yaml` | P1.2, P1.3, P1.4, P1.5 | momentum, quality_status, risk_status, confidence, min_meaningful_group_size |
+| `ranking/scorer.py` | P1.3, P1.4, P1.5 | quality_status, risk_status, confidence model, meaningful leaders, methodology_version |
+| `ranking/flags.py` | P1.3 | Flag severity levels; severity-weighted risk_score; structured red_flag_details |
+| `config/ranking.yaml` | All | momentum, quality_status, risk_status, confidence, min_meaningful_group_size, methodology_version, flag severities |
 | `storage/duckdb.py` | P1.1 | historical_scores table |
 | `cli.py` | P1.1, P1.2 | Wire historical reconstruction + momentum into rank/pipeline |
 | `validation/data_quality.py` | P1.2 | Add momentum/historical coverage to validation report |
-| `tests/unit/test_historical.py` (new) | P1.1 | Historical reconstruction tests |
-| `tests/unit/test_momentum.py` (new) | P1.2 | Momentum formula tests |
-| `tests/unit/test_quality_risk.py` (new) | P1.3 | Quality/risk separation tests |
-| `tests/unit/test_confidence.py` (new) | P1.4 | Confidence model tests |
+| `tests/unit/test_historical.py` (new) | P1.1 | Historical reconstruction + PIT guarantee + frozen reference tests |
+| `tests/unit/test_momentum.py` (new) | P1.2 | Momentum formula + slope with irregular dates + confidence tests |
+| `tests/unit/test_quality_risk.py` (new) | P1.3 | Quality/risk separation + severity-weighted risk tests |
+| `tests/unit/test_confidence.py` (new) | P1.4 | Confidence model tests (DQ=25,40,50,60,70,80,90,100) |
 
-## 15. Risks
+## 18. Risks
 
 - **P1.1 compute cost.** Reconstructing 7 snapshots × 1125 tickers requires
   running `MetricsEngine.calculate()` 7 times. Each run loads
@@ -518,8 +845,8 @@ After P1 completion, the validation report must include:
 
 - **Survivorship bias (Option A).** Historical scores are computed only for
   tickers that exist today. Companies that went bankrupt or were acquired
-  are not in the universe. This is acceptable for a stock-ranking tool
-  (you can only buy existing stocks) but must be documented.
+  are not in the universe. This is intentionally accepted (§4.5) for a
+  stock-ranking tool.
 
 - **Restatement complexity.** A company may file a 10-K in 2024 that
   restates 2022 values. At snapshot 2023-08-29, the 2022 values are the
@@ -536,6 +863,6 @@ After P1 completion, the validation report must include:
 
 - **`investment_status` deprecation.** Retaining it as a derived field
   means the old values are approximately preserved (via the mapping in
-  §6). But the mapping is not exact (e.g., WATCH no longer exists as a
+  §6.6). But the mapping is not exact (e.g., WATCH no longer exists as a
   distinct status). Users of the old field should migrate to
   `quality_status` + `risk_status`.
