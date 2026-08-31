@@ -171,6 +171,106 @@ def test_calculate_no_complex_dtypes(aapl_companyfacts, xbrl_mapping, temp_duckd
     assert not complex_cols, f"Complex columns found: {complex_cols}"
 
 
+def _build_negrev_companyfacts(revenue_by_year: dict[int, float]) -> dict:
+    """Build a minimal companyfacts dict with annual revenue values for the
+    given fiscal years. Uses the us-gaap:Revenues concept (second in the
+    revenue mapping) so normalize_mapped_facts picks it up. All facts are
+    10-K annual filings filed mid-year of the following year, with the latest
+    filed within 183 days of the analysis date so the TTM path is NOT taken
+    (exercising the CAGR guard at metrics.py:343-349 directly).
+    """
+    facts = []
+    for fy, val in sorted(revenue_by_year.items()):
+        filed = f"{fy + 1}-07-01" if fy < 2025 else "2026-07-01"
+        facts.append(
+            {
+                "val": val,
+                "start": f"{fy}-01-01",
+                "end": f"{fy}-12-31",
+                "fy": fy,
+                "fp": "FY",
+                "form": "10-K",
+                "filed": filed,
+                "accn": f"0000000000-{fy % 100:02d}-000001",
+            }
+        )
+    return {"facts": {"us-gaap": {"Revenues": {"units": {"USD": facts}}}}}
+
+
+def test_cagr_negative_revenue_is_nan_not_complex(xbrl_mapping, temp_duckdb):
+    """R1: negative revenue must produce NaN revenue_cagr, never complex128.
+
+    The CAGR formula ``(revenue / revenue_ago) ** (1/cagr_years) - 1`` yields
+    ``complex128`` when ``revenue_ago < 0`` (negative base to a fractional
+    power). The guard at metrics.py:343-349 requires both ``revenue > 0`` and
+    ``revenue_ago > 0``. This test exercises all three negative edge cases.
+    """
+    from stock_fundamental.fundamentals.normalize import normalize_company_facts, normalize_mapped_facts
+
+    # 6 years of data so target_fy = max_fy - min_hist (5) is present.
+    years = list(range(2020, 2026))  # FY2020 .. FY2025
+
+    cases = {
+        "revenue_ago_negative": {  # revenue_ago < 0, revenue > 0
+            2020: -1000.0,
+            2021: 100.0, 2022: 100.0, 2023: 100.0, 2024: 100.0,
+            2025: 500.0,
+        },
+        "revenue_negative": {  # revenue < 0, revenue_ago > 0
+            2020: 100.0,
+            2021: 100.0, 2022: 100.0, 2023: 100.0, 2024: 100.0,
+            2025: -500.0,
+        },
+        "both_negative": {  # revenue < 0, revenue_ago < 0
+            2020: -1000.0,
+            2021: 100.0, 2022: 100.0, 2023: 100.0, 2024: 100.0,
+            2025: -500.0,
+        },
+    }
+
+    for case_name, rev_map in cases.items():
+        temp_duckdb.insert_company(
+            "NEGV",
+            "0000999999",
+            "Negative Revenue Co.",
+            "NMS",
+            "3571",
+            "Technology / Hardware",
+            "Electronic Computers",
+        )
+        cf = _build_negrev_companyfacts(rev_map)
+        temp_duckdb.insert_raw_facts(normalize_company_facts("0000999999", "NEGV", cf))
+        temp_duckdb.insert_normalized_facts(normalize_mapped_facts("0000999999", "NEGV", cf, xbrl_mapping))
+
+        app = load_app_config()
+        engine = MetricsEngine(temp_duckdb, app_config=app, analysis_date=date(2026, 8, 22))
+        metrics = engine.calculate()
+
+        assert not metrics.empty, f"[{case_name}] metrics should produce a row"
+        row = metrics.iloc[0]
+
+        # revenue_cagr must be NaN (the guard prevented the ** producing complex)
+        assert pd.isna(row["revenue_cagr"]), (
+            f"[{case_name}] revenue_cagr should be NaN, got {row['revenue_cagr']!r}"
+        )
+
+        # No complex128 columns anywhere in the metrics DataFrame
+        complex_cols = metrics.select_dtypes(include="complex").columns.tolist()
+        assert not complex_cols, (
+            f"[{case_name}] complex128 columns found: {complex_cols}"
+        )
+
+        # Sanity: confirm the guard was actually exercised (use_ttm is False)
+        # so this is a real test of the revenue>0 & revenue_ago>0 guard, not the
+        # TTM fallback branch. The latest 10-K (FY2025) was filed 2026-07-01,
+        # 52 days before the 2026-08-22 analysis date -> staleness < 183 days,
+        # so latest_fiscal_period must be the annual label "FY2025" (not "TTM").
+        assert metrics.iloc[0]["latest_fiscal_period"] == "FY2025", (
+            f"[{case_name}] expected annual FY2025 (no TTM), "
+            f"got {metrics.iloc[0]['latest_fiscal_period']!r}"
+        )
+
+
 def test_calculate_one_row_per_share_class(aapl_companyfacts, xbrl_mapping, temp_duckdb):
     """Multiple tickers sharing the same cik must each produce one metrics row."""
     temp_duckdb.insert_company(
