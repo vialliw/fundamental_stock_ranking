@@ -359,6 +359,55 @@ Approved by: PM (pending final external methodology gate)
 Status: Pending — awaiting final ChatGPT review of v4. If no new
 methodological issues, expected verdict is APPROVED FOR P1 IMPLEMENTATION.
 
+## DEC-021
+Date: 2026-08-31
+Decision: P1 architecture spec v5 — final clarifications. Fourth external
+review (chatgpt.review.P1_ARCHITECTURE_SPEC4.md) identified 2 important
+issues and 7 clarifications. All corrected in v5.
+
+1. **Percentile out-of-range semantics (P1.1):** Removed claim that
+   out-of-range behavior matches pandas for external observations. Parity
+   guarantee covers in-range values only. Out-of-range is deterministic
+   fallback (should not occur after winsorization clipping). Renamed to
+   single `percentile_from_reference()` function shared by current +
+   historical scoring.
+
+2. **`filed` vs `available_date` (P1.1):** Declared `available_date` as
+   canonical PIT accessibility field. `filed` is provenance metadata. All
+   historical filtering MUST use `available_date <= snapshot_date`.
+   Verified in code: `metrics.py:94` sets `available_date = filed` (correct
+   for SEC data). The distinction is maintained for future data sources.
+
+3. **Parity test strengthened (P1.1):** Now compares 6 stages: raw factor
+   values → winsorized → percentile → inverse → group → composite.
+
+4. **Historical DQ is PIT (P1.1):** DQ at each snapshot uses only info
+   available at that snapshot date. A company with 10 years today but 2
+   years in 2023 gets DQ based on 2 years at the 2023 snapshot.
+
+5. **Risk flags deduplicated (P1.3):** `risk_score` sums severity for
+   UNIQUE flag codes. One NEGATIVE_EQUITY = 8, not 8+8+8.
+
+6. **Methodology version semantics:** P1.0 = complete P1 methodology.
+   Component versions (P1.1, P1.2) are task names, NOT methodology releases.
+   PM increments, not coding agent.
+
+7. **Benchmark provenance exit criterion:** Changed to "existing benchmark
+   provenance remains intact" (P0 feature, not re-implemented in P1).
+
+8. **`momentum_history_years` defined:** = analysis_date - earliest
+   snapshot_date (span to now).
+
+9. **Quadrant + momentum_confidence:** Quadrant reflects calculated signal;
+   momentum_confidence indicates reliability. Both surfaced to users.
+
+Reviewer stated: "Once those points are corrected, I would be comfortable
+giving v4 the final methodology gate and moving to implementation."
+
+Spec: docs/P1_ARCHITECTURE_SPEC.md (v5)
+Approved by: PM (pending final external methodology gate)
+Status: Pending — awaiting final ChatGPT review of v5.
+
 ## DEC-009
 Date: 2026-08-30
 Decision: Provenance surface — `fundamental_metrics` (long table) holds

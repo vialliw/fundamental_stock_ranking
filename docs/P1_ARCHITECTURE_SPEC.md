@@ -1,10 +1,10 @@
-# P1 Architecture Spec v4 — Ranking Intelligence
+# P1 Architecture Spec v5 — Ranking Intelligence
 
-**Status:** DRAFT v4 — pending final external (ChatGPT) methodology gate (DEC-008)
+**Status:** DRAFT v5 — pending final external (ChatGPT) methodology gate (DEC-008)
 **Author:** PM / System Architect
 **Date:** 2026-08-31
 **Predecessor:** P0 milestone complete (P0.1–P0.6, DEC-017)
-**Replaces:** P1 Architecture Spec v3 (commit `31442f1`)
+**Replaces:** P1 Architecture Spec v4 (commit `7ce009a`)
 **Gating decision:** DEC-008 — P1 implementation cannot begin until this spec
 passes the final external "P1 methodology gate."
 
@@ -14,11 +14,13 @@ passes the final external "P1 methodology gate."
 > of truth for P1 implementation. The coding agent receives task specs
 > derived from this document — never this document directly.
 >
-> **v4 changes:** Addresses the 1 BLOCKER and 3 minor items from the third
-> external review (chatgpt.review.P1_ARCHITECTURE_SPEC3.md). The critical
-> fix: historical percentile formula corrected from `/(N+1)` to `/N` to
-> match pandas `rank(pct=True)` semantics, ensuring the P1.1 current-date
-> parity test can pass. See §16 (Change log) for details.
+> **v5 changes:** Addresses the 2 important issues and 7 clarifications from
+> the fourth external review (chatgpt.review.P1_ARCHITECTURE_SPEC4.md). Key
+> fixes: (1) percentile out-of-range semantics no longer claimed to match
+> pandas for external observations — parity guarantee covers in-range only;
+> (2) `available_date` declared canonical PIT field, `filed` is provenance;
+> (3) parity test strengthened to compare raw + winsorized values; (4)
+> historical DQ explicitly PIT; (5) risk flags deduplicated by code. See §16.
 
 ---
 
@@ -192,19 +194,24 @@ run and frozen for all historical snapshots:
 
 #### Exact historical percentile procedure
 
+**Implementation requirement (per reviews v3 + v4):** The current scorer's
+percentile transformation MUST be refactored into a single reusable
+function — `percentile_from_reference(reference_values, x)` — that BOTH
+the current scorer and the historical engine call. There is ONE percentile
+implementation, not two. Do NOT create separate `current_percentile()` and
+`historical_percentile()` functions that could drift apart.
+
 Given:
 - `reference_values`: the frozen array of current-universe winsorized
   values for a factor (length N, may contain NaN which are dropped → N').
 - `x`: a historical factor value (already winsorized/clipped to frozen
-  bounds).
-
-The historical percentile is computed as:
+  bounds, therefore expected to lie within the reference range).
 
 ```
-def historical_percentile(reference_values, x):
+def percentile_from_reference(reference_values, x):
     if x is NaN:
         return NaN  # → neutral 50 downstream
-    clean = [v for v in reference_values if not NaN(v)]  # drop NaN
+    clean = [v for v in reference_values if not is_nan(v)]  # drop NaN
     N = len(clean)
     if N == 0:
         return NaN
@@ -215,52 +222,46 @@ def historical_percentile(reference_values, x):
     return percentile
 ```
 
-**This MUST use `/ N`, NOT `/ (N+1)`.** The current scorer uses
-`pandas.rank(pct=True)` which divides by N (the number of values being
-ranked). Using `/ (N+1)` would create a systematic discrepancy and make
-the P1.1 current-date parity test impossible to pass.
+**This uses `/ N`** to match `pandas.rank(pct=True, method="average")`
+semantics for values within the reference range. This is the denominator
+the current scorer uses, and it is what makes the P1.1 current-date parity
+test possible.
 
-**Tie handling:** Average rank (matches `pandas.rank(pct=True, method="average")`
-which is the pandas default). For the example (reference =
-[10, 20, 20, 30, 40], x = 20): n_less=1, n_equal=2, average_rank = 1 + 1.5
-= 2.5, percentile = 2.5 / 5 * 100 = 50%.
+**In-range behavior (parity-guaranteed):** For x within [min, max] of the
+reference, this produces exactly the same percentile as the current scorer
+would for the same value. This is the behavior that matters for P1.1
+parity.
 
-**Values below minimum:** If x < min(clean), n_less=0, n_equal=0,
-average_rank = 0.5, percentile = 0.5 / N * 100. (Note: this is the
-average-rank convention for a value below the minimum — it gets rank 0.5,
-not 0. This matches how pandas would rank a new minimum value among the
-reference set.)
+**Tie handling:** Average rank (matches `pandas.rank(pct=True, method="average")`).
+For the example (reference = [10, 20, 20, 30, 40], x = 20): n_less=1,
+n_equal=2, average_rank = 1 + 1.5 = 2.5, percentile = 2.5 / 5 * 100 = 50%.
 
-**Values above maximum:** If x > max(clean), n_less=N, n_equal=0,
-average_rank = N + 0.5, percentile = (N + 0.5) / N * 100 = 100 + 0.5/N * 100.
-This slightly exceeds 100, which is the natural result of average-rank
-semantics for an external value above the reference range. The historical
-score is clipped to [0, 100] after percentile computation to match the
-current scorer's output range.
+**Out-of-range behavior (deterministic but NOT parity-guaranteed):**
+Historical values are clipped to frozen winsorization bounds before
+percentile mapping, so out-of-range values should not occur in practice.
+If they do (e.g., due to floating-point edge cases), the function handles
+them deterministically: below-min → `0.5 / N * 100`, above-max →
+`(N + 0.5) / N * 100` (clipped to [0, 100] after). This behavior is NOT
+claimed to replicate pandas behavior for external observations — it is a
+deterministic fallback. The parity guarantee covers only in-range values.
 
 **NaN handling:** If x is NaN, the percentile is NaN, and the downstream
 missing-factor policy assigns neutral 50 (same as current scorer).
 
-**Implementation requirement (per review v3):** The current scorer's
-percentile transformation (`_percentile` in `scorer.py`, which calls
-`pandas.rank(pct=True) * 100`) MUST be refactored into a reusable function
-that both the current scorer and the historical engine call. This ensures
-there is only ONE percentile implementation, not two. The
-`historical_percentile` function above is the external-observation analog
-of that same semantics; it MUST produce identical results to the current
-scorer when the historical snapshot date equals the current analysis date
-(see §4.7.1 parity test).
-
-**Deterministic fixture test (per review v3):**
+**Deterministic fixture test (in-range, parity-guaranteed):**
 ```
 reference = [10, 20, 20, 30, 40]  # N=5
 x=10 → percentile = 1/5 * 100 = 20%
 x=20 → percentile = 2.5/5 * 100 = 50%
 x=30 → percentile = 4/5 * 100 = 80%
 x=40 → percentile = 5/5 * 100 = 100%
-x < 10 → percentile = 0.5/5 * 100 = 10%  (then clipped to [0,100])
-x > 40 → percentile = 5.5/5 * 100 = 110% (then clipped to 100)
 x = NaN → NaN → neutral 50
+```
+
+**Out-of-range fixture test (deterministic, not parity-guaranteed):**
+```
+x < 10 → 0.5/5 * 100 = 10%  (deterministic fallback)
+x > 40 → 5.5/5 * 100 = 110% → clipped to 100%  (deterministic fallback)
 ```
 
 **What this means concretely:** A historical ROIC of 20% is clipped to the
@@ -271,22 +272,43 @@ regardless of what the universe looked like at the historical date. The
 trajectory thus reflects "change in fundamentals" not "change in universe
 composition."
 
-### 4.7 Point-in-time guarantee at metric level (corrected per review Issue 6)
-**No metric may contain any underlying fact whose filing/accessibility date
-is later than the snapshot date.**
+### 4.7 Point-in-time guarantee at metric level (corrected per review Issue 6 + v4 Issue 2)
+**No metric may contain any underlying fact whose accessibility date is
+later than the snapshot date.**
 
-The current `MetricsEngine` filters facts by `filed <= analysis_date` at the
-SQL level. For historical reconstruction, the same filter is applied with
-`filed <= snapshot_date`. But a single metric may combine multiple facts
-(e.g., `revenue_growth` uses current and prior revenue; `debt_to_equity`
-uses total debt and equity). The guarantee must hold at the **metric** level:
+#### Canonical PIT field: `available_date`
+**`available_date` is the canonical PIT accessibility field in
+`normalized_facts`.** It must represent the earliest date on which the fact
+was publicly available. All historical filtering uses
+`available_date <= snapshot_date`. The `filed` field is provenance metadata
+(the SEC filing date) and must NOT be used independently for PIT filtering.
+
+In the current implementation (`metrics.py:94`), `available_date` is set
+equal to `filed`:
+```python
+df["available_date"] = df["filed"]
+```
+This is correct for SEC data (filing date = availability date). The
+distinction is maintained so that if a future data source has a different
+availability date (e.g., press release before 10-K), only `available_date`
+needs to change — the PIT filter logic remains untouched.
+
+**The coding agent MUST use `available_date <= snapshot_date` for all
+historical filtering, NOT `filed <= snapshot_date`.** The existing
+`MetricsEngine` already does this (`metrics.py:96`):
+```python
+df = df[df["available_date"] <= pd.to_datetime(self.analysis_date)]
+```
+
+#### Metric-level guarantee
+A single metric may combine multiple facts (e.g., `revenue_growth` uses
+current and prior revenue; `debt_to_equity` uses total debt and equity).
+The guarantee must hold at the **metric** level:
 
 - Every fact used in a historical metric calculation must have
-  `filed <= snapshot_date`.
+  `available_date <= snapshot_date`.
 - This is enforced by the `MetricsEngine` filtering ALL facts by
-  `filed <= snapshot_date` before any metric calculation begins (the
-  existing `df[df["available_date"] <= pd.to_datetime(snapshot_date)]` filter
-  in `metrics.py:96`).
+  `available_date <= snapshot_date` before any metric calculation begins.
 - A 10-K/A (amendment) filed after the snapshot date does NOT appear in
   that snapshot's metrics. The original 10-K values are used.
 - A restatement filed in a later 10-K is only visible at snapshot dates
@@ -305,25 +327,29 @@ composite_score for every eligible ticker within tolerance.**
 
 This is the most important P1.1 test. It proves that the historical engine
 has not silently created a second scoring implementation. The test must
-verify the complete transformation chain:
-winsorization → percentile mapping → inverse factors → group scores →
-weights → composite.
+verify the **complete transformation chain** at every stage, not just the
+final score — this makes debugging dramatically easier if a discrepancy is
+found.
 
 **Acceptance criterion:**
 - For the current analysis_date, run historical reconstruction with
   snapshot_date = analysis_date.
-- For every ticker in the current universe, compare:
-  - Each factor score (`{factor}_score`).
-  - Each group score (`{group}_score`).
-  - `composite_score`.
+- For every ticker in the current universe (full 1125), compare:
+  1. **Raw factor values** (e.g., `revenue_growth`, `roic`) — must match
+     the current `MetricsEngine` output.
+  2. **Winsorized factor values** — after clipping to frozen P5/P95.
+  3. **Percentile scores** (`{factor}_score`) — after `percentile_from_reference`.
+  4. **Inverse-adjusted scores** — for `inverse_factors`.
+  5. **Group scores** (`{group}_score`).
+  6. **Composite score** (`composite_score`).
 - Tolerance: exact equality where deterministic (same floats in, same
   floats out). If any floating-point divergence is found, document it and
   use tolerance ≤ 1e-9.
 - This test must run on the full 1125-ticker universe, not just a sample.
 
 If this test fails, the historical engine has a bug in winsorization,
-percentile mapping, tie handling, or factor direction. It must pass before
-P1.1 is accepted.
+percentile mapping, tie handling, factor direction, or metric calculation.
+It must pass before P1.1 is accepted.
 
 ### 4.8 Missing history handling
 - A ticker with insufficient facts at a snapshot date gets `NaN` for that
@@ -341,6 +367,19 @@ New table `historical_scores`:
 - One row per (ticker, snapshot_date). 1125 tickers × 8 snapshots (7
   historical + current) ≈ 9000 rows.
 - Stored in DuckDB; queryable for trajectory analysis.
+
+### 4.9.1 Historical data_quality_score is point-in-time (per review v4 Issue 5)
+**The `data_quality_score` at each historical snapshot MUST be calculated
+using only information available at that snapshot date.**
+
+A company's DQ at the 2023 snapshot reflects only the years of history
+available as of 2023 — NOT the full history available today. If a company
+has 10 years of history today but only had 2 years as of 2023, the 2023
+snapshot's DQ is based on 2 years.
+
+This is implied by the PIT architecture (the `MetricsEngine` filters facts
+by `available_date <= snapshot_date`), but because DQ affects confidence,
+eligibility, and quality status, it is stated explicitly as a requirement.
 
 ### 4.10 Implementation
 - New `ranking/historical.py`: `reconstruct_historical_scores(db,
@@ -429,7 +468,12 @@ momentum:
 Three fields are produced:
 
 - `momentum_observation_count` (0–8): raw count of non-NaN snapshots.
-- `momentum_history_years` (0.0–3.0): time span of available history.
+- `momentum_history_years` (0.0–3.0): time span from the earliest non-NaN
+  snapshot to the current analysis_date
+  (`= (analysis_date - earliest_snapshot_date).days / 365.25`). This is
+  NOT the span between earliest and latest historical observations — it
+  is the span from the earliest observation to **now**, because momentum
+  measures trajectory leading to the present.
 - `momentum_confidence` (0.0–1.0): a **multiplicative** measure combining
   count and span (corrected from v2's additive formula, which over-rewarded
   sparse long-span trajectories):
@@ -501,6 +545,14 @@ The quadrant classifier is updated to use the new `fundamental_momentum`:
 - `quadrant_intensity`: how far from the thresholds
   (`quality_dev * 0.5 + momentum_dev * 0.5`, scaled 0–100).
 - If `INSUFFICIENT_HISTORY`: quadrant = `INSUFFICIENT_HISTORY`, intensity = 0.
+
+**Quadrant vs momentum_confidence (per review v4 Issue 7):** The quadrant
+classification reflects the **calculated signal** (momentum > 0 or ≤ 0);
+`momentum_confidence` indicates the **reliability** of that signal. A
+company with `momentum_confidence = 0.2` and `fundamental_momentum = +8`
+is classified `HIGH_QUALITY_IMPROVING`, but the signal is weak. The two
+fields are independent and must both be surfaced to users. Downstream UI
+must not imply that the quadrant itself means high-confidence momentum.
 
 **Quadrant threshold:** Quality ≥ 60 for "high quality." This is an
 absolute threshold on the 0–100 composite score. The reviewer asked whether
@@ -596,8 +648,15 @@ flags:
 
 **Risk score calculation:**
 ```
-risk_score = sum of severity_weights for all red flags
+risk_score = sum of severity_weights for UNIQUE red-flag codes
 ```
+
+**A single flag code contributes at most once to `risk_score`.** If
+`NEGATIVE_EQUITY` is detected through multiple metrics or periods, it
+counts as severity=8 once, not 8+8+8=24. The `red_flag_details` list may
+contain multiple evidence entries for the same code, but `risk_score`
+deduplicates by code before summing. This prevents risk from being
+unintentionally inflated by implementation details.
 
 **Risk status (with explicit precedence — corrected per review v2 Issue 5):**
 
@@ -832,19 +891,24 @@ Add a `methodology_version` field to `ranking_results` and
 `historical_scores` so P0/P1/P2 outputs remain auditable and comparable.
 
 ### 9.2 Implementation
-- `methodology_version` is a string (e.g., `"P1.0"`, `"P1.1"`, `"P2.0"`).
-- Set by the scorer at ranking time, based on a version string in
-  `config/ranking.yaml`:
+- `methodology_version` is a string set in `config/ranking.yaml`:
   ```yaml
   ranking:
     methodology_version: "P1.0"
   ```
 - Stored in `ranking_results.methodology_version` and
   `historical_scores.methodology_version`.
-- Incremented when any methodology change is made (new confidence formula,
-  new momentum formula, quality/risk separation, etc.).
-- The P0 baseline is implicitly `"P0.x"` (retroactively; existing rows have
-  NULL and are treated as P0).
+- **Versioning convention (per review v4 Issue 9):**
+  - `"P0.x"` = P0 methodology (retroactive; existing rows have NULL).
+  - `"P1.0"` = complete P1 methodology (all P1 tasks done).
+  - `"P2.0"` = complete P2 methodology.
+  - Component versions (P1.1, P1.2, etc.) refer to **task/milestone names**,
+    NOT methodology releases. Do NOT use `"P1.1"` as a methodology_version
+    — it would be confused with the P1.1 historical engine task. The
+    methodology version is `"P1.0"` for the entire P1 release.
+- Incremented by the PM when a methodology change is made (new confidence
+  formula, new momentum formula, quality/risk separation, etc.). The
+  coding agent does NOT decide when to increment — only the PM does.
 
 ## 10. Benchmark reliability (per review recommendation #10)
 
@@ -970,7 +1034,8 @@ current-date parity test passing.
 - [ ] Quality/risk are separate
 - [ ] Confidence model documented/tested
 - [ ] Global/sector/industry/peer ranks are semantically correct
-- [ ] Benchmark provenance works
+- [ ] Existing benchmark provenance remains intact (P0 feature; not
+      re-implemented in P1 — per review v4 Issue 10)
 - [ ] Full 1125-security test run passes
 
 ## 15. Validation report (from ChatGPT master spec §25)
@@ -1039,6 +1104,20 @@ After P1 completion, the validation report must include:
 | 2 | 🟠 "less than 25%" wording inconsistent with `dq <= 25` | §7.3: Changed to "25% or less." |
 | 3 | 🟠 `eligible` not clearly defined | §7.4: Added explicit definition — eligible for confidence-adjusted ranking, NOT excluded from dataset. |
 | 4 | 🟠 No confidence model validation report | §15: Added DQ distribution, multiplier distribution, rank-change counts, newly-ineligible count to validation report. |
+
+### v4 → v5 (review 4)
+
+| # | Review issue | Correction |
+|---|-------------|------------|
+| 1 | 🔴 Percentile out-of-range semantics claimed to match pandas | §4.6: Removed claim. Out-of-range is now "deterministic fallback, NOT parity-guaranteed." Parity covers in-range only. Renamed to single `percentile_from_reference()` function (not separate current/historical). |
+| 2 | 🔴 `filed` vs `available_date` inconsistency | §4.7: Declared `available_date` as canonical PIT field. `filed` is provenance metadata. All historical filtering MUST use `available_date <= snapshot_date`. Verified in code (`metrics.py:94`: `available_date = filed`). |
+| 3 | 🟠 Parity test only checked final scores | §4.7.1: Strengthened to compare 6 stages: raw factor values → winsorized → percentile → inverse → group → composite. |
+| 4 | 🟠 Historical DQ not explicitly PIT | §4.9.1: Added explicit requirement — DQ at each snapshot uses only info available at that snapshot date. |
+| 5 | 🟡 Risk flags could be double-counted | §6.4: `risk_score` sums severity for UNIQUE flag codes only. `red_flag_details` may have multiple evidence entries. |
+| 6 | 🟡 Methodology version could confuse task names with releases | §9.2: Clarified P1.0 = complete P1 methodology. Component versions (P1.1, P1.2) are task names, NOT methodology releases. PM increments, not coding agent. |
+| 7 | 🟡 Benchmark provenance exit criterion underspecified | §14: Changed to "Existing benchmark provenance remains intact" (P0 feature, not re-implemented in P1). |
+| 8 | 🟡 `momentum_history_years` ambiguous | §5.4: Defined as `analysis_date - earliest_snapshot_date` (span to now, not span between observations). |
+| 9 | 🟡 Quadrant + low momentum_confidence | §5.7: Documented that quadrant reflects calculated signal; momentum_confidence indicates reliability. Both must be surfaced. |
 
 ## 17. Files likely affected
 
