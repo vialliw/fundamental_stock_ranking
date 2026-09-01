@@ -1,10 +1,10 @@
-# P1 Architecture Spec v3 — Ranking Intelligence
+# P1 Architecture Spec v4 — Ranking Intelligence
 
-**Status:** DRAFT v3 — pending final external (ChatGPT) methodology gate (DEC-008)
+**Status:** DRAFT v4 — pending final external (ChatGPT) methodology gate (DEC-008)
 **Author:** PM / System Architect
 **Date:** 2026-08-31
 **Predecessor:** P0 milestone complete (P0.1–P0.6, DEC-017)
-**Replaces:** P1 Architecture Spec v2 (commit `482333c`)
+**Replaces:** P1 Architecture Spec v3 (commit `31442f1`)
 **Gating decision:** DEC-008 — P1 implementation cannot begin until this spec
 passes the final external "P1 methodology gate."
 
@@ -14,9 +14,11 @@ passes the final external "P1 methodology gate."
 > of truth for P1 implementation. The coding agent receives task specs
 > derived from this document — never this document directly.
 >
-> **v3 changes:** Addresses all 5 MUST-FIX items and 2 RECOMMENDED items
-> from the second external review (chatgpt.review.P1_ARCHITECTURE_SPEC2.md).
-> See §16 (Change log) for a summary of corrections.
+> **v4 changes:** Addresses the 1 BLOCKER and 3 minor items from the third
+> external review (chatgpt.review.P1_ARCHITECTURE_SPEC3.md). The critical
+> fix: historical percentile formula corrected from `/(N+1)` to `/N` to
+> match pandas `rank(pct=True)` semantics, ensuring the P1.1 current-date
+> parity test can pass. See §16 (Change log) for details.
 
 ---
 
@@ -206,40 +208,60 @@ def historical_percentile(reference_values, x):
     N = len(clean)
     if N == 0:
         return NaN
-    sorted_ref = sorted(clean)
-    # Count how many reference values are strictly less than x
-    n_less = sum(1 for v in sorted_ref if v < x)
-    # Count how many reference values are equal to x (tie handling)
-    n_equal = sum(1 for v in sorted_ref if v == x)
-    # Average rank percentile (matches pandas rank(pct=True, method='average'))
-    # rank = n_less + (n_equal + 1) / 2
-    percentile = (n_less + (n_equal + 1) / 2) / (N + 1) * 100
+    n_less = sum(1 for v in clean if v < x)
+    n_equal = sum(1 for v in clean if v == x)
+    average_rank = n_less + (n_equal + 1) / 2
+    percentile = average_rank / N * 100
     return percentile
 ```
 
+**This MUST use `/ N`, NOT `/ (N+1)`.** The current scorer uses
+`pandas.rank(pct=True)` which divides by N (the number of values being
+ranked). Using `/ (N+1)` would create a systematic discrepancy and make
+the P1.1 current-date parity test impossible to pass.
+
 **Tie handling:** Average rank (matches `pandas.rank(pct=True, method="average")`
-which is the pandas default). For the example in the review (reference =
-[10, 20, 20, 30, 40], x = 20): n_less=1, n_equal=2, rank = 1 + 1.5 = 2.5,
-percentile = 2.5 / 6 * 100 = 41.67%.
+which is the pandas default). For the example (reference =
+[10, 20, 20, 30, 40], x = 20): n_less=1, n_equal=2, average_rank = 1 + 1.5
+= 2.5, percentile = 2.5 / 5 * 100 = 50%.
 
-**Values below minimum:** If x < min(sorted_ref), n_less=0, n_equal=0,
-percentile = 0.5 / (N+1) * 100 (small positive, not 0). This matches the
-behavior of ranking an external value just below the reference range.
+**Values below minimum:** If x < min(clean), n_less=0, n_equal=0,
+average_rank = 0.5, percentile = 0.5 / N * 100. (Note: this is the
+average-rank convention for a value below the minimum — it gets rank 0.5,
+not 0. This matches how pandas would rank a new minimum value among the
+reference set.)
 
-**Values above maximum:** If x > max(sorted_ref), n_less=N, n_equal=0,
-percentile = (N + 0.5) / (N+1) * 100 (close to 100 but not exactly 100).
-This matches the behavior of ranking an external value just above the
-reference range.
+**Values above maximum:** If x > max(clean), n_less=N, n_equal=0,
+average_rank = N + 0.5, percentile = (N + 0.5) / N * 100 = 100 + 0.5/N * 100.
+This slightly exceeds 100, which is the natural result of average-rank
+semantics for an external value above the reference range. The historical
+score is clipped to [0, 100] after percentile computation to match the
+current scorer's output range.
 
 **NaN handling:** If x is NaN, the percentile is NaN, and the downstream
 missing-factor policy assigns neutral 50 (same as current scorer).
 
-**Why this exact formula:** It is the natural extension of
-`pandas.rank(pct=True)` to an external observation. It uses the `(N+1)`
-denominator (not `N`) so that the minimum reference value gets a non-zero
-percentile and the maximum gets less than 100 — consistent with how a new
-observation would be ranked among the reference set. The average-rank tie
-handling matches the pandas default used by the current scorer.
+**Implementation requirement (per review v3):** The current scorer's
+percentile transformation (`_percentile` in `scorer.py`, which calls
+`pandas.rank(pct=True) * 100`) MUST be refactored into a reusable function
+that both the current scorer and the historical engine call. This ensures
+there is only ONE percentile implementation, not two. The
+`historical_percentile` function above is the external-observation analog
+of that same semantics; it MUST produce identical results to the current
+scorer when the historical snapshot date equals the current analysis date
+(see §4.7.1 parity test).
+
+**Deterministic fixture test (per review v3):**
+```
+reference = [10, 20, 20, 30, 40]  # N=5
+x=10 → percentile = 1/5 * 100 = 20%
+x=20 → percentile = 2.5/5 * 100 = 50%
+x=30 → percentile = 4/5 * 100 = 80%
+x=40 → percentile = 5/5 * 100 = 100%
+x < 10 → percentile = 0.5/5 * 100 = 10%  (then clipped to [0,100])
+x > 40 → percentile = 5.5/5 * 100 = 110% (then clipped to 100)
+x = NaN → NaN → neutral 50
+```
 
 **What this means concretely:** A historical ROIC of 20% is clipped to the
 frozen P5/P95 bounds, then percentile-ranked against the current universe's
@@ -709,7 +731,7 @@ Retains the gentle linear penalty.
   costs ~1.27% of the multiplier. This is transparent, predictable, and
   easy to explain. A company with DQ=50 retains 61.8% of its composite —
   meaningful but clearly penalized.
-- **DQ < 25: ineligible.** A company with less than 25% factor coverage
+- **DQ ≤ 25: ineligible.** A company with 25% or less factor coverage
   cannot be reliably assessed fundamentally. It should not appear as a
   top research candidate. The raw `composite_score` remains available for
   transparency, but `confidence_adjusted_score` is NaN and `eligible` is
@@ -723,11 +745,16 @@ Retains the gentle linear penalty.
   meaningful penalty without being catastrophic.
 
 ### 7.4 Output
-- `composite_score` (raw, unchanged — always available).
+- `composite_score` (raw, unchanged — always available, even for ineligible
+  securities).
 - `data_quality_score` (unchanged).
-- `confidence_adjusted_score` (new formula — Candidate B if approved).
+- `confidence_adjusted_score` (new formula — Candidate B).
 - `confidence_multiplier` (the multiplier value — new, for transparency).
-- `eligible` (boolean — new; false if dq < 25).
+- `eligible` (boolean — new; false if dq ≤ 25). **`eligible` means
+  eligible for confidence-adjusted ranking, NOT excluded from the
+  dataset.** An ineligible security still has `composite_score` and
+  appears in the output; it simply has `confidence_adjusted_score = NaN`
+  and is not included in the primary confidence-adjusted ranking.
 - `confidence_adjusted_score_legacy` (old formula, retained for one release
   for comparison).
 
@@ -914,49 +941,26 @@ P0 regression baseline (composite_score unchanged) applies only to:
 
 ## 13. Open questions for external review
 
-The following questions remain for the final methodology gate. Most items
-from v1/v2 reviews are now resolved (see §16 change log). The remaining
-open questions are:
+The reviewer has approved all methodology decisions (see review v3 "DO NOT
+CHANGE" / "APPROVED" lists). The following items are **accepted as P1
+defaults** and should NOT be re-debated before implementation (per reviewer
+recommendation: "do not spend another cycle debating the confidence curve,
+momentum weights, or quadrant threshold"):
 
-1. **Confidence curve choice.** PM recommends Candidate B (piecewise
-   linear). Does the reviewer approve, or prefer Candidate A (logistic) or
-   C (linear + cutoff)?
+- **Confidence curve:** Candidate B (piecewise linear) — APPROVED.
+- **Momentum formula weights:** 0.5/0.3/0.2 — APPROVED as initial heuristic.
+- **Momentum thresholds:** IMPROVING > +3.0, DETERIORATING < -3.0 —
+  APPROVED as P1 default.
+- **Risk severity weights:** LOW=1, MEDIUM=2, HIGH=4, CRITICAL=8 — APPROVED.
+- **Quadrant threshold:** Quality ≥ 60 — APPROVED as P1 default.
+- **Trajectory anchors:** 1Q, 2Q, 1Y, 1Y+1Q, 1Y+2Q, 2Y, 3Y — APPROVED.
+- **Slope regression:** OLS on (elapsed quarters, composite_score) —
+  APPROVED as P1 default.
+- **`investment_status` deprecation:** Retained as derived field — APPROVED.
 
-2. **Momentum thresholds.** IMPROVING > +3.0, DETERIORATING < -3.0 — are
-   these appropriate for a 0–100 composite score?
-
-3. **Risk severity weights.** LOW=1, MEDIUM=2, HIGH=4, CRITICAL=8 — are
-   these the right weights? Is the CRITICAL threshold (any CRITICAL flag OR
-   risk_score ≥ 8) appropriate?
-
-4. **Quadrant threshold.** Quality ≥ 60 for "high quality" — is this the
-   right cutoff?
-
-5. **`investment_status` deprecation.** Is retaining it as a derived field
-   acceptable, or should it be removed entirely?
-
-6. **Slope regression method.** Ordinary least squares on (elapsed
-   quarters, composite_score) pairs. Should this be weighted (e.g., more
-   recent observations weighted higher)?
-
-The following v2 items are now RESOLVED (per reviewer "DO NOT CHANGE" list):
-- Trajectory anchors (1Q, 2Q, 1Y, 1Y+1Q, 1Y+2Q, 2Y, 3Y) — approved.
-- Actual elapsed-time slope — approved.
-- PIT metric-level guarantee — approved.
-- Frozen current reference distribution — approved (semantics now precise).
-- Intentional survivorship limitation — approved.
-- Quality/risk separation — approved.
-- Severity-weighted risk — approved.
-- rank_meaningful with configurable minimum group size — approved.
-- Benchmark reliability as future work — approved.
-- methodology_version — approved.
-- P1 sequencing (P1.5 → P1.3 → P1.4 → P1.1 → P1.2) — approved.
-- Momentum formula (0.5/0.3/0.2 heuristic) — approved as P1 heuristic.
-- Historical percentile mapping — now precisely defined (§4.6).
-- Current-date parity test — now P1.1 acceptance criterion (§4.7.1).
-- Momentum confidence — now multiplicative (§5.4).
-- Status precedence — now explicit (§6.3, §6.4).
-- DQ=25 boundary — now `dq <= 25 → ineligible` (§7.2).
+These can be empirically evaluated in P2/P3 with backtesting. The only
+remaining gate is the percentile formula fix (v4 §4.6) and the P1.1
+current-date parity test passing.
 
 ## 14. P1 exit criteria (from ChatGPT master spec §15)
 
@@ -980,6 +984,15 @@ After P1 completion, the validation report must include:
   distribution, risk-status distribution
 - Momentum: historical-score coverage, momentum coverage, quadrant
   distribution, momentum_observation_count distribution
+- Confidence model (per review v3 Issue 3):
+  - DQ distribution
+  - confidence_multiplier distribution
+  - raw (`composite_score`) vs adjusted (`confidence_adjusted_score`) score
+    distribution
+  - number of stocks whose rank changes > 10 / > 25 / > 50 positions
+    (comparing rank by `composite_score` vs rank by
+    `confidence_adjusted_score`)
+  - number of newly ineligible securities (`eligible = False`)
 - Benchmarks: source distribution, fallback count, sample-size distribution
 - Flags: positive/red/critical flag counts, risk_score distribution
 - Output: row count, unique securities, duplicates, null count for
@@ -1017,6 +1030,15 @@ After P1 completion, the validation report must include:
 | 5 | 🔴 Quality/risk status precedence ambiguous | §6.3: INSUFFICIENT_DATA checked first for quality. §6.4: Risk flags take precedence over INSUFFICIENT_DATA (genuine risk visible despite low DQ). |
 | 6 | 🟠 Momentum weights not labeled as heuristic | §5.3: Explicitly marked 0.5/0.3/0.2 as "initial heuristic, NOT empirically validated." No optimization in P1. |
 | 7 | 🟠 Confidence dimensions may be conflated | §7.7: Added table documenting that data_quality_score, confidence_adjusted_score, eligible, and momentum_confidence are distinct concepts. |
+
+### v3 → v4 (review 3)
+
+| # | Review issue | Correction |
+|---|-------------|------------|
+| 1 | 🔴 BLOCKER: percentile formula used /(N+1), not /N | §4.6: Changed denominator from (N+1) to N to match pandas `rank(pct=True)`. Added deterministic fixture test (reference=[10,20,20,30,40]). Added implementation requirement to refactor scorer percentile into reusable function. |
+| 2 | 🟠 "less than 25%" wording inconsistent with `dq <= 25` | §7.3: Changed to "25% or less." |
+| 3 | 🟠 `eligible` not clearly defined | §7.4: Added explicit definition — eligible for confidence-adjusted ranking, NOT excluded from dataset. |
+| 4 | 🟠 No confidence model validation report | §15: Added DQ distribution, multiplier distribution, rank-change counts, newly-ineligible count to validation report. |
 
 ## 17. Files likely affected
 

@@ -321,6 +321,44 @@ Spec: docs/P1_ARCHITECTURE_SPEC.md (v3)
 Approved by: PM (pending final external methodology gate)
 Status: Pending — awaiting final ChatGPT review of v3 before P1 coding begins.
 
+## DEC-020
+Date: 2026-08-31
+Decision: P1 architecture spec v4 — final methodology corrections. Third
+external review (chatgpt.review.P1_ARCHITECTURE_SPEC3.md) identified 1
+BLOCKER and 3 minor items. All corrected in v4.
+
+1. **BLOCKER — Historical percentile formula (P1.1):** v3 used
+   `average_rank / (N+1) * 100` but claimed it matched pandas
+   `rank(pct=True)`. It does NOT — pandas uses `/N`. This would make the
+   P1.1 current-date parity test impossible to pass (systematic
+   discrepancy in every historical factor score). Corrected to
+   `average_rank / N * 100`. Added deterministic fixture test
+   (reference=[10,20,20,30,40]: x=10→20%, x=20→50%, x=30→80%, x=40→100%).
+   Added implementation requirement: refactor current scorer's percentile
+   into reusable function shared by current + historical scoring (one
+   implementation, not two).
+
+2. **Minor — "less than 25%" wording:** Changed to "25% or less" to match
+   `dq <= 25 → ineligible`.
+
+3. **Minor — `eligible` definition:** Explicitly defined as "eligible for
+   confidence-adjusted ranking, NOT excluded from dataset." Ineligible
+   securities retain `composite_score` and appear in output.
+
+4. **Minor — Confidence model validation report:** Added to §15: DQ
+   distribution, multiplier distribution, rank-change counts (>10/>25/>50
+   positions), newly-ineligible count.
+
+Reviewer approved all other methodology decisions as P1 defaults (Candidate
+B, momentum weights, thresholds, severity weights, quadrant threshold,
+trajectory anchors, slope method, investment_status deprecation). No
+further debate on these before implementation.
+
+Spec: docs/P1_ARCHITECTURE_SPEC.md (v4)
+Approved by: PM (pending final external methodology gate)
+Status: Pending — awaiting final ChatGPT review of v4. If no new
+methodological issues, expected verdict is APPROVED FOR P1 IMPLEMENTATION.
+
 ## DEC-009
 Date: 2026-08-30
 Decision: Provenance surface — `fundamental_metrics` (long table) holds
