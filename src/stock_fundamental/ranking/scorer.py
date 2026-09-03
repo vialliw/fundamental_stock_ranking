@@ -186,7 +186,8 @@ def score_universe(
         df[f"{col}_count"] = n
         df[f"{col}_rank_n"] = n
         attach_benchmark_metadata(df, f"{col}_rank", level, df[col], n)
-        df[f"best_in_{col}"] = (df[f"{col}_rank"] == 1).fillna(False)
+        df[f"{col}_rank_meaningful"] = (n >= ranking_cfg.min_meaningful_group_size).fillna(False)
+        df[f"best_in_{col}"] = ((df[f"{col}_rank"] == 1) & df[f"{col}_rank_meaningful"]).fillna(False)
 
     _add_group_rank("sector", LEVEL_SECTOR)
     _add_group_rank("industry", LEVEL_INDUSTRY)

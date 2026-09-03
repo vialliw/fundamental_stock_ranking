@@ -63,6 +63,7 @@ class RankingBaseConfig(BaseModel):
     winsorize_percentiles: WinsorizePercentiles
     missing_factor_policy: Literal["neutral", "exclude_factor", "penalize", "strict"] = "neutral"
     normalization: str = "cross_sectional_percentile"
+    min_meaningful_group_size: int = 5
 
 
 class LLMPackConfig(BaseModel):

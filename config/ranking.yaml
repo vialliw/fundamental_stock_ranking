@@ -4,6 +4,7 @@ ranking:
     upper: 0.95
   missing_factor_policy: "neutral"
   normalization: "cross_sectional_percentile"
+  min_meaningful_group_size: 5
 
   groups:
     growth:

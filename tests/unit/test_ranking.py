@@ -118,6 +118,9 @@ def test_score_universe_derived_columns():
         "peer_group_count",
         "best_in_peer_group",
         "best_in_industry",
+        "sector_rank_meaningful",
+        "industry_rank_meaningful",
+        "peer_group_rank_meaningful",
         "roic_industry_median",
         "roic_industry_median_level",
         "roic_industry_percentile",
@@ -131,8 +134,9 @@ def test_score_universe_derived_columns():
     assert top["fundamental_percentile"] == 100.0
     assert top["fundamental_bucket"] == "TOP 1%"
     assert top["investment_status"] == "GOOD"
-    assert top["best_in_peer_group"] == True
-    assert top["best_in_industry"] == True
+    # Group too small (3 < 5) so best_in_* is False even for rank 1.
+    assert top["best_in_peer_group"] == False
+    assert top["best_in_industry"] == False
     assert top["fundamental_percentile_level"] == LEVEL_GLOBAL
     assert top["fundamental_percentile_group"] == "all_securities"
     assert top["fundamental_percentile_n"] == 3
@@ -211,7 +215,8 @@ def test_score_universe_unknown_peer_group_not_ranked():
     assert out.loc[0, "peer_group_count"] == 1
     assert out.loc[0, "peer_group_rank_n"] == 1
     assert out.loc[0, "peer_group_rank_level"] == LEVEL_PEER_GROUP
-    assert out.loc[0, "best_in_peer_group"] == True
+    # Group too small (1 < 5) so best_in_peer_group is False even for rank 1.
+    assert out.loc[0, "best_in_peer_group"] == False
 
     # Sector rank is still calculated for A
     assert out.loc[0, "sector_rank_level"] == LEVEL_SECTOR
@@ -267,3 +272,133 @@ def test_zero_metric_ticker_excluded_does_not_change_other_scores():
         assert abs(s_with - s_without) < 1e-9, (
             f"{ticker} composite_score changed: {s_with} vs {s_without}"
         )
+
+
+def _build_group_df(n: int, sector: str = "Tech") -> pd.DataFrame:
+    """Build a minimal DataFrame with `n` tickers all in the same sector.
+
+    Ticker A has the highest revenue_growth so it is clearly rank 1.
+    """
+    tickers = [chr(ord("A") + i) for i in range(n)]
+    growth = [0.30 - i * 0.05 for i in range(n)]
+    return pd.DataFrame(
+        {
+            "cik": [str(i + 1) for i in range(n)],
+            "ticker": tickers,
+            "company_name": [f"{t} Co" for t in tickers],
+            "revenue_growth": growth,
+            "gross_margin": [0.40] * n,
+            "data_quality_score": [80.0] * n,
+            "sector": [sector] * n,
+            "industry": ["Software"] * n,
+            "peer_group": ["Application Software"] * n,
+            "latest_filing_date": [date(2025, 10, 31)] * n,
+            "latest_fiscal_period": ["FY2025"] * n,
+        }
+    )
+
+
+def test_rank_meaningful_small_group():
+    """R4a: a group smaller than min_meaningful_group_size (3 < 5) is not
+    meaningful; best_in_sector is False even for the rank-1 ticker."""
+    df = _build_group_df(3)
+    cfg = load_ranking_config()
+    out = score_universe(df, cfg, date(2026, 9, 3))
+
+    assert (out["sector_rank_meaningful"] == False).all()
+    assert (out["best_in_sector"] == False).all()
+    # rank and count are still computed correctly
+    assert out["sector_rank"].min() == 1
+    assert (out["sector_count"] == 3).all()
+
+
+def test_rank_meaningful_large_group():
+    """R4b: a group larger than the threshold (6 >= 5) is meaningful;
+    best_in_sector is True for the rank-1 ticker only."""
+    df = _build_group_df(6)
+    cfg = load_ranking_config()
+    out = score_universe(df, cfg, date(2026, 9, 3))
+
+    assert (out["sector_rank_meaningful"] == True).all()
+    top = out.loc[out["sector_rank"] == 1].iloc[0]
+    assert top["best_in_sector"] == True
+    others = out.loc[out["sector_rank"] != 1]
+    assert (others["best_in_sector"] == False).all()
+
+
+def test_rank_meaningful_boundary():
+    """R4c: exactly 5 is meaningful (5 >= 5); exactly 4 is not (4 < 5)."""
+    df5 = _build_group_df(5)
+    cfg = load_ranking_config()
+    out5 = score_universe(df5, cfg, date(2026, 9, 3))
+    assert (out5["sector_rank_meaningful"] == True).all()
+
+    df4 = _build_group_df(4)
+    out4 = score_universe(df4, cfg, date(2026, 9, 3))
+    assert (out4["sector_rank_meaningful"] == False).all()
+
+
+def test_rank_meaningful_unknown_group():
+    """R4d: Unknown peer_group is not meaningful (consistent with NA
+    rank/count behavior for Unknown groups)."""
+    df = pd.DataFrame(
+        {
+            "cik": ["1", "2"],
+            "ticker": ["A", "B"],
+            "company_name": ["A Co", "B Co"],
+            "revenue_growth": [0.30, 0.10],
+            "gross_margin": [0.40, 0.40],
+            "data_quality_score": [80.0, 80.0],
+            "sector": ["Tech", "Tech"],
+            "industry": ["Software", "Software"],
+            "peer_group": ["Unknown", "Unknown"],
+            "latest_filing_date": [date(2025, 10, 31)] * 2,
+            "latest_fiscal_period": ["FY2025"] * 2,
+        }
+    )
+    cfg = load_ranking_config()
+    out = score_universe(df, cfg, date(2026, 9, 3))
+    assert (out["peer_group_rank_meaningful"] == False).all()
+    assert (out["best_in_peer_group"] == False).all()
+
+
+def test_rank_meaningful_configurable():
+    """R4f: overriding min_meaningful_group_size to 2 makes a 3-ticker
+    group meaningful and best_in_{level} True for rank 1."""
+    df = _build_group_df(3)
+    cfg = load_ranking_config()
+    cfg = cfg.model_copy(update={"min_meaningful_group_size": 2})
+    out = score_universe(df, cfg, date(2026, 9, 3))
+
+    assert (out["sector_rank_meaningful"] == True).all()
+    top = out.loc[out["sector_rank"] == 1].iloc[0]
+    assert top["best_in_sector"] == True
+
+
+def test_rank_meaningful_all_three_levels():
+    """R4g: sector (6, meaningful), industry (3, not meaningful), and
+    peer_group (2, not meaningful) tested simultaneously."""
+    n = 6
+    tickers = [chr(ord("A") + i) for i in range(n)]
+    growth = [0.30 - i * 0.05 for i in range(n)]
+    df = pd.DataFrame(
+        {
+            "cik": [str(i + 1) for i in range(n)],
+            "ticker": tickers,
+            "company_name": [f"{t} Co" for t in tickers],
+            "revenue_growth": growth,
+            "gross_margin": [0.40] * n,
+            "data_quality_score": [80.0] * n,
+            "sector": ["Tech"] * n,
+            "industry": ["Software"] * 3 + ["Hardware"] * 3,
+            "peer_group": ["App Software"] * 2 + ["Systems"] * 2 + ["Devices"] * 2,
+            "latest_filing_date": [date(2025, 10, 31)] * n,
+            "latest_fiscal_period": ["FY2025"] * n,
+        }
+    )
+    cfg = load_ranking_config()
+    out = score_universe(df, cfg, date(2026, 9, 3))
+
+    assert (out["sector_rank_meaningful"] == True).all()
+    assert (out["industry_rank_meaningful"] == False).all()
+    assert (out["peer_group_rank_meaningful"] == False).all()
