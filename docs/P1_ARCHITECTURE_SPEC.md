@@ -1,6 +1,6 @@
 # P1 Architecture Spec v5 — Ranking Intelligence
 
-**Status:** DRAFT v5 — pending final external (ChatGPT) methodology gate (DEC-008)
+**Status:** APPROVED v5 — final methodology specification (DEC-008 PASSED)
 **Author:** PM / System Architect
 **Date:** 2026-08-31
 **Predecessor:** P0 milestone complete (P0.1–P0.6, DEC-017)
@@ -323,7 +323,7 @@ filings, the metric must use revenue=100, not 120.
 ### 4.7.1 Current-date parity test (P1.1 acceptance criterion)
 **When historical reconstruction is run for the current analysis_date, it
 must reproduce the existing current scorer's factor scores and
-composite_score for every eligible ticker within tolerance.**
+composite_score for every ticker in the current 1125-security universe within tolerance.**
 
 This is the most important P1.1 test. It proves that the historical engine
 has not silently created a second scoring implementation. The test must
@@ -586,8 +586,7 @@ high-quality AND high-risk, but the current model forces it into one bucket.
 
 ### 6.2 Approach: Two independent classifications
 - `quality_status`: based on composite_score and data quality.
-- `risk_status`: based on red flags with severity weighting, data quality,
-  and momentum.
+- `risk_status`: based on red flags with severity weighting, data quality.
 
 ### 6.3 Quality status (kept simple per review Issue 10)
 `quality_status` should NOT try to do too much. It is based on absolute
@@ -787,7 +786,7 @@ Retains the gentle linear penalty.
   fundamentally assessable. Penalizing it for missing 20% of factors
   (some of which may not be relevant to its industry) is unjustified.
 - **DQ 25–80: linear ramp.** Each percentage point of data quality
-  costs ~1.27% of the multiplier. This is transparent, predictable, and
+  costs ~1.27 percentage points of multiplier per DQ point. This is transparent, predictable, and
   easy to explain. A company with DQ=50 retains 61.8% of its composite —
   meaningful but clearly penalized.
 - **DQ ≤ 25: ineligible.** A company with 25% or less factor coverage
@@ -1118,6 +1117,17 @@ After P1 completion, the validation report must include:
 | 7 | 🟡 Benchmark provenance exit criterion underspecified | §14: Changed to "Existing benchmark provenance remains intact" (P0 feature, not re-implemented in P1). |
 | 8 | 🟡 `momentum_history_years` ambiguous | §5.4: Defined as `analysis_date - earliest_snapshot_date` (span to now, not span between observations). |
 | 9 | 🟡 Quadrant + low momentum_confidence | §5.7: Documented that quadrant reflects calculated signal; momentum_confidence indicates reliability. Both must be surfaced. |
+
+### v5 finalization (review 4 corrections)
+
+| # | Correction |
+|---|------------|
+| 1 | §4.7.1: "every eligible ticker" → "every ticker in the current 1125-security universe" (parity covers all, not just eligible). |
+| 2 | §6.2: Removed "and momentum" from risk_status definition (risk is flags + DQ, not momentum). |
+| 3 | §7.3: "1.27% of the multiplier" → "1.27 percentage points of multiplier per DQ point" (precise units). |
+
+**Status: APPROVED — final methodology specification. Implementation may proceed.**
+**Sequencing:** P1.5 → P1.3 → P1.4 → P1.1 → P1.2.
 
 ## 17. Files likely affected
 

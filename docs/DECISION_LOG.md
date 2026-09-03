@@ -405,8 +405,11 @@ Reviewer stated: "Once those points are corrected, I would be comfortable
 giving v4 the final methodology gate and moving to implementation."
 
 Spec: docs/P1_ARCHITECTURE_SPEC.md (v5)
-Approved by: PM (pending final external methodology gate)
-Status: Pending — awaiting final ChatGPT review of v5.
+Approved by: External reviewer (ChatGPT) + PM
+Status: **APPROVED — DEC-008 PASSED.** Three final textual corrections applied
+(parity wording, risk definition, confidence units). v5 is the final
+methodology specification. P1 implementation may proceed.
+Sequencing: P1.5 → P1.3 → P1.4 → P1.1 → P1.2.
 
 ## DEC-009
 Date: 2026-08-30
