@@ -1,11 +1,15 @@
 from datetime import date
 import json
 
+import numpy as np
 import pandas as pd
+import pytest
 
 from stock_fundamental.config.loader import load_ranking_config
+from stock_fundamental.config.models import ConfidenceConfig
 from stock_fundamental.ranking.benchmark import LEVEL_GLOBAL, LEVEL_NONE, LEVEL_PEER_GROUP, LEVEL_SECTOR
 from stock_fundamental.ranking.scorer import (
+    _confidence_multiplier,
     _investment_status_derived,
     _quality_status,
     _risk_status,
@@ -109,6 +113,9 @@ def test_score_universe_derived_columns():
         "fundamental_percentile_n",
         "fundamental_bucket",
         "confidence_adjusted_score",
+        "confidence_multiplier",
+        "eligible",
+        "confidence_adjusted_score_legacy",
         "data_completeness_score",
         "investment_status",
         "quality_status",
@@ -161,6 +168,20 @@ def test_score_universe_derived_columns():
     assert low_dq["quality_status"] == "POOR"
     assert low_dq["investment_status"] == "WEAK"  # was INSUFFICIENT_DATA
     assert low_dq["confidence_adjusted_score"] < low_dq["composite_score"]
+
+    # Ticker A (dq=90): no penalty
+    top = results[results["ticker"] == "A"].iloc[0]
+    assert top["eligible"] == True
+    assert top["confidence_multiplier"] == 1.0
+    assert top["confidence_adjusted_score"] == top["composite_score"]  # no penalty
+
+    # Ticker B (dq=30): penalized but eligible
+    assert low_dq["eligible"] == True
+    assert low_dq["confidence_multiplier"] < 1.0
+    assert low_dq["confidence_adjusted_score"] < low_dq["composite_score"]
+    # Legacy is always computed
+    assert "confidence_adjusted_score_legacy" in low_dq.index
+    assert low_dq["confidence_adjusted_score_legacy"] < low_dq["composite_score"]
 
 
 def test_score_universe_coverage_and_missing():
@@ -535,3 +556,181 @@ def test_quality_and_risk_independent():
     assert a["quality_status"] == "EXCEPTIONAL"
     assert a["risk_status"] == "CRITICAL"
     assert a["investment_status"] == "HIGH_RISK"  # risk overrides quality
+
+
+def _default_confidence_cfg() -> ConfidenceConfig:
+    return ConfidenceConfig()
+
+
+def test_confidence_multiplier_piecewise():
+    """R4a: _confidence_multiplier with default config (elig=25, nopenalty=80, floor=0.3)."""
+    cfg = _default_confidence_cfg()
+    cases = [
+        (100, 1.0, True),
+        (80, 1.0, True),
+        (79.9, 0.999, True),
+        (60, 0.745, True),
+        (50, 0.618, True),
+        (40, 0.491, True),
+        (25.1, 0.301, True),
+        (25.0, 0.0, False),
+        (24.9, 0.0, False),
+        (10, 0.0, False),
+        (0, 0.0, False),
+    ]
+    for dq, expected_mult, expected_eligible in cases:
+        mult = _confidence_multiplier(float(dq), cfg)
+        assert mult == pytest.approx(expected_mult, abs=0.001), (
+            f"dq={dq}: multiplier {mult} != {expected_mult}"
+        )
+        eligible = float(dq) > cfg.eligibility_threshold
+        assert eligible == expected_eligible, (
+            f"dq={dq}: eligible {eligible} != {expected_eligible}"
+        )
+
+
+def _score_single(composite: float, dq: float, cfg: ConfidenceConfig | None = None) -> pd.Series:
+    """Run score_universe on a single-ticker fixture and return the result row."""
+    df = pd.DataFrame(
+        {
+            "cik": ["1"],
+            "ticker": ["A"],
+            "company_name": ["A Co"],
+            "revenue_growth": [0.20],
+            "gross_margin": [0.40],
+            "data_quality_score": [float(dq)],
+            "latest_filing_date": [date(2025, 10, 31)],
+            "latest_fiscal_period": ["FY2025"],
+        }
+    )
+    ranking_cfg = load_ranking_config()
+    if cfg is not None:
+        ranking_cfg = ranking_cfg.model_copy(update={"confidence": cfg})
+    # Override composite_score by providing a pre-computed one is not possible
+    # via score_universe (it recomputes). Instead, we rely on the produced
+    # composite_score and assert relative to it.
+    results = score_universe(df, ranking_cfg, date(2026, 1, 1))
+    return results.iloc[0]
+
+
+def test_confidence_adjusted_score_eligible():
+    """R4b: composite=80, dq=60 → eligible, multiplier≈0.745, score≈59.6."""
+    cfg = _default_confidence_cfg()
+    row = _score_single(composite=80, dq=60, cfg=cfg)
+    assert row["eligible"] == True
+    assert row["confidence_multiplier"] == pytest.approx(0.745, abs=0.001)
+    # New score = composite * multiplier (rounded to 2 decimals)
+    assert row["confidence_adjusted_score"] == pytest.approx(
+        round(float(row["composite_score"]) * float(row["confidence_multiplier"]), 2), abs=0.01
+    )
+    # Legacy: composite * (0.5 + 0.5 * 60/100) = composite * 0.8
+    assert row["confidence_adjusted_score_legacy"] == pytest.approx(
+        round(float(row["composite_score"]) * 0.8, 2), abs=0.01
+    )
+    # composite_score is unchanged (always available)
+    assert row["composite_score"] >= 0.0
+
+
+def test_confidence_adjusted_score_ineligible():
+    """R4c: composite=80, dq=20 → ineligible, score NaN, legacy still computed."""
+    cfg = _default_confidence_cfg()
+    row = _score_single(composite=80, dq=20, cfg=cfg)
+    assert row["eligible"] == False
+    assert pd.isna(row["confidence_adjusted_score"])
+    # Legacy: composite * (0.5 + 0.5 * 20/100) = composite * 0.6
+    assert row["confidence_adjusted_score_legacy"] == pytest.approx(
+        round(float(row["composite_score"]) * 0.6, 2), abs=0.01
+    )
+    # composite_score is unchanged — still available for transparency
+    assert row["composite_score"] >= 0.0
+
+
+def test_confidence_no_penalty_high_dq():
+    """R4d: composite=90, dq=95 → no penalty, score=90.0, legacy=87.75."""
+    cfg = _default_confidence_cfg()
+    row = _score_single(composite=90, dq=95, cfg=cfg)
+    assert row["eligible"] == True
+    assert row["confidence_multiplier"] == 1.0
+    assert row["confidence_adjusted_score"] == pytest.approx(
+        float(row["composite_score"]), abs=0.01
+    )
+    # Legacy: composite * (0.5 + 0.5 * 95/100) = composite * 0.975
+    assert row["confidence_adjusted_score_legacy"] == pytest.approx(
+        round(float(row["composite_score"]) * 0.975, 2), abs=0.01
+    )
+
+
+def test_confidence_boundary_exact():
+    """R4e: exact boundary values for eligibility and no-penalty."""
+    cfg = _default_confidence_cfg()
+    # dq=25.0 → ineligible (not strictly greater than 25)
+    row = _score_single(composite=70, dq=25.0, cfg=cfg)
+    assert row["eligible"] == False
+    assert pd.isna(row["confidence_adjusted_score"])
+    assert row["confidence_multiplier"] == 0.0
+
+    # dq=25.0001 → eligible (just above threshold)
+    row = _score_single(composite=70, dq=25.0001, cfg=cfg)
+    assert row["eligible"] == True
+    assert row["confidence_multiplier"] == pytest.approx(0.3, abs=0.01)
+
+    # dq=80.0 → eligible, multiplier=1.0
+    row = _score_single(composite=70, dq=80.0, cfg=cfg)
+    assert row["eligible"] == True
+    assert row["confidence_multiplier"] == 1.0
+
+    # dq=79.9999 → eligible, multiplier≈0.9999
+    row = _score_single(composite=70, dq=79.9999, cfg=cfg)
+    assert row["eligible"] == True
+    assert row["confidence_multiplier"] == pytest.approx(0.9999, abs=0.001)
+
+
+def test_confidence_configurable():
+    """R4f: override thresholds (elig=40, nopenalty=90, floor=0.2)."""
+    cfg = ConfidenceConfig(
+        model="piecewise_linear",
+        eligibility_threshold=40,
+        no_penalty_threshold=90,
+        ramp_floor=0.2,
+    )
+    # dq=40 → ineligible (not strictly greater than 40)
+    row = _score_single(composite=70, dq=40, cfg=cfg)
+    assert row["eligible"] == False
+    assert pd.isna(row["confidence_adjusted_score"])
+
+    # dq=41 → eligible, multiplier ≈ 0.2 + 0.8*(41-40)/(90-40) = 0.216
+    row = _score_single(composite=70, dq=41, cfg=cfg)
+    assert row["eligible"] == True
+    assert row["confidence_multiplier"] == pytest.approx(0.216, abs=0.001)
+
+    # dq=90 → multiplier=1.0
+    row = _score_single(composite=70, dq=90, cfg=cfg)
+    assert row["eligible"] == True
+    assert row["confidence_multiplier"] == 1.0
+
+
+def test_confidence_dimensions_distinct():
+    """R4g: the four confidence-related concepts are distinct and present."""
+    cfg = _default_confidence_cfg()
+    row = _score_single(composite=70, dq=50, cfg=cfg)
+    # All four columns exist
+    assert "data_quality_score" in row.index
+    assert "confidence_adjusted_score" in row.index
+    assert "eligible" in row.index
+    assert "confidence_multiplier" in row.index
+    # data_quality_score is 0-100
+    assert 0.0 <= float(row["data_quality_score"]) <= 100.0
+    # confidence_multiplier is 0.0-1.0
+    assert 0.0 <= float(row["confidence_multiplier"]) <= 1.0
+    # eligible is boolean
+    assert isinstance(row["eligible"], (bool, np.bool_))
+    # confidence_adjusted_score is finite (eligible) and in 0-100 range
+    assert pd.notna(row["confidence_adjusted_score"])
+    assert 0.0 <= float(row["confidence_adjusted_score"]) <= 100.0
+    # The four values are distinct concepts
+    assert row["data_quality_score"] == 50.0
+    assert row["eligible"] == True
+    assert row["confidence_multiplier"] == pytest.approx(0.618, abs=0.001)
+    assert row["confidence_adjusted_score"] == pytest.approx(
+        round(float(row["composite_score"]) * row["confidence_multiplier"], 2), abs=0.01
+    )

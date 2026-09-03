@@ -9,7 +9,13 @@ import numpy as np
 import pandas as pd
 
 from ..config.loader import load_ranking_config
-from ..config.models import FlagSeverityConfig, QualityThresholds, RankingFullConfig, RiskThresholds
+from ..config.models import (
+    ConfidenceConfig,
+    FlagSeverityConfig,
+    QualityThresholds,
+    RankingFullConfig,
+    RiskThresholds,
+)
 from ..storage.duckdb import DuckDBManager
 from .benchmark import (
     LEVEL_GLOBAL,
@@ -152,6 +158,26 @@ def _fundamental_bucket(percentile: float) -> str:
     return "MID"
 
 
+def _confidence_multiplier(dq: float, cfg: ConfidenceConfig) -> float:
+    """Piecewise-linear confidence multiplier (Candidate B).
+
+    - dq <= eligibility_threshold: ineligible (return 0.0, caller sets NaN)
+    - dq >= no_penalty_threshold: 1.0 (no penalty)
+    - between: linear ramp from ramp_floor to 1.0
+    """
+    if cfg.model != "piecewise_linear":
+        raise NotImplementedError(
+            f"confidence model '{cfg.model}' is not implemented; "
+            "only 'piecewise_linear' is supported in P1.4"
+        )
+    if dq <= cfg.eligibility_threshold:
+        return 0.0
+    if dq >= cfg.no_penalty_threshold:
+        return 1.0
+    span = cfg.no_penalty_threshold - cfg.eligibility_threshold
+    return cfg.ramp_floor + (1.0 - cfg.ramp_floor) * (dq - cfg.eligibility_threshold) / span
+
+
 def score_universe(
     metrics: pd.DataFrame,
     ranking_cfg: RankingFullConfig,
@@ -237,7 +263,26 @@ def score_universe(
     df = attach_benchmark_metadata(df, "fundamental_percentile", LEVEL_GLOBAL, global_group, global_n)
 
     df["fundamental_bucket"] = df["fundamental_percentile"].apply(_fundamental_bucket)
-    df["confidence_adjusted_score"] = (df["composite_score"] * (0.5 + 0.5 * df["data_quality_score"] / 100.0)).round(2)
+    cfg = ranking_cfg.confidence
+    df["confidence_multiplier"] = df["data_quality_score"].apply(
+        lambda dq: _confidence_multiplier(float(dq) if pd.notna(dq) else 0.0, cfg)
+    )
+    df["eligible"] = df["data_quality_score"].apply(
+        lambda dq: pd.notna(dq) and float(dq) > cfg.eligibility_threshold
+    )
+    # Legacy formula (retained for one release for comparison)
+    df["confidence_adjusted_score_legacy"] = (
+        df["composite_score"] * (0.5 + 0.5 * df["data_quality_score"] / 100.0)
+    ).round(2)
+    # New piecewise formula
+    df["confidence_adjusted_score"] = df.apply(
+        lambda row: (
+            round(float(row["composite_score"]) * row["confidence_multiplier"], 2)
+            if row["eligible"]
+            else float("nan")
+        ),
+        axis=1,
+    )
     df["data_completeness_score"] = df["data_quality_score"]
 
     df = add_flag_columns(df, ranking_cfg)

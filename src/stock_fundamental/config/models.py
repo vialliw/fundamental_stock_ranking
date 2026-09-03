@@ -137,6 +137,15 @@ class RiskThresholds(BaseModel):
     insufficient_data_dq: float = 30
 
 
+class ConfidenceConfig(BaseModel):
+    model: Literal["piecewise_linear", "logistic", "linear_cutoff"] = "piecewise_linear"
+    eligibility_threshold: float = 25
+    no_penalty_threshold: float = 80
+    ramp_floor: float = 0.3
+    logistic_k: float = 0.04
+    logistic_midpoint: float = 50
+
+
 class FlagSeverityConfig(BaseModel):
     severity_weights: dict[str, int] = Field(
         default_factory=lambda: {"LOW": 1, "MEDIUM": 2, "HIGH": 4, "CRITICAL": 8}
@@ -159,6 +168,7 @@ class RankingFullConfig(RankingBaseConfig):
     inverse_factors: list[str] = Field(default_factory=list)
     quality_thresholds: QualityThresholds = Field(default_factory=QualityThresholds)
     flags: FlagSeverityConfig = Field(default_factory=FlagSeverityConfig)
+    confidence: ConfidenceConfig = Field(default_factory=ConfidenceConfig)
 
     @field_validator("groups")
     @classmethod

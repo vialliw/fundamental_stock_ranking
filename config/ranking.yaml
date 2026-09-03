@@ -71,6 +71,15 @@ ranking:
     weak_composite: 40
     weak_dq: 40
 
+  confidence:
+    model: piecewise_linear  # piecewise_linear | logistic | linear_cutoff
+    eligibility_threshold: 25        # dq <= 25 → ineligible
+    no_penalty_threshold: 80         # dq >= 80 → multiplier 1.0
+    ramp_floor: 0.3                  # multiplier at dq just above threshold
+    # logistic parameters (used if model: logistic — NOT implemented in P1.4):
+    logistic_k: 0.04
+    logistic_midpoint: 50
+
   flags:
     severity_weights:
       LOW: 1
