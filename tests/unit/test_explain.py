@@ -17,6 +17,8 @@ def test_why_good_and_bad():
             "best_in_peer_group": [True],
             "best_in_industry": [False],
             "fundamental_bucket": ["TOP 5%"],
+            "risk_status": ["HIGH_RISK"],
+            "quality_status": ["AVERAGE"],
         }
     )
     result = add_explanation_columns(df, cfg)
@@ -26,3 +28,4 @@ def test_why_good_and_bad():
     assert "Best in peer group" in result.iloc[0]["why_good"]
     assert "Negative free cash flow" in result.iloc[0]["why_bad"]
     assert "Weak Profitability" in result.iloc[0]["why_bad"] or "profitability" in result.iloc[0]["why_bad"].lower()
+    assert "Risk status: HIGH_RISK" in result.iloc[0]["why_bad"]

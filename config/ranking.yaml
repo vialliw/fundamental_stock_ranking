@@ -57,3 +57,36 @@ ranking:
     - debt_to_equity
     - net_debt_to_ebitda
     - net_debt
+
+  quality_thresholds:
+    insufficient_data_dq: 30
+    exceptional_composite: 80
+    exceptional_dq: 80
+    excellent_composite: 70
+    excellent_dq: 70
+    good_composite: 60
+    good_dq: 60
+    average_composite: 50
+    average_dq: 50
+    weak_composite: 40
+    weak_dq: 40
+
+  flags:
+    severity_weights:
+      LOW: 1
+      MEDIUM: 2
+      HIGH: 4
+      CRITICAL: 8
+    red_flag_severity:
+      NEGATIVE_EQUITY: CRITICAL
+      COLLAPSING_REVENUE: HIGH
+      HIGH_LEVERAGE: HIGH
+      NEGATIVE_FCF: HIGH
+      DILUTION: MEDIUM
+      LOW_DATA_CONFIDENCE: LOW
+    risk_thresholds:
+      critical_score: 8
+      critical_any_critical: true
+      high_risk_score: 4
+      caution_score: 2
+      insufficient_data_dq: 30

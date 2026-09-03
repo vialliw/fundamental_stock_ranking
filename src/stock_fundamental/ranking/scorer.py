@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 from datetime import date
 from typing import Any
@@ -8,7 +9,7 @@ import numpy as np
 import pandas as pd
 
 from ..config.loader import load_ranking_config
-from ..config.models import RankingFullConfig
+from ..config.models import FlagSeverityConfig, QualityThresholds, RankingFullConfig, RiskThresholds
 from ..storage.duckdb import DuckDBManager
 from .benchmark import (
     LEVEL_GLOBAL,
@@ -38,6 +39,8 @@ def _percentile(s: pd.Series) -> pd.Series:
     return s.rank(pct=True) * 100.0
 
 
+# DEPRECATED: replaced by _quality_status + _risk_status in P1.3.
+# Retained for reference. Do not call — use the new functions above.
 def _investment_status(row: pd.Series) -> str:
     dq = row["data_quality_score"]
     if pd.isna(dq) or dq < 40:
@@ -59,6 +62,74 @@ def _investment_status(row: pd.Series) -> str:
     if row["composite_score"] >= 60 and dq >= 60:
         return "WATCH"
     return "WEAK"
+
+
+def _quality_status(row: pd.Series, cfg: QualityThresholds) -> str:
+    dq = row.get("data_quality_score")
+    composite = row.get("composite_score")
+    if pd.isna(dq) or pd.isna(composite) or float(dq) < cfg.insufficient_data_dq:
+        return "INSUFFICIENT_DATA"
+    if float(composite) >= cfg.exceptional_composite and float(dq) >= cfg.exceptional_dq:
+        return "EXCEPTIONAL"
+    if float(composite) >= cfg.excellent_composite and float(dq) >= cfg.excellent_dq:
+        return "EXCELLENT"
+    if float(composite) >= cfg.good_composite and float(dq) >= cfg.good_dq:
+        return "GOOD"
+    if float(composite) >= cfg.average_composite and float(dq) >= cfg.average_dq:
+        return "AVERAGE"
+    if float(composite) >= cfg.weak_composite and float(dq) >= cfg.weak_dq:
+        return "WEAK"
+    return "POOR"
+
+
+def _risk_status(row: pd.Series, cfg: RiskThresholds, flag_cfg: FlagSeverityConfig) -> str:
+    risk_score = row.get("risk_score", 0)
+    if pd.isna(risk_score):
+        risk_score = 0
+    risk_score = float(risk_score)
+
+    # Check for any CRITICAL flag (per spec §6.4)
+    has_critical = False
+    details = row.get("red_flag_details", [])
+    if isinstance(details, str):
+        try:
+            details = json.loads(details)
+        except (json.JSONDecodeError, TypeError):
+            details = []
+    for d in details:
+        sev = d.get("severity", "")
+        if sev == "CRITICAL":
+            has_critical = True
+            break
+
+    dq = row.get("data_quality_score")
+    if pd.isna(dq):
+        dq = 0
+    dq = float(dq)
+
+    if (cfg.critical_any_critical and has_critical) or risk_score >= cfg.critical_score:
+        return "CRITICAL"
+    if risk_score >= cfg.high_risk_score:
+        return "HIGH_RISK"
+    if risk_score >= cfg.caution_score:
+        return "CAUTION"
+    if dq < cfg.insufficient_data_dq:
+        return "INSUFFICIENT_DATA"
+    return "NORMAL"
+
+
+def _investment_status_derived(quality: str, risk: str) -> str:
+    if quality == "INSUFFICIENT_DATA":
+        return "INSUFFICIENT_DATA"
+    if risk in ("HIGH_RISK", "CRITICAL"):
+        return "HIGH_RISK"
+    if quality in ("EXCEPTIONAL",):
+        return "EXCEPTIONAL"
+    if quality in ("GOOD", "EXCELLENT"):
+        return "GOOD"
+    if quality in ("WEAK", "POOR"):
+        return "WEAK"
+    return "WATCH"
 
 
 def _fundamental_bucket(percentile: float) -> str:
@@ -169,8 +240,18 @@ def score_universe(
     df["confidence_adjusted_score"] = (df["composite_score"] * (0.5 + 0.5 * df["data_quality_score"] / 100.0)).round(2)
     df["data_completeness_score"] = df["data_quality_score"]
 
-    df = add_flag_columns(df)
-    df["investment_status"] = df.apply(_investment_status, axis=1)
+    df = add_flag_columns(df, ranking_cfg)
+    df["quality_status"] = df.apply(
+        lambda row: _quality_status(row, ranking_cfg.quality_thresholds), axis=1
+    )
+    df["risk_status"] = df.apply(
+        lambda row: _risk_status(row, ranking_cfg.flags.risk_thresholds, ranking_cfg.flags),
+        axis=1,
+    )
+    df["investment_status"] = df.apply(
+        lambda row: _investment_status_derived(row["quality_status"], row["risk_status"]),
+        axis=1,
+    )
     df = add_explanation_columns(df, ranking_cfg)
 
     df = add_peer_metrics(df)

@@ -1,10 +1,16 @@
 from datetime import date
+import json
 
 import pandas as pd
 
 from stock_fundamental.config.loader import load_ranking_config
 from stock_fundamental.ranking.benchmark import LEVEL_GLOBAL, LEVEL_NONE, LEVEL_PEER_GROUP, LEVEL_SECTOR
-from stock_fundamental.ranking.scorer import score_universe
+from stock_fundamental.ranking.scorer import (
+    _investment_status_derived,
+    _quality_status,
+    _risk_status,
+    score_universe,
+)
 
 
 def test_score_universe_basic():
@@ -105,6 +111,10 @@ def test_score_universe_derived_columns():
         "confidence_adjusted_score",
         "data_completeness_score",
         "investment_status",
+        "quality_status",
+        "risk_status",
+        "risk_score",
+        "red_flag_details",
         "red_flags",
         "positive_flags",
         "red_flag_count",
@@ -133,7 +143,10 @@ def test_score_universe_derived_columns():
     top = results.iloc[0]
     assert top["fundamental_percentile"] == 100.0
     assert top["fundamental_bucket"] == "TOP 1%"
-    assert top["investment_status"] == "GOOD"
+    # composite=77.5 (< 80) so quality_status=EXCELLENT, not EXCEPTIONAL.
+    assert top["quality_status"] == "EXCELLENT"
+    assert top["risk_status"] == "NORMAL"
+    assert top["investment_status"] == "GOOD"  # EXCELLENT + NORMAL → GOOD (unchanged)
     # Group too small (3 < 5) so best_in_* is False even for rank 1.
     assert top["best_in_peer_group"] == False
     assert top["best_in_industry"] == False
@@ -143,7 +156,10 @@ def test_score_universe_derived_columns():
     assert top["peer_group_rank_level"] == LEVEL_PEER_GROUP
 
     low_dq = results[results["ticker"] == "B"].iloc[0]
-    assert low_dq["investment_status"] == "INSUFFICIENT_DATA"
+    # dq=30 is not < insufficient_data_dq (30), so quality_status=POOR (not
+    # INSUFFICIENT_DATA). investment_status derived: POOR + NORMAL → WEAK.
+    assert low_dq["quality_status"] == "POOR"
+    assert low_dq["investment_status"] == "WEAK"  # was INSUFFICIENT_DATA
     assert low_dq["confidence_adjusted_score"] < low_dq["composite_score"]
 
 
@@ -402,3 +418,120 @@ def test_rank_meaningful_all_three_levels():
     assert (out["sector_rank_meaningful"] == True).all()
     assert (out["industry_rank_meaningful"] == False).all()
     assert (out["peer_group_rank_meaningful"] == False).all()
+
+
+def test_quality_status_thresholds():
+    """quality_status has 7 levels; DQ is checked first (INSUFFICIENT_DATA)."""
+    cfg = load_ranking_config()
+    qt = cfg.quality_thresholds
+    cases = [
+        (85, 85, "EXCEPTIONAL"),
+        (75, 75, "EXCELLENT"),
+        (65, 65, "GOOD"),
+        (55, 55, "AVERAGE"),
+        (45, 45, "WEAK"),
+        (35, 35, "POOR"),
+        (85, 20, "INSUFFICIENT_DATA"),  # DQ checked first
+        (85, 55, "AVERAGE"),  # DQ limits quality (55 < good_dq=60 → AVERAGE)
+    ]
+    for composite, dq, expected in cases:
+        row = pd.Series({"composite_score": composite, "data_quality_score": dq})
+        assert _quality_status(row, qt) == expected, (
+            f"(composite={composite}, dq={dq}) -> expected {expected}"
+        )
+
+
+def test_risk_status_precedence():
+    """risk_status has 5 levels; INSUFFICIENT_DATA is the fallback after risk flags."""
+    cfg = load_ranking_config()
+    rt = cfg.flags.risk_thresholds
+    fc = cfg.flags
+    crit_details = [{"code": "NEGATIVE_EQUITY", "severity": "CRITICAL"}]
+    no_details: list = []
+
+    cases = [
+        (8, crit_details, 70, "CRITICAL"),  # has CRITICAL flag
+        (8, no_details, 70, "CRITICAL"),  # score >= 8
+        (4, no_details, 70, "HIGH_RISK"),
+        (2, no_details, 70, "CAUTION"),
+        (0, no_details, 20, "INSUFFICIENT_DATA"),  # no flags, poor DQ
+        (0, no_details, 70, "NORMAL"),
+        (8, crit_details, 20, "CRITICAL"),  # risk visible despite low DQ
+    ]
+    for score, details, dq, expected in cases:
+        row = pd.Series({
+            "risk_score": score,
+            "red_flag_details": json.dumps(details) if details else "[]",
+            "data_quality_score": dq,
+        })
+        assert _risk_status(row, rt, fc) == expected, (
+            f"(score={score}, details={details}, dq={dq}) -> expected {expected}"
+        )
+
+
+def test_investment_status_derived():
+    """investment_status is derived from quality_status + risk_status per spec §6.6."""
+    cases = [
+        ("EXCEPTIONAL", "NORMAL", "EXCEPTIONAL"),
+        ("GOOD", "NORMAL", "GOOD"),
+        ("EXCELLENT", "NORMAL", "GOOD"),
+        ("AVERAGE", "NORMAL", "WATCH"),
+        ("EXCEPTIONAL", "HIGH_RISK", "HIGH_RISK"),
+        ("GOOD", "CRITICAL", "HIGH_RISK"),
+        ("WEAK", "NORMAL", "WEAK"),
+        ("POOR", "NORMAL", "WEAK"),
+        ("INSUFFICIENT_DATA", "NORMAL", "INSUFFICIENT_DATA"),
+        ("INSUFFICIENT_DATA", "CRITICAL", "INSUFFICIENT_DATA"),
+    ]
+    for quality, risk, expected in cases:
+        assert _investment_status_derived(quality, risk) == expected, (
+            f"(quality={quality}, risk={risk}) -> expected {expected}"
+        )
+
+
+def test_quality_and_risk_independent():
+    """A company can be high-quality AND high-risk (composite>=80, dq=85, NEGATIVE_EQUITY)."""
+    # Provide all factors so A reaches composite >= 80 (EXCEPTIONAL threshold).
+    # Inverse factors (debt_to_equity, net_debt_to_ebitda, net_debt,
+    # share_dilution) get LOW values for A so the inverted score is high.
+    df = pd.DataFrame(
+        {
+            "cik": ["1", "2"],
+            "ticker": ["A", "B"],
+            "company_name": ["A Co", "B Co"],
+            "revenue_growth": [0.30, 0.10],
+            "revenue_cagr": [0.25, 0.05],
+            "eps_growth": [0.20, 0.05],
+            "fcf_growth": [0.20, 0.05],
+            "gross_margin": [0.50, 0.30],
+            "operating_margin": [0.30, 0.10],
+            "net_margin": [0.20, 0.05],
+            "roe": [0.25, 0.10],
+            "roa": [0.15, 0.05],
+            "roic": [0.20, 0.10],
+            "fcf_margin": [0.15, 0.05],
+            "ocf_to_net_income": [1.2, 0.8],
+            "current_ratio": [2.0, 1.0],
+            "debt_to_equity": [0.2, 1.5],
+            "net_debt_to_ebitda": [0.5, 3.0],
+            "net_debt": [0.0, 100.0],
+            "share_dilution": [-0.05, 0.10],
+            "revenue_growth_consistency": [0.9, 0.5],
+            "operating_margin_stability": [0.9, 0.5],
+            "fcf_consistency": [0.9, 0.5],
+            "equity": [-5e6, 1e6],
+            "data_quality_score": [85.0, 85.0],
+            "sector": ["Tech", "Tech"],
+            "industry": ["Software", "Software"],
+            "peer_group": ["Application Software", "Application Software"],
+            "latest_filing_date": [date(2025, 10, 31)] * 2,
+            "latest_fiscal_period": ["FY2025"] * 2,
+        }
+    )
+    cfg = load_ranking_config()
+    results = score_universe(df, cfg, date(2026, 9, 3))
+    a = results[results["ticker"] == "A"].iloc[0]
+    assert a["composite_score"] >= 80
+    assert a["quality_status"] == "EXCEPTIONAL"
+    assert a["risk_status"] == "CRITICAL"
+    assert a["investment_status"] == "HIGH_RISK"  # risk overrides quality

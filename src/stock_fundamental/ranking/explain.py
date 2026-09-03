@@ -73,9 +73,12 @@ def _bad_lines(row: pd.Series, ranking_cfg: RankingFullConfig) -> list[str]:
     if pd.notna(dq) and float(dq) < 50:
         lines.append(f"Low data quality ({float(dq):.0f})")
 
-    status = row.get("investment_status")
-    if status in {"HIGH_RISK", "WEAK"}:
-        lines.append(f"Investment status: {status}")
+    risk = row.get("risk_status")
+    if risk in {"CRITICAL", "HIGH_RISK", "CAUTION"}:
+        lines.append(f"Risk status: {risk}")
+    quality = row.get("quality_status")
+    if quality in {"WEAK", "POOR"}:
+        lines.append(f"Quality status: {quality}")
 
     return lines[:_MAX_BULLETS]
 

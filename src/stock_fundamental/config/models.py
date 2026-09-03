@@ -115,9 +115,50 @@ class GroupConfig(BaseModel):
         return round(v, 4)
 
 
+class QualityThresholds(BaseModel):
+    insufficient_data_dq: float = 30
+    exceptional_composite: float = 80
+    exceptional_dq: float = 80
+    excellent_composite: float = 70
+    excellent_dq: float = 70
+    good_composite: float = 60
+    good_dq: float = 60
+    average_composite: float = 50
+    average_dq: float = 50
+    weak_composite: float = 40
+    weak_dq: float = 40
+
+
+class RiskThresholds(BaseModel):
+    critical_score: int = 8
+    critical_any_critical: bool = True
+    high_risk_score: int = 4
+    caution_score: int = 2
+    insufficient_data_dq: float = 30
+
+
+class FlagSeverityConfig(BaseModel):
+    severity_weights: dict[str, int] = Field(
+        default_factory=lambda: {"LOW": 1, "MEDIUM": 2, "HIGH": 4, "CRITICAL": 8}
+    )
+    red_flag_severity: dict[str, str] = Field(
+        default_factory=lambda: {
+            "NEGATIVE_EQUITY": "CRITICAL",
+            "COLLAPSING_REVENUE": "HIGH",
+            "HIGH_LEVERAGE": "HIGH",
+            "NEGATIVE_FCF": "HIGH",
+            "DILUTION": "MEDIUM",
+            "LOW_DATA_CONFIDENCE": "LOW",
+        }
+    )
+    risk_thresholds: RiskThresholds = Field(default_factory=RiskThresholds)
+
+
 class RankingFullConfig(RankingBaseConfig):
     groups: dict[str, GroupConfig]
     inverse_factors: list[str] = Field(default_factory=list)
+    quality_thresholds: QualityThresholds = Field(default_factory=QualityThresholds)
+    flags: FlagSeverityConfig = Field(default_factory=FlagSeverityConfig)
 
     @field_validator("groups")
     @classmethod
