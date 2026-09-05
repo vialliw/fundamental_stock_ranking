@@ -5,6 +5,7 @@ ranking:
   missing_factor_policy: "neutral"
   normalization: "cross_sectional_percentile"
   min_meaningful_group_size: 5
+  methodology_version: "P1.0"
 
   groups:
     growth:
@@ -99,3 +100,8 @@ ranking:
       high_risk_score: 4
       caution_score: 2
       insufficient_data_dq: 30
+
+  momentum:
+    trajectory_anchors: [1Q, 2Q, 1Y, 1Y+1Q, 1Y+2Q, 2Y, 3Y]
+    max_history_years: 3
+    min_history_snapshots: 2

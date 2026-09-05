@@ -45,6 +45,68 @@ def _percentile(s: pd.Series) -> pd.Series:
     return s.rank(pct=True) * 100.0
 
 
+def percentile_from_reference(reference_values: np.ndarray, x: float) -> float:
+    """Map a value to a percentile using a frozen reference distribution.
+
+    Uses /N denominator to match pandas.rank(pct=True, method="average")
+    for in-range values. Out-of-range values use deterministic fallback
+    (NOT parity-guaranteed).
+
+    Args:
+        reference_values: sorted array of current-universe winsorized values
+        x: historical factor value (already clipped to frozen bounds)
+
+    Returns:
+        Percentile (0-100), or NaN if x is NaN.
+    """
+    if pd.isna(x):
+        return float("nan")
+    clean = reference_values[~np.isnan(reference_values)]
+    N = len(clean)
+    if N == 0:
+        return float("nan")
+    n_less = int(np.sum(clean < x))
+    n_equal = int(np.sum(clean == x))
+    average_rank = n_less + (n_equal + 1) / 2
+    percentile = average_rank / N * 100
+    # Out-of-range deterministic fallback (not parity-guaranteed)
+    if x < clean.min():
+        percentile = 0.5 / N * 100
+    elif x > clean.max():
+        percentile = (N + 0.5) / N * 100
+    return float(np.clip(percentile, 0, 100))
+
+
+def compute_frozen_reference(
+    df: pd.DataFrame,
+    ranking_cfg: RankingFullConfig,
+) -> dict[str, dict]:
+    """Compute frozen winsorization bounds and reference arrays from current universe.
+
+    Returns:
+        {factor_name: {"lower": float, "upper": float, "reference": np.ndarray}}
+    """
+    all_factors = ranking_cfg.all_factor_names()
+    present_factors = [f for f in all_factors if f in df.columns]
+    ref: dict[str, dict] = {}
+    for f in present_factors:
+        if not pd.api.types.is_numeric_dtype(df[f]):
+            continue
+        values = pd.to_numeric(df[f], errors="coerce")
+        clean = values.replace([np.inf, -np.inf], np.nan).dropna()
+        if clean.empty:
+            continue
+        lower = clean.quantile(ranking_cfg.winsorize_percentiles.lower, interpolation="lower")
+        upper = clean.quantile(ranking_cfg.winsorize_percentiles.upper, interpolation="higher")
+        winsorized = clean.clip(lower, upper)
+        ref[f] = {
+            "lower": float(lower),
+            "upper": float(upper),
+            "reference": np.sort(winsorized.values),
+        }
+    return ref
+
+
 # DEPRECATED: replaced by _quality_status + _risk_status in P1.3.
 # Retained for reference. Do not call — use the new functions above.
 def _investment_status(row: pd.Series) -> str:
@@ -255,6 +317,7 @@ def score_universe(
     # Rank and derived columns
     df["rank"] = df["composite_score"].rank(method="min", ascending=False).astype(int)
     df["analysis_date"] = pd.to_datetime(analysis_date)
+    df["methodology_version"] = ranking_cfg.methodology_version
 
     n = len(df)
     df["fundamental_percentile"] = ((n - df["rank"]) / max(1, n - 1) * 100.0).round(2)

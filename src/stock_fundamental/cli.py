@@ -40,7 +40,8 @@ from .ingestion.raw_store import RawStore
 from .logging_config import setup_logging
 from .ranking.momentum import add_momentum
 from .ranking.quadrant import add_quadrant_columns
-from .ranking.scorer import score_universe, store_ranking
+from .ranking.scorer import compute_frozen_reference, score_universe, store_ranking
+from .ranking.historical import reconstruct_historical_scores
 from .reporting.export import RankingExporter
 from .storage.duckdb import DuckDBManager
 
@@ -332,6 +333,44 @@ def _cmd_ingest_bulk(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_historical(args: argparse.Namespace) -> int:
+    """P1.1: reconstruct historical composite scores and store them.
+
+    Generates current + 7 historical anchor snapshots relative to the
+    supplied --date (default: today), freezes the reference distribution
+    from that date's universe, and stores all 8 snapshots in the
+    historical_scores table.
+    """
+    app = load_app_config()
+    ranking_cfg = load_ranking_config()
+    db = DuckDBManager(app.storage.database)
+    analysis_date = datetime.strptime(args.date, "%Y-%m-%d").date() if args.date else date.today()
+
+    # Freeze the reference distribution from the current universe (R2)
+    metrics = MetricsEngine(db, app_config=app, analysis_date=analysis_date).calculate()
+    if metrics.empty:
+        print("historical: no metrics available for reference date; run metrics first")
+        db.close()
+        return 1
+    frozen_ref = compute_frozen_reference(metrics, ranking_cfg)
+
+    historical = reconstruct_historical_scores(
+        db, analysis_date, ranking_cfg, app, frozen_ref
+    )
+    if historical.empty:
+        print(f"historical: no historical scores produced for {analysis_date}")
+        db.close()
+        return 1
+
+    db.store_historical_scores(historical)
+    db.close()
+    print(
+        f"historical: {len(historical)} rows across "
+        f"{historical['snapshot_date'].nunique()} snapshots stored for {analysis_date}"
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="stock_fundamental", description="SEC fundamental data ranking CLI")
     sub = parser.add_subparsers(dest="command", help="Command to run")
@@ -360,6 +399,9 @@ def build_parser() -> argparse.ArgumentParser:
     ingest_bulk.add_argument("--year", type=int, required=True)
     ingest_bulk.add_argument("--quarter", type=int, required=True)
 
+    historical = sub.add_parser("historical", help="Reconstruct historical composite scores (P1.1)")
+    historical.add_argument("--date", type=str, default=None, help="Analysis date as YYYY-MM-DD (default: today)")
+
     return parser
 
 
@@ -383,6 +425,7 @@ def main(argv: list[str] | None = None) -> int:
         "export": _cmd_export,
         "validate": _cmd_validate,
         "pipeline": _cmd_pipeline,
+        "historical": _cmd_historical,
     }
     try:
         return handlers[args.command](args)

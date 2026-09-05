@@ -218,6 +218,32 @@ class DuckDBManager:
         self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS primary_source_accn TEXT")
         self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS primary_source_form TEXT")
         self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS primary_source_filing_date DATE")
+        # P1.1: methodology version on ranking_results (stored via store_ranking)
+        self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS methodology_version TEXT")
+
+        # P1.1: historical factor scores (historical reconstruction engine)
+        self._con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS historical_scores (
+                ticker TEXT,
+                snapshot_date DATE,
+                methodology_version TEXT,
+                composite_score DOUBLE,
+                growth_score DOUBLE,
+                profitability_score DOUBLE,
+                cash_generation_score DOUBLE,
+                balance_sheet_score DOUBLE,
+                shareholder_quality_score DOUBLE,
+                stability_score DOUBLE,
+                data_quality_score DOUBLE,
+                snapshot_observation_count INTEGER
+            )
+            """
+        )
+        self._con.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_historical_scores_unique "
+            "ON historical_scores (ticker, snapshot_date, methodology_version)"
+        )
 
         self._con.execute(
             """
@@ -325,6 +351,48 @@ class DuckDBManager:
 
     def query_df(self, sql: str, params: list[Any] | None = None) -> pd.DataFrame:
         return self._con.execute(sql, params or []).fetchdf()
+
+    def store_historical_scores(self, historical: pd.DataFrame) -> None:
+        """Persist historical reconstruction results into historical_scores.
+
+        Uses an explicit column list (NOT SELECT *) to prevent silent column
+        mismatches if DataFrame ordering changes. Clears existing rows for the
+        snapshot dates being inserted to keep (ticker, snapshot_date,
+        methodology_version) unique.
+        """
+        if historical.empty:
+            return
+        df = historical.copy()
+        if "snapshot_date" in df.columns:
+            df["snapshot_date"] = pd.to_datetime(df["snapshot_date"], errors="coerce").dt.date
+
+        # Clear existing rows for the snapshot dates being inserted
+        dates = df["snapshot_date"].unique().tolist()
+        placeholders = ", ".join(["?"] * len(dates))
+        self._con.execute(
+            f"DELETE FROM historical_scores WHERE snapshot_date IN ({placeholders})",
+            [str(d) for d in dates],
+        )
+        self._con.register("historical_df", df)
+        self._con.execute(
+            """
+            INSERT INTO historical_scores (
+                ticker, snapshot_date, methodology_version,
+                composite_score, growth_score, profitability_score,
+                cash_generation_score, balance_sheet_score,
+                shareholder_quality_score, stability_score,
+                data_quality_score, snapshot_observation_count
+            )
+            SELECT
+                ticker, snapshot_date, methodology_version,
+                composite_score, growth_score, profitability_score,
+                cash_generation_score, balance_sheet_score,
+                shareholder_quality_score, stability_score,
+                data_quality_score, snapshot_observation_count
+            FROM historical_df
+            """
+        )
+        self._con.unregister("historical_df")
 
     def prune_old_data(self, min_fy: int, keep_analysis_dates: int = 7) -> None:
         """Delete facts, metrics, rankings, and logs older than the configured lookback."""

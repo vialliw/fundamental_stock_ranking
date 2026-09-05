@@ -64,6 +64,7 @@ class RankingBaseConfig(BaseModel):
     missing_factor_policy: Literal["neutral", "exclude_factor", "penalize", "strict"] = "neutral"
     normalization: str = "cross_sectional_percentile"
     min_meaningful_group_size: int = 5
+    methodology_version: str = "P0.x"
 
 
 class LLMPackConfig(BaseModel):
@@ -163,12 +164,21 @@ class FlagSeverityConfig(BaseModel):
     risk_thresholds: RiskThresholds = Field(default_factory=RiskThresholds)
 
 
+class MomentumConfig(BaseModel):
+    trajectory_anchors: list[str] = Field(
+        default_factory=lambda: ["1Q", "2Q", "1Y", "1Y+1Q", "1Y+2Q", "2Y", "3Y"]
+    )
+    max_history_years: int = 3
+    min_history_snapshots: int = 2
+
+
 class RankingFullConfig(RankingBaseConfig):
     groups: dict[str, GroupConfig]
     inverse_factors: list[str] = Field(default_factory=list)
     quality_thresholds: QualityThresholds = Field(default_factory=QualityThresholds)
     flags: FlagSeverityConfig = Field(default_factory=FlagSeverityConfig)
     confidence: ConfidenceConfig = Field(default_factory=ConfidenceConfig)
+    momentum: MomentumConfig = Field(default_factory=MomentumConfig)
 
     @field_validator("groups")
     @classmethod
