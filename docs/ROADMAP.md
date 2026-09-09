@@ -26,12 +26,13 @@ position.
 
 ## P1 — Ranking intelligence (can we trust the investment score?)
 
-| ID | Milestone | Status | Notes |
-|----|-----------|--------|-------|
-| P1.1 | Historical factor scores | Pending | Gated: PM spec + external review before implementation |
-| P1.2 | Fundamental momentum | Pending | Gated: spec must settle look-ahead/survivorship/restatements |
-| P1.3 | Quality vs risk | Pending | |
-| P1.4 | Confidence model | Pending | Must incorporate benchmark reliability (see DESIGN_DEBT.md) |
+| ID | Milestone | Status | Commit | Notes |
+|----|-----------|--------|--------|-------|
+| P1.1 | Historical factor scores | PASS | `e243a07` | 8 snapshots, 8805 rows, full-universe parity 0.00e+00; 145/145 tests |
+| P1.2 | Fundamental momentum, slope, quadrant, confidence | In progress (QA) | `c5e9453` | 181 passed + 15 historical integration; 1125 tickers; 0 NaN momentum; pending external QA |
+| P1.3 | Quality vs risk separation | PASS | `6ad627e` | 123/123 tests |
+| P1.4 | Confidence model | PASS | `664a826` | 130/130 tests; piecewise-linear model |
+| P1.5 | Meaningful leader fields | PASS | `14fc00c` | 113/113 tests |
 
 ## P2 — Explainability / screening
 

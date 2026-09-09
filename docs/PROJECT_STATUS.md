@@ -4,11 +4,11 @@ Short-form status. The PM updates this after each accepted milestone.
 
 **Project:** Fundamental Stock Ranking
 **Repo:** `vialliw/fundamental_stock_ranking` (branch `master`)
-**Last accepted commit:** `2c814cf` — P0.6: stability regression tests (CLOSED)
-**Last QA result:** PASS (P0.6 — 4 tests, 107 total, no production code changed)
-**Current milestone:** P0 milestone COMPLETE (P0.1-P0.6 all closed). P1 is NEXT but GATED.
-**Current blocking issues:** None (P1 requires PM architecture spec + external review)
-**Active task spec:** None — P1 architecture spec to be drafted by PM
+**Last accepted commit:** `c5e9453` — P1.2: implement fundamental momentum, slope, quadrant, confidence
+**Last QA result:** PASS (P1.2 — 181 passed + 15 historical integration; 1125 tickers; 0 NaN momentum)
+**Current milestone:** P1 implementation IN PROGRESS (P1.1–P1.5 complete; P1.2 implemented pending external QA)
+**Current blocking issues:** None
+**Active task spec:** None — all P1 sub-tasks implemented
 
 ## Completed
 - P0.1 Security identity — PASS (`b292685`)
@@ -18,24 +18,32 @@ Short-form status. The PM updates this after each accepted milestone.
 - P0.5 Final data-quality validation — PASS (`5fde20c`)
 - P0.6 Stability fixes regression tests — PASS (`2c814cf`)
 - **P0 milestone COMPLETE** — 107 tests; 1125 tickers; 5-layer validation all PASS; P0 exit criteria met
+- P1 architecture spec v5 — APPROVED (`9f3f8b4`, DEC-008 PASSED)
+- P1.5 Meaningful leader fields — PASS (`14fc00c`) — 113/113 tests
+- P1.3 Quality/risk separation — PASS (`6ad627e`) — 123/123 tests
+- P1.4 Confidence model — PASS (`664a826`) — 130/130 tests
+- P1.1 Historical reconstruction engine — PASS (`e243a07`) — 145/145 tests; full-universe parity 0.00e+00 deviation
+- P1.2 Fundamental momentum, slope, quadrant, confidence — IMPLEMENTED (`c5e9453`) — 181 passed + 15 historical integration; 1125 tickers; 0 NaN momentum; 4.56s runtime
 
 ## Current
-- None (P0 complete)
+- P1.2 external QA review (pending)
 
 ## Next
-- P1 architecture spec (PM draft + external review, gated by DEC-008)
-- (P1 is gated; see ROADMAP.md)
+- P1.2 external QA review and approval
+- P2 design (explainability / screening)
 
 ## Known design debt (see DESIGN_DEBT.md)
 1. Small peer-group sample sizes (median peer n=15, industry n=17; min n=1).
 2. Benchmark reliability not yet adjusted (must precede P2 screening).
 3. Classification coverage incomplete (peer 48.5%, industry 60.2%).
-4. Fundamental momentum not implemented (P1.2).
+4. ~~Fundamental momentum not implemented (P1.2).~~ RESOLVED — P1.2 implemented (`c5e9453`).
+5. `historical_scores` does not store `analysis_date` / `trajectory_id` (P2 design debt, see P1.2 spec).
 
 ## Test baseline
-- `pytest tests/unit -v` → 70 passed (as of P0.3)
-- Full `rank` → 1,126 companies; securities/classification/benchmark reports
+- `pytest tests/unit -q` → 181 passed, 3 deselected (slow integration) as of P1.2
+- Full `rank` → 1,125 companies; securities/classification/benchmark reports
   all PASS; silent fallbacks = 0
+- Historical integration → 15 passed (1:45:48); full-universe parity 0.00e+00
 
 ## Local-only / untracked
 - `config/universe_test.yaml`, `verf1.py`, `populate_companies.py`,
