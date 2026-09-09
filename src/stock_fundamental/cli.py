@@ -127,6 +127,24 @@ def _cmd_rank(args: argparse.Namespace) -> int:
         db.close()
         return 1
     results = score_universe(metrics, ranking_cfg, analysis_date)
+
+    # P1.2: read historical_scores for momentum, filtered by methodology_version
+    # AND the eight canonical snapshot dates for analysis_date (Gate 1a + 1b)
+    from .ranking.historical import snapshot_dates as _snapshot_dates
+
+    expected_dates = _snapshot_dates(
+        analysis_date, ranking_cfg.momentum.trajectory_anchors
+    )
+    placeholders = ", ".join(["?"] * len(expected_dates))
+    historical_df = db.query_df(
+        f"SELECT ticker, snapshot_date, composite_score, data_quality_score, "
+        f"methodology_version, snapshot_observation_count "
+        f"FROM historical_scores "
+        f"WHERE methodology_version = ? AND snapshot_date IN ({placeholders})",
+        [ranking_cfg.methodology_version, *[str(d) for d in expected_dates]],
+    )
+    results = add_momentum(results, historical_df, ranking_cfg, analysis_date)
+    results = add_quadrant_columns(results, ranking_cfg)
     store_ranking(db, results, analysis_date)
 
     # 5. validate: duplicate securities and benchmarks must be resolved
@@ -254,8 +272,23 @@ def _cmd_pipeline(args: argparse.Namespace) -> int:
     # 4. rank
     ranking_cfg = load_ranking_config()
     results = score_universe(metrics, ranking_cfg, analysis_date)
-    results = add_momentum(results, db, analysis_date)
-    results = add_quadrant_columns(results)
+
+    # P1.2: read historical_scores for momentum
+    from .ranking.historical import snapshot_dates as _snapshot_dates
+
+    expected_dates = _snapshot_dates(
+        analysis_date, ranking_cfg.momentum.trajectory_anchors
+    )
+    placeholders = ", ".join(["?"] * len(expected_dates))
+    historical_df = db.query_df(
+        f"SELECT ticker, snapshot_date, composite_score, data_quality_score, "
+        f"methodology_version, snapshot_observation_count "
+        f"FROM historical_scores "
+        f"WHERE methodology_version = ? AND snapshot_date IN ({placeholders})",
+        [ranking_cfg.methodology_version, *[str(d) for d in expected_dates]],
+    )
+    results = add_momentum(results, historical_df, ranking_cfg, analysis_date)
+    results = add_quadrant_columns(results, ranking_cfg)
     store_ranking(db, results, analysis_date)
 
     # 4.5 validate: duplicate securities and classification must be resolved
@@ -340,6 +373,10 @@ def _cmd_historical(args: argparse.Namespace) -> int:
     supplied --date (default: today), freezes the reference distribution
     from that date's universe, and stores all 8 snapshots in the
     historical_scores table.
+
+    P1.2: when --with-momentum is supplied, also runs the current rank
+    flow (metrics -> score -> momentum -> quadrant) and stores the
+    updated ranking_results with P1.2 momentum fields.
     """
     app = load_app_config()
     ranking_cfg = load_ranking_config()
@@ -363,11 +400,23 @@ def _cmd_historical(args: argparse.Namespace) -> int:
         return 1
 
     db.store_historical_scores(historical)
-    db.close()
     print(
         f"historical: {len(historical)} rows across "
         f"{historical['snapshot_date'].nunique()} snapshots stored for {analysis_date}"
     )
+
+    # P1.2: optionally run momentum + quadrant + store ranking_results
+    if getattr(args, "with_momentum", False):
+        results = score_universe(metrics, ranking_cfg, analysis_date)
+        results = add_momentum(results, historical, ranking_cfg, analysis_date)
+        results = add_quadrant_columns(results, ranking_cfg)
+        store_ranking(db, results, analysis_date)
+        print(
+            f"historical: momentum computed for {len(results)} tickers; "
+            f"ranking_results updated for {analysis_date}"
+        )
+
+    db.close()
     return 0
 
 
@@ -401,6 +450,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     historical = sub.add_parser("historical", help="Reconstruct historical composite scores (P1.1)")
     historical.add_argument("--date", type=str, default=None, help="Analysis date as YYYY-MM-DD (default: today)")
+    historical.add_argument(
+        "--with-momentum",
+        action="store_true",
+        default=False,
+        help="Also run the rank flow (momentum + quadrant) and store ranking_results (P1.2)",
+    )
 
     return parser
 

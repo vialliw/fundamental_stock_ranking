@@ -168,8 +168,20 @@ class MomentumConfig(BaseModel):
     trajectory_anchors: list[str] = Field(
         default_factory=lambda: ["1Q", "2Q", "1Y", "1Y+1Q", "1Y+2Q", "2Y", "3Y"]
     )
-    max_history_years: int = 3
+    max_history_years: float = 3.0
     min_history_snapshots: int = 2
+    # P1.2 additions:
+    min_required_observations: int = 4
+    threshold_improving: float = 3.0
+    threshold_deteriorating: float = -3.0
+    quadrant_quality_threshold: float = 60.0
+    momentum_weights: dict[str, float] = Field(
+        default_factory=lambda: {
+            "score_change_1q": 0.5,
+            "score_change_1y": 0.3,
+            "slope": 0.2,
+        }
+    )
 
 
 class RankingFullConfig(RankingBaseConfig):

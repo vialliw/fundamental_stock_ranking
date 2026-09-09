@@ -214,6 +214,11 @@ class DuckDBManager:
         self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS fundamental_momentum DOUBLE")
         self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS quadrant TEXT")
         self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS quadrant_intensity DOUBLE")
+        # P1.2: momentum fields
+        self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS slope DOUBLE")
+        self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS momentum_observation_count INTEGER")
+        self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS momentum_history_years DOUBLE")
+        self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS momentum_confidence DOUBLE")
         # P0.4 per-ticker primary filing provenance (DEC-009)
         self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS primary_source_accn TEXT")
         self._con.execute("ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS primary_source_form TEXT")
