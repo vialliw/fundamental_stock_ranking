@@ -25,10 +25,11 @@ PM appends a row when a milestone is accepted.
 
 | ID | Requirement | Milestone | Status | Notes |
 |----|-------------|-----------|--------|-------|
-| REQ-011 | Historical factor scores with look-ahead-bias prevention | P1.1 | ⬜ | Spec + external review first |
-| REQ-012 | Fundamental momentum (change in fundamentals, not price) | P1.2 | ⬜ | Spec must settle restatements/survivorship |
-| REQ-013 | Quality vs risk decomposition | P1.3 | ⬜ | |
-| REQ-014 | Confidence model incorporating benchmark reliability | P1.4 | ⬜ | Depends on DEBT-002 |
+| REQ-011 | Historical factor scores with look-ahead-bias prevention | P1.1 | ✅ | `e243a07`; 8 snapshots, 8805 rows, full-universe parity 0.00e+00 |
+| REQ-012 | Fundamental momentum (change in fundamentals, not price) | P1.2 | ✅ | `c5e9453`; external review APPROVED; 1125 tickers, 0 NaN momentum |
+| REQ-013 | Quality vs risk decomposition | P1.3 | ✅ | `6ad627e`; 123/123 tests |
+| REQ-014 | Confidence model incorporating benchmark reliability | P1.4 | ✅ | `664a826`; 130/130 tests; piecewise-linear model |
+| REQ-015 | Meaningful leader fields (best-in-class with group-size gate) | P1.5 | ✅ | `14fc00c`; 113/113 tests |
 
 ## Cross-cutting requirements (always in force)
 
