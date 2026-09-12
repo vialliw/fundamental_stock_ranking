@@ -1,11 +1,26 @@
-# P2 Architecture Spec v0.1 (DRAFT) — Explainability & Screening
+# P2 Architecture Spec v0.2 (DRAFT) — Explainability & Screening
 
-**Status:** DRAFT — pending PM finalization and external methodology review
+**Status:** DRAFT v0.2 — external review round 1 fixes applied; pending PM
+finalization and external methodology gate
 **Author:** PM / System Architect
 **Date:** 2026-09-12
 **Predecessor:** P1 milestone COMPLETE (P1.1–P1.5 all PASS; DEC-008 closed)
 **Gating decision:** P2 implementation cannot begin until this spec passes the
 external "P2 methodology gate" (same process as P1's DEC-008).
+
+> **v0.2 changes:** Addresses 3 MUST-FIX and 5 SHOULD-FIX items from
+> external review round 1 (`P2_ARCHITECTURE_SPEC_review1.md`):
+> (1) methodology version stays `P1.0`, not `P2.0`;
+> (2) reliability `n` is group-level population, not per-metric;
+> (3) `VALUE_TRAP` removed, replaced by `QUALITY_DETERIORATING`, deferred to P3;
+> (4) reliability bands are operational heuristics, not statistical authority;
+> (5) reliability scope closed — screening/explainability only;
+> (6) `BEST_IN_CLASS` simplified (redundant condition removed);
+> (7) `EMERGING_WINNERS` threshold explicitly defined as absolute momentum;
+> (8) screen exclusivity simplified — all independent/overlapping;
+> (9) profile missing-data behavior defined;
+> (10) machine-readable reason codes added;
+> (11) column discipline tightened — reuse existing `*_n`, add only 5 columns.
 
 > This spec settles the open methodological questions for P2: benchmark
 > reliability bands, screening concepts, stock-profile output, and the
@@ -96,6 +111,12 @@ metric and surfaces `*_n` (the sample size). However:
 
 ### 3.2 Reliability bands
 
+These are **operational benchmark-reliability bands**, not statistical
+confidence intervals or hypothesis-test significance. They are engineering
+heuristics for labeling the size of the comparison population. Distribution
+shape, outliers, missingness, and peer heterogeneity also matter, but are
+not captured by a single n-based label.
+
 Define a `BenchmarkReliability` enum with five bands:
 
 | Band | n range (peer/industry) | Label | Semantic |
@@ -111,20 +132,28 @@ larger).
 
 ### 3.3 Fields to add
 
-Add the following columns to `ranking_results`:
+Benchmark reliability describes the **statistical size of the peer/industry/
+sector comparison population**, not the completeness of an individual metric.
+The `n` used for reliability is the number of eligible securities in the
+peer/industry/sector group, independent of per-metric non-null counts.
+
+This is a group-level label, not a metric-level label. Different metrics
+within the same peer group may have different non-null populations (e.g.,
+ROIC may have n=18 while FCF margin has n=11 in the same peer group), but
+the reliability label describes the **group population size**, not the
+per-metric availability. Metric availability is already surfaced via
+per-group coverage columns (`growth_coverage`, etc.) and `data_quality_score`.
+
+Add only the reliability label columns (reuse existing `*_n` columns):
 
 ```
-peer_benchmark_n           INTEGER   -- already exists as peer_group_n; alias for clarity
-peer_benchmark_reliability VARCHAR   -- INVALID | LOW | MODERATE | GOOD | STRONG
-industry_benchmark_n       INTEGER   -- already exists as industry_n; alias
+peer_benchmark_reliability     VARCHAR   -- INVALID | LOW | MODERATE | GOOD | STRONG
 industry_benchmark_reliability VARCHAR
-sector_benchmark_n         INTEGER   -- already exists as sector_n; alias
-sector_benchmark_reliability VARCHAR
+sector_benchmark_reliability  VARCHAR
 ```
 
-If the existing `*_n` columns are sufficient, no new n columns are needed —
-only the reliability labels. The PM decides during task-spec derivation
-whether to add aliases or reuse existing columns.
+No new `*_n` columns are added. The existing `peer_group_n`, `industry_n`,
+and `sector_n` columns are the population sizes that determine the band.
 
 ### 3.4 What reliability does NOT change
 
@@ -148,11 +177,13 @@ benchmark_reliability:
   min_reliability_for_best_in_class: MODERATE
 ```
 
-### 3.6 Open question for external review
+### 3.6 Reliability scope — CLOSED
 
-> Should benchmark reliability also affect the `quality_status` /
-> `risk_status` classification, or only the screening layer? The current
-> proposal keeps reliability as a screening gate only, not a scoring input.
+> **Decision:** Reliability affects screening eligibility and
+> explainability metadata only. It does **not** affect scoring, quality
+> status, risk status, confidence multiplier, or momentum. This is a hard
+> boundary: reliability is a screening/explainability input, not a scoring
+> input.
 
 ---
 
@@ -166,9 +197,10 @@ benchmark_reliability:
    `ranking_results` columns.
 3. **No hard-coded thresholds** — every threshold is a named config parameter
    with a documented default.
-4. **Exclusive by default, overlapping by exception** — a ticker can appear in
-   multiple screens, but priority screens (TOP_QUALITY, FUNDAMENTALLY_BROKEN)
-   are documented as mutually exclusive.
+4. **Independent and overlapping** — screens are independent and
+   composable. A ticker can appear in multiple screens simultaneously (e.g.,
+   TOP_QUALITY + BEST_IN_CLASS + QUALITY_IMPROVING). There is no `exclusive`
+   flag; the engine returns a set of memberships per ticker.
 5. **Output** — each screen produces a CSV/parquet in `screen_results/`
    containing the matching tickers and the screen-specific reason fields.
 
@@ -177,13 +209,25 @@ benchmark_reliability:
 | Screen | Concept | Key conditions (default) |
 |--------|---------|--------------------------|
 | `TOP_QUALITY` | Highest-quality companies in the universe | `composite_score ≥ 75` AND `data_quality_score ≥ 70` AND `risk_status NOT IN (CRITICAL, HIGH_RISK)` |
-| `BEST_IN_CLASS` | Best in a meaningful peer group | `best_in_peer_group = TRUE` AND `peer_group_rank_meaningful = TRUE` AND `peer_benchmark_reliability ≥ MODERATE` |
+| `BEST_IN_CLASS` | Best in a meaningful peer group | `best_in_peer_group = TRUE` AND `peer_benchmark_reliability ≥ MODERATE` |
 | `QUALITY_IMPROVING` | High quality with positive momentum | `quality_status IN (EXCELLENT, EXCEPTIONAL)` AND `quality_trend = IMPROVING` |
 | `EMERGING_WINNERS` | Moderate quality, strongly improving | `quality_status IN (GOOD, AVERAGE)` AND `fundamental_momentum > 5` AND `quadrant IN (HIGH_QUALITY_IMPROVING, LOW_QUALITY_IMPROVING)` |
+
+> `fundamental_momentum > 5` is an operational configurable threshold
+> measured in composite-score points per quarter-equivalent. It is not a
+> percentile rank. P2/P3 may later introduce universe-relative momentum
+> percentiles, but P2 uses the absolute threshold.
 | `QUALITY_WITH_RISK` | High quality but elevated risk | `composite_score ≥ 65` AND `risk_status IN (HIGH_RISK, CAUTION)` |
-| `VALUE_TRAP` | Looks cheap fundamentally but deteriorating | `composite_score ≥ 50` AND `quality_trend = DETERIORATING` AND `fundamental_momentum < -3` |
+| `QUALITY_DETERIORATING` | Formerly high-quality, deteriorating | `composite_score ≥ 50` AND `quality_trend = DETERIORATING` AND `fundamental_momentum < -3` |
 | `FUNDAMENTALLY_BROKEN` | Severe fundamental deterioration | `composite_score < 40` AND `risk_status = CRITICAL` AND `quality_trend = DETERIORATING` |
 | `INSUFFICIENT_DATA` | Cannot rank confidently | `data_quality_score < 30` OR `confidence_multiplier < 0.5` |
+
+> **VALUE_TRAP is deferred to P3.** A value trap requires a valuation
+> dimension ("looks cheap"), which is P3 work. The P2 screen
+> `QUALITY_DETERIORATING` identifies the fundamental-deterioration pattern
+> without claiming "cheap." P3 can add `VALUE_TRAP` as
+> `attractive valuation + good historical fundamentals + deteriorating
+> fundamentals`.
 
 ### 4.3 Screen configuration format
 
@@ -201,7 +245,6 @@ screens:
       - column: risk_status
         op: "NOT IN"
         value: ["CRITICAL", "HIGH_RISK"]
-    exclusive: false
 
   BEST_IN_CLASS:
     description: "Best in a meaningful peer group"
@@ -209,13 +252,9 @@ screens:
       - column: best_in_peer_group
         op: "=="
         value: true
-      - column: peer_group_rank_meaningful
-        op: "=="
-        value: true
       - column: peer_benchmark_reliability
         op: "IN"
         value: ["MODERATE", "GOOD", "STRONG"]
-    exclusive: false
 ```
 
 ### 4.4 Screening engine
@@ -310,7 +349,23 @@ stock-fundamental stock-profile --ticker DUOL --date 2026-08-29
 stock-fundamental stock-profile --ticker DUOL --format json
 ```
 
-### 5.4 Implementation
+### 5.4 Missing-data behavior
+
+When a field is unavailable, the profile must use explicit null/N/A semantics:
+
+- **Text format:** `N/A` (e.g., `Peer percentile: N/A`)
+- **JSON format:** `null` (e.g., `"peer_percentile": null`)
+
+This applies to:
+- Sector/industry/peer percentiles when classification is `Unknown`.
+- Momentum fields when no historical trajectory exists.
+- Benchmark reliability when no peer group exists.
+- Red/positive flags when none are present (empty list, not omitted).
+- Screen matches when no screens match (empty list, not omitted).
+
+Never output misleading `0` or inconsistent placeholders for missing values.
+
+### 5.5 Implementation
 
 - `StockProfile` dataclass built from a single `ranking_results` row.
 - `ProfileRenderer` with `to_text()` and `to_json()` methods.
@@ -343,6 +398,40 @@ stock-fundamental stock-profile --ticker DUOL --format json
    - "HIGH_QUALITY_IMPROVING: strong fundamentals (score 85) and improving
      trajectory (momentum +6.3)"
 
+### 6.3 Machine-readable reason codes
+
+Every explanation line must carry a machine-readable reason code alongside
+the human-readable text. This makes the output genuinely LLM-consumable
+without relying on parsing prose.
+
+Example structured output:
+
+```json
+{
+  "code": "BEST_PEER_GROUP",
+  "text": "Best in peer group",
+  "value": 1,
+  "benchmark_n": 42,
+  "reliability": "STRONG"
+}
+```
+
+Reason codes are drawn from a fixed vocabulary:
+
+```text
+HIGH_PROFITABILITY, HIGH_GROWTH, STRONG_CASH, LOW_DEBT, BUYBACK, HIGH_ROIC,
+BEST_PEER_GROUP, BEST_INDUSTRY, TOP_BUCKET,
+IMPROVING_MOMENTUM, DETERIORATING_MOMENTUM, HIGH_QUALITY_IMPROVING,
+HIGH_QUALITY_DETERIORATING, LOW_QUALITY_IMPROVING, LOW_QUALITY_DETERIORATING,
+INSUFFICIENT_HISTORY,
+NEGATIVE_FCF, HIGH_LEVERAGE, DILUTION, COLLAPSING_REVENUE, NEGATIVE_EQUITY,
+LOW_DATA_CONFIDENCE, CRITICAL_RISK, HIGH_RISK, WEAK_QUALITY
+```
+
+The `why_good` / `why_bad` columns remain as semicolon-joined human-readable
+text. A new `reason_codes` column (or JSON field in the profile) carries the
+structured codes.
+
 ### 6.3 What NOT to do
 
 - Do not generate company-specific narrative text.
@@ -368,11 +457,16 @@ stock-fundamental stock-profile --ticker DUOL --format json
 
 ### 7.2 Column discipline
 
-The main CSV must not become a 100+ column interface. P2 introduces:
+The main CSV must not become a 100+ column interface. P2 introduces only:
 
-- Benchmark reliability columns (3-6 new columns).
-- Screen membership column (`screens` — semicolon-separated screen names).
-- No other new columns in the main ranking CSV.
+- `peer_benchmark_reliability` (VARCHAR)
+- `industry_benchmark_reliability` (VARCHAR)
+- `sector_benchmark_reliability` (VARCHAR)
+- `screens` (VARCHAR — semicolon-separated screen names)
+- `reason_codes` (VARCHAR — semicolon-separated reason codes)
+
+No new `*_n` columns are added; the existing `peer_group_n`, `industry_n`,
+and `sector_n` columns are reused for reliability band determination.
 
 Detailed raw financial metrics remain in `fundamentals_latest.parquet`.
 
@@ -380,20 +474,38 @@ Detailed raw financial metrics remain in `fundamentals_latest.parquet`.
 
 ## 8. Methodology version
 
-Per P1 §9, the methodology version is incremented when a methodology change
-is made. P2 introduces:
+**P2 does NOT change the P1 ranking methodology version.**
 
-- Benchmark reliability bands (new methodology concept).
-- Screening definitions (new output, not a scoring change).
+The active ranking methodology remains `"P1.0"` because P2 does not alter
+factor definitions, factor transformations, percentile calculation, group
+weighting, composite scoring, historical reconstruction, momentum, quadrant,
+risk, quality, or confidence methodology.
 
-**Proposed version:** `"P2.0"` upon P2 completion.
+P1.2's momentum engine filters `historical_scores` by `methodology_version`.
+Changing the version to `"P2.0"` would cause the existing P1.0 historical
+trajectory to become invisible to the active methodology, breaking momentum
+lookup, `--with-momentum`, and methodology-version isolation. This is a
+hard constraint.
 
-The version is set in `config/ranking.yaml`:
+> **Principle:** Methodology version changes only when the numerical
+> ranking/momentum methodology changes. New screening, explainability,
+> presentation, and reliability metadata do not by themselves create a new
+> scoring methodology version.
+
+The version remains in `config/ranking.yaml`:
 
 ```yaml
 ranking:
-  methodology_version: "P2.0"
+  methodology_version: "P1.0"   # unchanged through P2
 ```
+
+If P2 feature/output version tracking is required, use a separate field:
+
+```yaml
+output_version: "P2.0"
+```
+
+This does not affect `historical_scores` or `ranking_results.methodology_version`.
 
 ---
 
@@ -418,49 +530,59 @@ P2.4 can partially overlap once P2.2 is done. P2.5 is the final integration.
 
 ---
 
-## 10. Open questions for external review
+## 10. Open questions — RESOLVED
 
-1. **Reliability band thresholds** — are n=2/5/10/20 the right cutoffs? Should
-   they differ for peer vs industry vs sector?
-2. **Reliability and scoring** — should reliability affect scoring, or only
-   screening? Current proposal: screening only.
-3. **Screen overlap policy** — should TOP_QUALITY and FUNDAMENTALLY_BROKEN be
-   mutually exclusive? Should a ticker appear in multiple screens?
-4. **EMERGING_WINNERS threshold** — is `momentum > 5` the right cutoff, or
-   should it be percentile-based within the universe?
-5. **VALUE_TRAP definition** — "looks cheap fundamentally" is vague without
-   valuation data (P3). Should VALUE_TRAP be deferred to P3, or defined as
-   "high composite but deteriorating" without a valuation dimension?
-6. **Stock profile format** — text vs JSON vs both? Should the profile be
-   interactive (e.g., a web view) or static?
-7. **Screening output location** — `screen_results/` directory, or a new
-   `screens` table in DuckDB?
+All open questions from v0.1 have been resolved by the external review
+(`P2_ARCHITECTURE_SPEC_review1.md`):
+
+| Question | Decision |
+|----------|----------|
+| Reliability n thresholds | Keep 2/5/10/20 as configurable operational bands |
+| Reliability affects scoring? | **NO** |
+| Reliability affects confidence? | **NO** |
+| Reliability affects quality/risk? | **NO** |
+| Reliability affects screening? | **YES** |
+| Reliability affects explanations? | **YES** |
+| Screen overlap | **YES — screens are independently composable** |
+| `EMERGING_WINNERS > 5` | Keep as configurable absolute momentum threshold for P2 |
+| `VALUE_TRAP` | **REMOVED** — deferred to P3 (requires valuation dimension) |
+| Profile format | Both text + JSON |
+| Profile missing values | Explicit null/N/A semantics |
+| Screen output | Files for P2; database table can be future enhancement |
+| Methodology version | **DO NOT change P1.0 → P2.0**; keep `P1.0` |
+| Reliability n granularity | Group-level population size, not per-metric |
 
 ---
 
-## 11. Acceptance criteria (to be finalized after external review)
+## 11. Acceptance criteria
 
 - AC1: Benchmark reliability bands are defined, configured, and applied to all
   peer/industry/sector relative metrics.
 - AC2: `*_benchmark_reliability` columns are populated in `ranking_results`.
 - AC3: Reliability does not alter percentile values or composite scores.
-- AC4: Screening engine reads `config/screens.yaml` and applies all configured
+- AC4: Reliability does not affect scoring, quality status, risk status,
+  confidence multiplier, or momentum.
+- AC5: Reliability `n` is the group-level population size, not per-metric.
+- AC6: Screening engine reads `config/screens.yaml` and applies all configured
   screens.
-- AC5: Each screen produces a CSV output with matching tickers and reason
+- AC7: Each screen produces a CSV output with matching tickers and reason
   fields.
-- AC6: `screen` CLI command works with `--date` and `--only` flags.
-- AC7: `stock-profile` CLI command produces a structured profile in text and
+- AC8: `screen` CLI command works with `--date` and `--only` flags.
+- AC9: `stock-profile` CLI command produces a structured profile in text and
   JSON formats.
-- AC8: Profile includes quality, factors, momentum, risk, classification,
+- AC10: Profile includes quality, factors, momentum, risk, classification,
   screens, and explanation sections.
-- AC9: Explainability extensions produce momentum/reliability/quadrant-aware
-  reason lines.
-- AC10: No hard-coded company-specific explanation text.
-- AC11: Main ranking CSV does not exceed the agreed column budget.
-- AC12: P1 scoring/momentum/quadrant/confidence methodology is unchanged.
-- AC13: `Unknown` classifications are not force-resolved.
-- AC14: All P1 regression tests pass without modification.
-- AC15: Methodology version is bumped to `"P2.0"`.
+- AC11: Profile uses explicit null/N/A semantics for missing data.
+- AC12: Explainability extensions produce momentum/reliability/quadrant-aware
+  reason lines with machine-readable reason codes.
+- AC13: No hard-coded company-specific explanation text.
+- AC14: Main ranking CSV does not exceed the agreed column budget.
+- AC15: P1 scoring/momentum/quadrant/confidence methodology is unchanged.
+- AC16: P1 `methodology_version` remains `"P1.0"` (not bumped to `"P2.0"`).
+- AC17: `Unknown` classifications are not force-resolved.
+- AC18: All P1 regression tests pass without modification.
+- AC19: `VALUE_TRAP` screen is not implemented in P2 (deferred to P3).
+- AC20: Screens are independent and overlapping (no `exclusive` flag).
 
 ---
 
@@ -469,3 +591,4 @@ P2.4 can partially overlap once P2.2 is done. P2.5 is the final integration.
 | Version | Date | Change |
 |---------|------|--------|
 | v0.1 | 2026-09-12 | Initial draft for PM/external review |
+| v0.2 | 2026-09-12 | External review round 1 fixes: methodology version, reliability granularity, VALUE_TRAP removal, reliability scope, screen simplification, profile missing-data, reason codes, column discipline |
