@@ -5,8 +5,8 @@ Short-form status. The PM updates this after each accepted milestone.
 **Project:** Fundamental Stock Ranking
 **Repo:** `vialliw/fundamental_stock_ranking` (branch `master`)
 **Last accepted commit:** `c5e9453` — P1.2: implement fundamental momentum, slope, quadrant, confidence
-**Last QA result:** PASS (P1.2 — 181 passed + 15 historical integration; 1125 tickers; 0 NaN momentum)
-**Current milestone:** P1 implementation IN PROGRESS (P1.1–P1.5 complete; P1.2 implemented pending external QA)
+**Last QA result:** PASS (P1.2 — external review APPROVED; 181 passed + 15 historical integration; 1125 tickers; 0 NaN momentum)
+**Current milestone:** P1 milestone COMPLETE (P1.1–P1.5 all PASS). P2 is NEXT.
 **Current blocking issues:** None
 **Active task spec:** None — all P1 sub-tasks implemented
 
@@ -23,14 +23,14 @@ Short-form status. The PM updates this after each accepted milestone.
 - P1.3 Quality/risk separation — PASS (`6ad627e`) — 123/123 tests
 - P1.4 Confidence model — PASS (`664a826`) — 130/130 tests
 - P1.1 Historical reconstruction engine — PASS (`e243a07`) — 145/145 tests; full-universe parity 0.00e+00 deviation
-- P1.2 Fundamental momentum, slope, quadrant, confidence — IMPLEMENTED (`c5e9453`) — 181 passed + 15 historical integration; 1125 tickers; 0 NaN momentum; 4.56s runtime
+- P1.2 Fundamental momentum, slope, quadrant, confidence — PASS (`c5e9453`) — external review APPROVED; 181 passed + 15 historical integration; 1125 tickers; 0 NaN momentum; 4.56s runtime
 
 ## Current
-- P1.2 external QA review (pending)
+- None (P1 milestone complete)
 
 ## Next
-- P1.2 external QA review and approval
-- P2 design (explainability / screening)
+- P2 architecture spec (PM draft + external review)
+- P2 design debt resolution: DEBT-001/002 (benchmark reliability), DEBT-003 (classification coverage), DEBT-007 (filings table), DEBT-009 (trajectory provenance)
 
 ## Known design debt (see DESIGN_DEBT.md)
 1. Small peer-group sample sizes (median peer n=15, industry n=17; min n=1).

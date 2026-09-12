@@ -29,7 +29,7 @@ position.
 | ID | Milestone | Status | Commit | Notes |
 |----|-----------|--------|--------|-------|
 | P1.1 | Historical factor scores | PASS | `e243a07` | 8 snapshots, 8805 rows, full-universe parity 0.00e+00; 145/145 tests |
-| P1.2 | Fundamental momentum, slope, quadrant, confidence | In progress (QA) | `c5e9453` | 181 passed + 15 historical integration; 1125 tickers; 0 NaN momentum; pending external QA |
+| P1.2 | Fundamental momentum, slope, quadrant, confidence | PASS | `c5e9453` | External review APPROVED; 181 passed + 15 historical integration; 1125 tickers; 0 NaN momentum |
 | P1.3 | Quality vs risk separation | PASS | `6ad627e` | 123/123 tests |
 | P1.4 | Confidence model | PASS | `664a826` | 130/130 tests; piecewise-linear model |
 | P1.5 | Meaningful leader fields | PASS | `14fc00c` | 113/113 tests |
