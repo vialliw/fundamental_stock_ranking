@@ -1,12 +1,13 @@
 # P2 Architecture Spec v0.5 — Explainability & Screening
 
-**Status:** APPROVED v0.5 — external review rounds 2–4 APPROVED; ready
-for P2 methodology gate and P2.1 task-spec derivation
+**Status:** APPROVED v0.5 — external review round 5 PASSED the P2
+methodology gate; ready for P2.1 task-spec derivation
 **Author:** PM / System Architect
 **Date:** 2026-09-13
 **Predecessor:** P1 milestone COMPLETE (P1.1–P1.5 all PASS; DEC-008 closed)
 **Gating decision:** P2 implementation cannot begin until this spec passes the
-external "P2 methodology gate" (same process as P1's DEC-008).
+external "P2 methodology gate" (same process as P1's DEC-008). **PASSED** in
+review round 5 (`P2_ARCHITECTURE_SPEC_review5.md`).
 
 > **v0.2 changes:** Addresses 3 MUST-FIX and 5 SHOULD-FIX items from
 > external review round 1 (`P2_ARCHITECTURE_SPEC_review1.md`):
@@ -696,7 +697,7 @@ and must be carried into the P2.1 and P2.2 task specs.
    must use ordinals, never string comparison. `reliability >= "MODERATE"`
    is forbidden; `reliability >= BenchmarkReliability.MODERATE` is required.
 
-3. **Enum persistence semantics (MUST):** Internally, reliability is an
+4. **Enum persistence semantics (MUST):** Internally, reliability is an
    `IntEnum`. In `ranking_results` and exports, it is persisted as the enum
    **name** (`"MODERATE"`, `"STRONG"`, etc.), never as the integer or a
    qualified name:
@@ -710,7 +711,7 @@ and must be carried into the P2.1 and P2.2 task specs.
    The screening engine must convert persisted strings back to enum members
    before ordinal comparison.
 
-4. **Validate reliability-band configuration (MUST):** At startup/config
+5. **Validate reliability-band configuration (MUST):** At startup/config
    load, validate that band thresholds form an ordered partition:
 
    ```text
@@ -722,7 +723,7 @@ and must be carried into the P2.1 and P2.2 task specs.
 
 ### P2.2 task-spec requirements
 
-4. **Verify actual P1 status vocabulary (MUST):** Before creating
+6. **Verify actual P1 status vocabulary (MUST):** Before creating
    `screens.yaml`, the P2.2 task spec must require Devin to inspect the
    current P1.3 scorer and `ranking_results` schema and enumerate the exact
    allowed values for `quality_status`, `risk_status`, `quality_trend`, and
@@ -737,7 +738,7 @@ and must be carried into the P2.1 and P2.2 task specs.
    note. It prevents "tests pass on synthetic data, production screen
    returns zero rows" failures.
 
-5. **`INSUFFICIENT_DATA` redundancy check:** P1.4's `confidence_multiplier`
+7. **`INSUFFICIENT_DATA` redundancy check:** P1.4's `confidence_multiplier`
    is derived from `data_quality_score`. The `INSUFFICIENT_DATA` screen uses
    both `data_quality_score < 30` and `confidence_multiplier < 0.5`. The
    P2.2 task spec must document why both conditions exist and test that the
@@ -746,7 +747,7 @@ and must be carried into the P2.1 and P2.2 task specs.
 
 ### P2.4 task-spec requirements
 
-6. **Keep structured reason objects internally (MUST):** The internal
+8. **Keep structured reason objects internally (MUST):** The internal
    representation of reason codes must remain structured (list of objects
    with `code`, `value`, `benchmark_n`, `reliability`). Flattening to
    semicolon-separated strings happens only when producing the CSV column.
@@ -761,4 +762,4 @@ and must be carried into the P2.1 and P2.2 task specs.
 | v0.2 | 2026-09-12 | External review round 1 fixes: methodology version, reliability granularity, VALUE_TRAP removal, reliability scope, screen simplification, profile missing-data, reason codes, column discipline |
 | v0.3 | 2026-09-13 | External review round 2 APPROVED; AC1 wording clarified; implementation-level notes added for P2.1/P2.4 task-spec derivation |
 | v0.4 | 2026-09-13 | External review round 3 fixes: reliability IntEnum ordinals, P1 status vocabulary verification, Unknown reliability finalized, *_n inspection report, threshold wording, INSUFFICIENT_DATA redundancy check |
-| v0.5 | 2026-09-13 | External review round 4 fixes: §5.4 Unknown reliability contradiction resolved (AC24), enum persistence semantics, config band validation |
+| v0.5 | 2026-09-13 | External review round 4 fixes: §5.4 Unknown reliability contradiction resolved (AC24), enum persistence semantics, config band validation. External review round 5: **APPROVED — P2 methodology gate PASSED**; §12 numbering cleaned up |

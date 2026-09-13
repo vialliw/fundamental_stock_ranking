@@ -38,13 +38,13 @@ position.
 
 | ID | Milestone | Status | Notes |
 |----|-----------|--------|-------|
-| P2.1 | Benchmark reliability bands (DEBT-001/002) | Pending | Spec v0.1 drafted; resolves small-sample reliability labels |
+| P2.1 | Benchmark reliability bands (DEBT-001/002) | Spec approved | Spec v0.5 APPROVED (DEC-022, 5 review rounds); task-spec derivation next |
 | P2.2 | Screening engine | Pending | Config-driven screens (TOP_QUALITY, BEST_IN_CLASS, etc.); depends on P2.1 |
 | P2.3 | Stock profile | Pending | Per-ticker structured profile (text/JSON); depends on P2.1/P2.2 |
 | P2.4 | Explainability extensions | Pending | Momentum/reliability/quadrant-aware reason lines; depends on P2.1/P2.2 |
 | P2.5 | Output design | Pending | Column discipline, output partitioning; depends on P2.2/P2.3 |
 
-Spec: `P2_ARCHITECTURE_SPEC.md` v0.1 (DRAFT — pending external methodology review).
+Spec: `P2_ARCHITECTURE_SPEC.md` v0.5 (APPROVED — P2 methodology gate passed in review round 5).
 
 ## P3 — Valuation / investment ranking
 

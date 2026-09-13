@@ -457,3 +457,53 @@ to reject amendments is a separate methodology decision.
 Approved by: PM / Human
 Status: Accepted
 Reference: P0.4
+
+## DEC-022
+Date: 2026-09-13
+Decision: P2 architecture spec v0.5 methodology decisions — APPROVED via
+external methodology gate (review rounds 1–5). Key decisions:
+
+1. **Methodology version unchanged:** P2 does NOT change
+   `methodology_version` from `"P1.0"`. Methodology version changes only
+   when the numerical ranking/momentum methodology changes. Screening,
+   explainability, presentation, and reliability metadata do not create a
+   new scoring methodology version. (Critical: changing it would break
+   P1.2's `historical_scores` trajectory filtering.)
+
+2. **Benchmark reliability (resolves DEBT-001/002):** Five operational
+   bands (INVALID/LOW/MODERATE/GOOD/STRONG) over group-level population `n`
+   (cutoffs 2/5/10/20, configurable). Group-level, NOT per-metric. Unknown/
+   missing groups → `INVALID`. Reliability gates screening and
+   explainability ONLY — never scoring, quality, risk, confidence, or
+   momentum (DEC-004 percentile unchanged).
+
+3. **Reliability enum is ordinal:** `BenchmarkReliability` IntEnum
+   INVALID=0..STRONG=4; ordinal comparisons only. Persisted as enum name
+   VARCHAR (e.g. `"MODERATE"`), never integer. Band config validated as
+   ordered partition at startup (fail fast).
+
+4. **Screening:** Config-driven (`config/screens.yaml`), independent and
+   overlapping screens (no exclusivity). Initial screens: TOP_QUALITY,
+   BEST_IN_CLASS, QUALITY_IMPROVING, EMERGING_WINNERS, QUALITY_WITH_RISK,
+   QUALITY_DETERIORATING, FUNDAMENTALLY_BROKEN, INSUFFICIENT_DATA.
+   VALUE_TRAP deferred to P3 (requires valuation dimension).
+
+5. **Stock profile:** Presentation layer over `ranking_results` row (no
+   second scorer). Text + JSON. Explicit null/N/A for genuinely missing
+   values; reliability renders `INVALID` (a computed value), not null.
+
+6. **Explainability:** Structured machine-readable reason codes internally;
+   flattened to semicolon-separated strings only at CSV export.
+
+7. **P2 task-spec safeguards:** P2.1 must inspect existing `*_n` semantics
+   before coding (no modification of P1 calculation). P2.2 must verify
+   actual P1 `quality_status`/`risk_status`/`quality_trend`/`quadrant`
+   vocabulary from the implementation — not inferred from the spec.
+
+Reason: P2 adds decision-actionable output (screening, profiles,
+explainability) on top of the P1 intelligence layer without contaminating
+the approved P1 methodology.
+Approved by: External reviewer (ChatGPT) + PM
+Status: Accepted — P2 methodology gate PASSED
+Spec: docs/P2_ARCHITECTURE_SPEC.md (v0.5)
+Sequencing: P2.1 → P2.2 → P2.3 → P2.4 → P2.5
