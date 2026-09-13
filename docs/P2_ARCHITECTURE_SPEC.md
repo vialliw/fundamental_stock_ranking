@@ -1,6 +1,6 @@
-# P2 Architecture Spec v0.4 — Explainability & Screening
+# P2 Architecture Spec v0.5 — Explainability & Screening
 
-**Status:** APPROVED v0.4 — external review rounds 2 and 3 APPROVED; ready
+**Status:** APPROVED v0.5 — external review rounds 2–4 APPROVED; ready
 for P2 methodology gate and P2.1 task-spec derivation
 **Author:** PM / System Architect
 **Date:** 2026-09-13
@@ -37,6 +37,14 @@ external "P2 methodology gate" (same process as P1's DEC-008).
 > (4) P2.1 must produce pre-implementation inspection report for `*_n` (§12);
 > (5) threshold wording fixed — "no thresholds hard-coded in Python" (§4.1);
 > (6) `INSUFFICIENT_DATA` redundancy check documented for P2.2 (§12).
+>
+> **v0.5 changes:** External review round 4 fixes (1 MUST-FIX, 2 SHOULD-FIX):
+> (1) §5.4 contradiction resolved — `Unknown` benchmark groups render
+> reliability as `INVALID`, not `N/A`/`null` (AC24);
+> (2) enum persistence semantics specified — `VARCHAR` stores enum name, not
+> integer or qualified name (§12, P2.1 note 3);
+> (3) reliability-band config must be validated as ordered partition at
+> startup (§12, P2.1 note 4).
 
 > This spec settles the open methodological questions for P2: benchmark
 > reliability bands, screening concepts, stock-profile output, and the
@@ -412,9 +420,19 @@ When a field is unavailable, the profile must use explicit null/N/A semantics:
 This applies to:
 - Sector/industry/peer percentiles when classification is `Unknown`.
 - Momentum fields when no historical trajectory exists.
-- Benchmark reliability when no peer group exists.
+- Benchmark reliability is an **exception**: `Unknown`/missing groups produce
+  `INVALID` per §3.4 (a computed value, not missing). Render as `INVALID` in
+  text and `"INVALID"` in JSON — never `N/A`/`null`.
 - Red/positive flags when none are present (empty list, not omitted).
 - Screen matches when no screens match (empty list, not omitted).
+
+The distinction is:
+
+```text
+Unknown group      → INVALID reliability    (computed value, render as INVALID)
+No historical data → null momentum          (no value exists)
+Missing percentile → null percentile        (no value exists)
+```
 
 Never output misleading `0` or inconsistent placeholders for missing values.
 
@@ -643,6 +661,9 @@ All open questions from v0.1 have been resolved by the external review
   `quality_trend`, and `quadrant` values (verified against the P1
   implementation, not inferred from this spec).
 - AC23: `Unknown`/missing-group reliability is deterministically `INVALID`.
+- AC24: Stock-profile rendering preserves §3.4 reliability semantics:
+  `Unknown`/missing benchmark groups render reliability as `INVALID`, not
+  `null`/`N/A`.
 
 ---
 
@@ -674,6 +695,30 @@ and must be carried into the P2.1 and P2.2 task specs.
    must be an `IntEnum` with ordinals 0–4 (§3.2). All threshold comparisons
    must use ordinals, never string comparison. `reliability >= "MODERATE"`
    is forbidden; `reliability >= BenchmarkReliability.MODERATE` is required.
+
+3. **Enum persistence semantics (MUST):** Internally, reliability is an
+   `IntEnum`. In `ranking_results` and exports, it is persisted as the enum
+   **name** (`"MODERATE"`, `"STRONG"`, etc.), never as the integer or a
+   qualified name:
+
+   ```text
+   Internal:    BenchmarkReliability.MODERATE   # IntEnum(2)
+   Persistence: "MODERATE"                      # enum name, VARCHAR
+   Never:       2, "2", "BenchmarkReliability.MODERATE"
+   ```
+
+   The screening engine must convert persisted strings back to enum members
+   before ordinal comparison.
+
+4. **Validate reliability-band configuration (MUST):** At startup/config
+   load, validate that band thresholds form an ordered partition:
+
+   ```text
+   0 <= invalid_max_n < low_max_n < moderate_max_n < good_max_n
+   ```
+
+   Invalid configuration must fail fast at config load — never guess,
+   reorder, or silently accept.
 
 ### P2.2 task-spec requirements
 
@@ -716,3 +761,4 @@ and must be carried into the P2.1 and P2.2 task specs.
 | v0.2 | 2026-09-12 | External review round 1 fixes: methodology version, reliability granularity, VALUE_TRAP removal, reliability scope, screen simplification, profile missing-data, reason codes, column discipline |
 | v0.3 | 2026-09-13 | External review round 2 APPROVED; AC1 wording clarified; implementation-level notes added for P2.1/P2.4 task-spec derivation |
 | v0.4 | 2026-09-13 | External review round 3 fixes: reliability IntEnum ordinals, P1 status vocabulary verification, Unknown reliability finalized, *_n inspection report, threshold wording, INSUFFICIENT_DATA redundancy check |
+| v0.5 | 2026-09-13 | External review round 4 fixes: §5.4 Unknown reliability contradiction resolved (AC24), enum persistence semantics, config band validation |
