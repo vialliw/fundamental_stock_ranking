@@ -1,9 +1,9 @@
-# P2 Architecture Spec v0.2 (DRAFT) — Explainability & Screening
+# P2 Architecture Spec v0.3 — Explainability & Screening
 
-**Status:** DRAFT v0.2 — external review round 1 fixes applied; pending PM
-finalization and external methodology gate
+**Status:** APPROVED v0.3 — external review round 2 APPROVED; ready for P2
+methodology gate and P2.1 task-spec derivation
 **Author:** PM / System Architect
-**Date:** 2026-09-12
+**Date:** 2026-09-13
 **Predecessor:** P1 milestone COMPLETE (P1.1–P1.5 all PASS; DEC-008 closed)
 **Gating decision:** P2 implementation cannot begin until this spec passes the
 external "P2 methodology gate" (same process as P1's DEC-008).
@@ -21,6 +21,12 @@ external "P2 methodology gate" (same process as P1's DEC-008).
 > (9) profile missing-data behavior defined;
 > (10) machine-readable reason codes added;
 > (11) column discipline tightened — reuse existing `*_n`, add only 5 columns.
+>
+> **v0.3 changes:** External review round 2 APPROVED with no MUST-FIX items.
+> AC1 wording clarified to avoid implying per-metric reliability.
+> Implementation-level notes added (§12) for P2.1/P2.4 task-spec derivation:
+> verify existing `*_n` semantics, define Unknown-group reliability
+> deterministically, keep structured reason objects internally.
 
 > This spec settles the open methodological questions for P2: benchmark
 > reliability bands, screening concepts, stock-profile output, and the
@@ -556,8 +562,9 @@ All open questions from v0.1 have been resolved by the external review
 
 ## 11. Acceptance criteria
 
-- AC1: Benchmark reliability bands are defined, configured, and applied to all
-  peer/industry/sector relative metrics.
+- AC1: Benchmark reliability bands are defined, configured, and populated
+  for the peer/industry/sector comparison groups represented by the relative
+  metrics (group-level, not per-metric).
 - AC2: `*_benchmark_reliability` columns are populated in `ranking_results`.
 - AC3: Reliability does not alter percentile values or composite scores.
 - AC4: Reliability does not affect scoring, quality status, risk status,
@@ -586,9 +593,40 @@ All open questions from v0.1 have been resolved by the external review
 
 ---
 
-## 12. Change log
+## 12. Implementation-level notes for task-spec derivation
+
+The external review round 2 (`P2_ARCHITECTURE_SPEC_review2.md`) APPROVED the
+architecture with no MUST-FIX items. The following implementation-level notes
+must be carried into the P2.1 and P2.4 task specs (they do not block the
+architecture gate):
+
+1. **Verify existing `*_n` semantics (P2.1):** The P2.1 task spec must require
+   Devin to verify what `peer_group_n`, `industry_n`, and `sector_n` actually
+   mean in the current P1 scorer before implementing reliability. Do not
+   modify their calculation. Reliability bands must consume those existing
+   fields exactly as defined by P1.
+
+2. **Define `Unknown`/missing-group reliability deterministically (P2.1):**
+   When `peer_group = Unknown` and `peer_group_n = NaN`, the reliability must
+   be deterministically defined (e.g., `INVALID`, since `n < 2`). The P2.1
+   task spec must specify one deterministic rule for both known-group-with-n=1
+   and unknown/no-group cases.
+
+3. **Keep structured reason objects internally (P2.4):** The internal
+   representation of reason codes must remain structured (list of objects with
+   `code`, `value`, `benchmark_n`, `reliability`). Flattening to
+   semicolon-separated strings happens only when producing the CSV column.
+
+4. **AC1 wording clarified (this revision):** AC1 now says "populated for the
+   peer/industry/sector comparison groups" rather than "applied to all
+   relative metrics" to avoid implying per-metric reliability.
+
+---
+
+## 13. Change log
 
 | Version | Date | Change |
 |---------|------|--------|
 | v0.1 | 2026-09-12 | Initial draft for PM/external review |
 | v0.2 | 2026-09-12 | External review round 1 fixes: methodology version, reliability granularity, VALUE_TRAP removal, reliability scope, screen simplification, profile missing-data, reason codes, column discipline |
+| v0.3 | 2026-09-13 | External review round 2 APPROVED; AC1 wording clarified; implementation-level notes added for P2.1/P2.4 task-spec derivation |
