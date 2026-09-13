@@ -1,7 +1,7 @@
-# P2 Architecture Spec v0.3 — Explainability & Screening
+# P2 Architecture Spec v0.4 — Explainability & Screening
 
-**Status:** APPROVED v0.3 — external review round 2 APPROVED; ready for P2
-methodology gate and P2.1 task-spec derivation
+**Status:** APPROVED v0.4 — external review rounds 2 and 3 APPROVED; ready
+for P2 methodology gate and P2.1 task-spec derivation
 **Author:** PM / System Architect
 **Date:** 2026-09-13
 **Predecessor:** P1 milestone COMPLETE (P1.1–P1.5 all PASS; DEC-008 closed)
@@ -27,6 +27,16 @@ external "P2 methodology gate" (same process as P1's DEC-008).
 > Implementation-level notes added (§12) for P2.1/P2.4 task-spec derivation:
 > verify existing `*_n` semantics, define Unknown-group reliability
 > deterministically, keep structured reason objects internally.
+>
+> **v0.4 changes:** External review round 3 fixes (2 MUST-FIX, 4 SHOULD-FIX):
+> (1) `BenchmarkReliability` defined as `IntEnum` with explicit ordinals 0–4;
+> string comparison forbidden (§3.2, AC21);
+> (2) P2.2 must verify actual P1 status vocabulary before creating screens
+> (§12, AC22);
+> (3) `Unknown`/missing-group reliability finalized as `INVALID` (§3.4, AC23);
+> (4) P2.1 must produce pre-implementation inspection report for `*_n` (§12);
+> (5) threshold wording fixed — "no thresholds hard-coded in Python" (§4.1);
+> (6) `INSUFFICIENT_DATA` redundancy check documented for P2.2 (§12).
 
 > This spec settles the open methodological questions for P2: benchmark
 > reliability bands, screening concepts, stock-profile output, and the
@@ -123,18 +133,35 @@ heuristics for labeling the size of the comparison population. Distribution
 shape, outliers, missingness, and peer heterogeneity also matter, but are
 not captured by a single n-based label.
 
-Define a `BenchmarkReliability` enum with five bands:
+Define a `BenchmarkReliability` enum with five bands and an explicit
+ordinal. All threshold comparisons (e.g., `≥ MODERATE`) MUST use the enum's
+ordinal, never lexical string comparison.
 
-| Band | n range (peer/industry) | Label | Semantic |
-|------|------------------------|-------|----------|
-| `INVALID` | n < 2 | Invalid | Not calculable or meaningless |
-| `LOW` | 2 ≤ n < 5 | Low | Percentile is calculable but not investment-useful |
-| `MODERATE` | 5 ≤ n < 10 | Moderate | Usable with caution |
-| `GOOD` | 10 ≤ n < 20 | Good | Reasonable benchmark |
-| `STRONG` | n ≥ 20 | Strong | Reliable benchmark |
+```python
+class BenchmarkReliability(IntEnum):
+    INVALID  = 0   # n < 2
+    LOW      = 1   # 2 <= n < 5
+    MODERATE = 2   # 5 <= n < 10
+    GOOD     = 3   # 10 <= n < 20
+    STRONG   = 4   # n >= 20
+```
+
+| Band | Ordinal | n range (peer/industry) | Label | Semantic |
+|------|---------|------------------------|-------|----------|
+| `INVALID` | 0 | n < 2 | Invalid | Not calculable or meaningless |
+| `LOW` | 1 | 2 ≤ n < 5 | Low | Percentile is calculable but not investment-useful |
+| `MODERATE` | 2 | 5 ≤ n < 10 | Moderate | Usable with caution |
+| `GOOD` | 3 | 10 ≤ n < 20 | Good | Reasonable benchmark |
+| `STRONG` | 4 | n ≥ 20 | Strong | Reliable benchmark |
 
 Sector-level reliability uses the same bands but with sector n (typically much
 larger).
+
+> **Implementation requirement (P2.1):** The `BenchmarkReliability` enum must
+> be an `IntEnum` (or equivalent) with the ordinal values shown above. All
+> reliability threshold comparisons in screening and configuration must compare
+> ordinals, not strings. A comparison like `reliability >= "MODERATE"` is
+> forbidden — it must be `reliability >= BenchmarkReliability.MODERATE`.
 
 ### 3.3 Fields to add
 
@@ -161,7 +188,26 @@ sector_benchmark_reliability  VARCHAR
 No new `*_n` columns are added. The existing `peer_group_n`, `industry_n`,
 and `sector_n` columns are the population sizes that determine the band.
 
-### 3.4 What reliability does NOT change
+### 3.4 `Unknown` / missing-group reliability — CLOSED
+
+When the classification is `Unknown` or the group is missing, `*_n` is `NaN`.
+The reliability is deterministically `INVALID` in all such cases:
+
+| Condition | Reliability |
+|-----------|-------------|
+| Known group, n=1 | `INVALID` |
+| Known group, n=0 | `INVALID` |
+| `Unknown` group, n=NaN | `INVALID` |
+| Missing group, n=NaN | `INVALID` |
+| n=2–4 | `LOW` |
+| n=5–9 | `MODERATE` |
+| n=10–19 | `GOOD` |
+| n≥20 | `STRONG` |
+
+This is conservative: an unclassified stock cannot accidentally satisfy
+`BEST_IN_CLASS` because `INVALID < MODERATE`.
+
+### 3.5 What reliability does NOT change
 
 - Reliability does **not** alter the percentile value (DEC-004).
 - Reliability does **not** alter the composite score.
@@ -170,7 +216,7 @@ and `sector_n` columns are the population sizes that determine the band.
 - Reliability **does** gate screening: `BEST_IN_CLASS` requires
   `peer_benchmark_reliability ≥ MODERATE` (configurable).
 
-### 3.5 Configuration
+### 3.6 Configuration
 
 ```yaml
 benchmark_reliability:
@@ -183,7 +229,7 @@ benchmark_reliability:
   min_reliability_for_best_in_class: MODERATE
 ```
 
-### 3.6 Reliability scope — CLOSED
+### 3.7 Reliability scope — CLOSED
 
 > **Decision:** Reliability affects screening eligibility and
 > explainability metadata only. It does **not** affect scoring, quality
@@ -201,8 +247,9 @@ benchmark_reliability:
    not in Python code.
 2. **Composable** — each screen is a set of predicate conditions on
    `ranking_results` columns.
-3. **No hard-coded thresholds** — every threshold is a named config parameter
-   with a documented default.
+3. **No thresholds hard-coded in Python** — all screening thresholds must
+   originate from `config/screens.yaml`, with the architecture-defined values
+   used as defaults.
 4. **Independent and overlapping** — screens are independent and
    composable. A ticker can appear in multiple screens simultaneously (e.g.,
    TOP_QUALITY + BEST_IN_CLASS + QUALITY_IMPROVING). There is no `exclusive`
@@ -590,36 +637,74 @@ All open questions from v0.1 have been resolved by the external review
 - AC18: All P1 regression tests pass without modification.
 - AC19: `VALUE_TRAP` screen is not implemented in P2 (deferred to P3).
 - AC20: Screens are independent and overlapping (no `exclusive` flag).
+- AC21: `BenchmarkReliability` is an `IntEnum` with ordinals 0–4; all
+  threshold comparisons use ordinals, never string comparison.
+- AC22: Screen predicates use the actual P1 `quality_status`, `risk_status`,
+  `quality_trend`, and `quadrant` values (verified against the P1
+  implementation, not inferred from this spec).
+- AC23: `Unknown`/missing-group reliability is deterministically `INVALID`.
 
 ---
 
 ## 12. Implementation-level notes for task-spec derivation
 
-The external review round 2 (`P2_ARCHITECTURE_SPEC_review2.md`) APPROVED the
-architecture with no MUST-FIX items. The following implementation-level notes
-must be carried into the P2.1 and P2.4 task specs (they do not block the
-architecture gate):
+The external review rounds 2 and 3 (`P2_ARCHITECTURE_SPEC_review2.md`,
+`P2_ARCHITECTURE_SPEC_review3.md`) APPROVED the architecture. Review round 3
+raised 2 MUST-FIX and 4 SHOULD-FIX items that are addressed in v0.4 below
+and must be carried into the P2.1 and P2.2 task specs.
 
-1. **Verify existing `*_n` semantics (P2.1):** The P2.1 task spec must require
-   Devin to verify what `peer_group_n`, `industry_n`, and `sector_n` actually
-   mean in the current P1 scorer before implementing reliability. Do not
-   modify their calculation. Reliability bands must consume those existing
-   fields exactly as defined by P1.
+### P2.1 task-spec requirements
 
-2. **Define `Unknown`/missing-group reliability deterministically (P2.1):**
-   When `peer_group = Unknown` and `peer_group_n = NaN`, the reliability must
-   be deterministically defined (e.g., `INVALID`, since `n < 2`). The P2.1
-   task spec must specify one deterministic rule for both known-group-with-n=1
-   and unknown/no-group cases.
+1. **Verify existing `*_n` semantics (MUST):** The P2.1 task spec must require
+   Devin to produce a **pre-implementation inspection report** for
+   `peer_group_n`, `industry_n`, and `sector_n` documenting:
+   - source (which module computes them)
+   - calculation (how they are derived)
+   - represents (group population vs metric non-null count)
+   - example values from the runtime DB
 
-3. **Keep structured reason objects internally (P2.4):** The internal
-   representation of reason codes must remain structured (list of objects with
-   `code`, `value`, `benchmark_n`, `reliability`). Flattening to
+   P2.1 MUST NOT modify the existing `*_n` calculation. Reliability bands
+   must consume those existing fields exactly as defined by P1.
+
+2. **`Unknown`/missing-group reliability (CLOSED in §3.4):** Reliability is
+   `INVALID` for all cases where n < 2 or n is NaN (Unknown/missing group).
+   This is now a final decision, not "e.g."
+
+3. **Reliability enum must be ordinal-aware (MUST):** `BenchmarkReliability`
+   must be an `IntEnum` with ordinals 0–4 (§3.2). All threshold comparisons
+   must use ordinals, never string comparison. `reliability >= "MODERATE"`
+   is forbidden; `reliability >= BenchmarkReliability.MODERATE` is required.
+
+### P2.2 task-spec requirements
+
+4. **Verify actual P1 status vocabulary (MUST):** Before creating
+   `screens.yaml`, the P2.2 task spec must require Devin to inspect the
+   current P1.3 scorer and `ranking_results` schema and enumerate the exact
+   allowed values for `quality_status`, `risk_status`, `quality_trend`, and
+   `quadrant`. Screen predicates MUST use the actual P1 values. No new status
+   vocabulary may be introduced by P2.
+
+   > **Do not infer P1 enum values from this architecture document. Inspect
+   > the actual P1 implementation/schema and use the values that exist in
+   > `ranking_results`.**
+
+   This must be a P2.2 acceptance criterion, not merely an implementation
+   note. It prevents "tests pass on synthetic data, production screen
+   returns zero rows" failures.
+
+5. **`INSUFFICIENT_DATA` redundancy check:** P1.4's `confidence_multiplier`
+   is derived from `data_quality_score`. The `INSUFFICIENT_DATA` screen uses
+   both `data_quality_score < 30` and `confidence_multiplier < 0.5`. The
+   P2.2 task spec must document why both conditions exist and test that the
+   combination catches the intended stocks (i.e., confirm they are not
+   fully redundant).
+
+### P2.4 task-spec requirements
+
+6. **Keep structured reason objects internally (MUST):** The internal
+   representation of reason codes must remain structured (list of objects
+   with `code`, `value`, `benchmark_n`, `reliability`). Flattening to
    semicolon-separated strings happens only when producing the CSV column.
-
-4. **AC1 wording clarified (this revision):** AC1 now says "populated for the
-   peer/industry/sector comparison groups" rather than "applied to all
-   relative metrics" to avoid implying per-metric reliability.
 
 ---
 
@@ -630,3 +715,4 @@ architecture gate):
 | v0.1 | 2026-09-12 | Initial draft for PM/external review |
 | v0.2 | 2026-09-12 | External review round 1 fixes: methodology version, reliability granularity, VALUE_TRAP removal, reliability scope, screen simplification, profile missing-data, reason codes, column discipline |
 | v0.3 | 2026-09-13 | External review round 2 APPROVED; AC1 wording clarified; implementation-level notes added for P2.1/P2.4 task-spec derivation |
+| v0.4 | 2026-09-13 | External review round 3 fixes: reliability IntEnum ordinals, P1 status vocabulary verification, Unknown reliability finalized, *_n inspection report, threshold wording, INSUFFICIENT_DATA redundancy check |
