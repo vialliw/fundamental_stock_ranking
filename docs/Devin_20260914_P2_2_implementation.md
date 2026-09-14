@@ -179,4 +179,4 @@ reliability. Screening is a read-only consumer of `ranking_results`.
 
 ## 10. Commit
 
-Implementation commit: TBD (filled at commit time)
+Implementation commit: `3edcd1b`
