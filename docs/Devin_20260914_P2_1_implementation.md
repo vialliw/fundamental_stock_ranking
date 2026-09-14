@@ -134,5 +134,5 @@ Diagnostic observations (not pass/fail):
 
 ## 8. Commit
 
-`ca0f582` — P2.1: benchmark reliability bands (IntEnum, group-level n,
-INVALID on missing). 6 files changed, +439/−1.
+`7038351` — P2.1: benchmark reliability bands (IntEnum, group-level n,
+INVALID on missing). 6 files changed, +440/−1.
