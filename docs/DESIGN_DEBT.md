@@ -130,3 +130,17 @@ resolve these; they require a dedicated, reviewed task.
   `(ticker, snapshot_date, methodology_version, analysis_date)`.
 - **Must be resolved before:** P2 backtesting requires historically exact
   trajectory reconstruction.
+
+## DEBT-010 — Screen-threshold calibration (P2.2 operational observation)
+- **Symptom:** On the 2026-08-29 snapshot, `TOP_QUALITY` selects 0 stocks
+  (max `composite_score` = 74.12 vs threshold 75) and `FUNDAMENTALLY_BROKEN`
+  selects 0.
+- **Consequence:** These screens currently have no members; whether `>= 75`
+  is deliberately ultra-selective or effectively unreachable is unknown from
+  a single snapshot.
+- **Current behaviour (intentional):** Thresholds are unchanged — adjusting
+  them during implementation review would be an unjustified methodology
+  change. Recorded as calibration observation only (external P2.2 review,
+  non-blocking).
+- **Gate:** Assess across several historical snapshots once trajectory runs
+  exist; only a dedicated reviewed task may change screen thresholds.

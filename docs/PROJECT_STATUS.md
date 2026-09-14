@@ -4,11 +4,11 @@ Short-form status. The PM updates this after each accepted milestone.
 
 **Project:** Fundamental Stock Ranking
 **Repo:** `vialliw/fundamental_stock_ranking` (branch `master`)
-**Last accepted commit:** `7038351` — P2.1: benchmark reliability bands (IntEnum, group-level n, INVALID on missing)
-**Last QA result:** PASS (P2.1 — external review APPROVED round 2; 208 unit tests; full-universe parity + persistence read-back; 1125 tickers)
-**Current milestone:** P1 milestone COMPLETE. P2.1 COMPLETE; P2.2 Screening Engine is NEXT.
+**Last accepted commit:** `3edcd1b` — P2.2: config-driven screening engine (8 screens, null-safe predicates, ordinal reliability via value_from, CLI `screen` + CSV outputs)
+**Last QA result:** PASS (P2.2 — external review APPROVED round 1; 58 new tests; 266 unit tests; real 2026-08-29 run; `methodology_version` P1.0 preserved)
+**Current milestone:** P1 milestone COMPLETE. P2.1 COMPLETE. P2.2 COMPLETE; P2.3 Stock Profile is NEXT.
 **Current blocking issues:** None
-**Active task spec:** P2.2 task-spec derivation pending
+**Active task spec:** P2.3 task-spec derivation pending
 
 ## Completed
 - P0.1 Security identity — PASS (`b292685`)
@@ -26,13 +26,14 @@ Short-form status. The PM updates this after each accepted milestone.
 - P1.2 Fundamental momentum, slope, quadrant, confidence — PASS (`c5e9453`) — external review APPROVED; 181 passed + 15 historical integration; 1125 tickers; 0 NaN momentum; 4.56s runtime
 - P2 architecture spec v0.5 — APPROVED (DEC-022, 5 external review rounds)
 - P2.1 Benchmark reliability bands — PASS (`7038351`) — 208 unit tests; full-universe parity + `ranking_results` persistence read-back; VARCHAR enum names; `methodology_version` P1.0 preserved. DEBT-001/002 resolved.
+- P2.2 Screening engine — PASS (`3edcd1b`) — 8 config-driven screens; `notna()`-masked predicates; ordinal `BenchmarkReliability` via `value_from` (single source); `screen --date/--only` → `screen_results/` CSVs; 58 new tests; 266 unit tests; real run: BEST_IN_CLASS 35, EMERGING_WINNERS 14, INSUFFICIENT_DATA 161, TOP_QUALITY/FUNDAMENTALLY_BROKEN 0 (calibration obs → DEBT-010).
 
 ## Current
-- None (P2.1 complete; P2.2 task-spec derivation next)
+- None (P2.2 complete; P2.3 task-spec derivation next)
 
 ## Next
-- P2.2 Screening engine (task-spec derivation, then implementation). Carry forward: inspect actual P1 status vocabularies from code/DB before predicates; convert persisted reliability strings to `BenchmarkReliability` for ordinal comparison.
-- P2.3–P2.5 per P2 spec sequencing
+- P2.3 Stock profile (task-spec derivation, then implementation)
+- P2.4–P2.5 per P2 spec sequencing
 - P2 design debt resolution: DEBT-001/002 RESOLVED by P2.1; DEBT-003 (classification coverage), DEBT-007 (filings table), DEBT-009 (trajectory provenance) deferred
 
 ## Known design debt (see DESIGN_DEBT.md)
@@ -41,9 +42,10 @@ Short-form status. The PM updates this after each accepted milestone.
 3. Classification coverage incomplete (peer 48.5%, industry 60.2%).
 4. ~~Fundamental momentum not implemented (P1.2).~~ RESOLVED — P1.2 implemented (`c5e9453`).
 5. `historical_scores` does not store `analysis_date` / `trajectory_id` (P2 design debt, see P1.2 spec).
+6. Screen-threshold calibration: `TOP_QUALITY`/`FUNDAMENTALLY_BROKEN` select 0 on 2026-08-29 — monitor across snapshots (DEBT-010); no threshold change without review.
 
 ## Test baseline
-- `pytest tests/unit -q` → 181 passed, 3 deselected (slow integration) as of P1.2
+- `pytest tests/unit` → 266 passed as of P2.2 (includes full-universe parity gate)
 - Full `rank` → 1,125 companies; securities/classification/benchmark reports
   all PASS; silent fallbacks = 0
 - Historical integration → 15 passed (1:45:48); full-universe parity 0.00e+00
