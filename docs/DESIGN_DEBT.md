@@ -5,31 +5,23 @@ methodological drift. Each item states the consequence and the gate that must
 clear before it becomes an implementation task. The PM does not silently
 resolve these; they require a dedicated, reviewed task.
 
-## DEBT-001 — Small peer-group sample sizes
+## DEBT-001 — Small peer-group sample sizes — RESOLVED (P2.1, `7038351`)
 - **Symptom:** Median peer group n=15, industry n=17. Minimum n=1. 31 peer
   groups and 37 industries have at least one metric with n<10.
-- **Consequence:** Percentiles are statistically calculable but not
-  investment-useful. "100th percentile of a 1-company peer group" is
-  misleading.
+- **Resolution:** `BenchmarkReliability` IntEnum bands (INVALID/LOW/MODERATE/
+  GOOD/STRONG at n cutoffs 2/5/10/20) now classify every group-level
+  `*_rank_n`; surfaced as `sector_`/`industry_`/`peer_benchmark_reliability`
+  VARCHAR columns. Reliability gates screening eligibility (P2.2), never
+  scoring. Percentiles unchanged (DEC-004 preserved).
 - **Current behaviour (intentional):** Values are still calculated and
   surfaced with their `*_n`; nothing is silently discarded (DEC-006).
-- **Gate before resolution:** A dedicated benchmark-reliability design task
-  must define reliability bands (conceptually INVALID/LOW/MODERATE/GOOD/STRONG
-  over n) and decide how reliability weights scoring/screening. Thresholds are
-  a ranking-design decision, not to be handed to the coding agent as
-  mandatory until settled.
-- **Must be resolved before:** P2 "best-in-class" screening and before
-  peer/industry-relative metrics materially influence investment status.
 
-## DEBT-002 — Benchmark reliability not yet adjusted
-- **Symptom:** No `*_benchmark_reliability` field exists yet.
-- **Consequence:** A ROIC peer percentile of 99 on n=3 is treated identically
-  to n=69 by the current scoring path.
+## DEBT-002 — Benchmark reliability not yet adjusted — RESOLVED (P2.1, `7038351`)
+- **Resolution:** `peer_benchmark_reliability`, `industry_benchmark_reliability`,
+  `sector_benchmark_reliability` persisted as VARCHAR enum names; group
+  population `n` surfaced via existing `*_rank_n`. Reliability affects
+  screening/explainability only — never percentiles or scoring (DEC-004).
 - **Related:** DEBT-001.
-- **Gate:** Same dedicated design task as DEBT-001.
-- **Conceptual target:** Add `peer_benchmark_n`, `peer_benchmark_reliability`,
-  `industry_benchmark_n`, `industry_benchmark_reliability`. Do **not** change
-  the percentile calculation itself (DEC-004).
 
 ## DEBT-003 — Incomplete classification coverage
 - **Symptom:** `investment_sector` mapped 91.0%, `investment_industry` 60.2%,

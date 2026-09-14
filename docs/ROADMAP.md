@@ -38,8 +38,8 @@ position.
 
 | ID | Milestone | Status | Notes |
 |----|-----------|--------|-------|
-| P2.1 | Benchmark reliability bands (DEBT-001/002) | Spec approved | Spec v0.5 APPROVED (DEC-022, 5 review rounds); task-spec derivation next |
-| P2.2 | Screening engine | Pending | Config-driven screens (TOP_QUALITY, BEST_IN_CLASS, etc.); depends on P2.1 |
+| P2.1 | Benchmark reliability bands (DEBT-001/002) | PASS | `7038351` — IntEnum bands, group-level `*_rank_n`, INVALID on missing; 208 tests; persistence read-back verified; methodology P1.0 frozen |
+| P2.2 | Screening engine | Next | Config-driven screens (TOP_QUALITY, BEST_IN_CLASS, etc.); task-spec derivation — must inspect actual P1 status vocabulary first |
 | P2.3 | Stock profile | Pending | Per-ticker structured profile (text/JSON); depends on P2.1/P2.2 |
 | P2.4 | Explainability extensions | Pending | Momentum/reliability/quadrant-aware reason lines; depends on P2.1/P2.2 |
 | P2.5 | Output design | Pending | Column discipline, output partitioning; depends on P2.2/P2.3 |

@@ -4,11 +4,11 @@ Short-form status. The PM updates this after each accepted milestone.
 
 **Project:** Fundamental Stock Ranking
 **Repo:** `vialliw/fundamental_stock_ranking` (branch `master`)
-**Last accepted commit:** `c5e9453` — P1.2: implement fundamental momentum, slope, quadrant, confidence
-**Last QA result:** PASS (P1.2 — external review APPROVED; 181 passed + 15 historical integration; 1125 tickers; 0 NaN momentum)
-**Current milestone:** P1 milestone COMPLETE (P1.1–P1.5 all PASS). P2 spec APPROVED (v0.5, DEC-022); P2.1 is NEXT.
+**Last accepted commit:** `7038351` — P2.1: benchmark reliability bands (IntEnum, group-level n, INVALID on missing)
+**Last QA result:** PASS (P2.1 — external review APPROVED round 2; 208 unit tests; full-universe parity + persistence read-back; 1125 tickers)
+**Current milestone:** P1 milestone COMPLETE. P2.1 COMPLETE; P2.2 Screening Engine is NEXT.
 **Current blocking issues:** None
-**Active task spec:** P2.1 task-spec derivation pending
+**Active task spec:** P2.2 task-spec derivation pending
 
 ## Completed
 - P0.1 Security identity — PASS (`b292685`)
@@ -25,18 +25,19 @@ Short-form status. The PM updates this after each accepted milestone.
 - P1.1 Historical reconstruction engine — PASS (`e243a07`) — 145/145 tests; full-universe parity 0.00e+00 deviation
 - P1.2 Fundamental momentum, slope, quadrant, confidence — PASS (`c5e9453`) — external review APPROVED; 181 passed + 15 historical integration; 1125 tickers; 0 NaN momentum; 4.56s runtime
 - P2 architecture spec v0.5 — APPROVED (DEC-022, 5 external review rounds)
+- P2.1 Benchmark reliability bands — PASS (`7038351`) — 208 unit tests; full-universe parity + `ranking_results` persistence read-back; VARCHAR enum names; `methodology_version` P1.0 preserved. DEBT-001/002 resolved.
 
 ## Current
-- None (P2 spec approved; P2.1 task-spec derivation next)
+- None (P2.1 complete; P2.2 task-spec derivation next)
 
 ## Next
-- P2.1 Benchmark reliability bands (task-spec derivation, then implementation)
-- P2.2–P2.5 per P2 spec sequencing
-- P2 design debt resolution: DEBT-001/002 resolved by P2.1 spec; DEBT-003 (classification coverage), DEBT-007 (filings table), DEBT-009 (trajectory provenance) deferred
+- P2.2 Screening engine (task-spec derivation, then implementation). Carry forward: inspect actual P1 status vocabularies from code/DB before predicates; convert persisted reliability strings to `BenchmarkReliability` for ordinal comparison.
+- P2.3–P2.5 per P2 spec sequencing
+- P2 design debt resolution: DEBT-001/002 RESOLVED by P2.1; DEBT-003 (classification coverage), DEBT-007 (filings table), DEBT-009 (trajectory provenance) deferred
 
 ## Known design debt (see DESIGN_DEBT.md)
-1. Small peer-group sample sizes (median peer n=15, industry n=17; min n=1).
-2. Benchmark reliability not yet adjusted (must precede P2 screening).
+1. ~~Small peer-group sample sizes (median peer n=15, industry n=17; min n=1).~~ RESOLVED — P2.1 reliability bands (`7038351`).
+2. ~~Benchmark reliability not yet adjusted (must precede P2 screening).~~ RESOLVED — P2.1 (`7038351`).
 3. Classification coverage incomplete (peer 48.5%, industry 60.2%).
 4. ~~Fundamental momentum not implemented (P1.2).~~ RESOLVED — P1.2 implemented (`c5e9453`).
 5. `historical_scores` does not store `analysis_date` / `trajectory_id` (P2 design debt, see P1.2 spec).
