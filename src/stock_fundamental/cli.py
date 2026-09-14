@@ -268,6 +268,59 @@ def _cmd_screen(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_stock_profile(args: argparse.Namespace) -> int:
+    import sys as _sys
+
+    from .ranking.screens import ScreeningEngine
+    from .reporting.profile import build_profile, render, screen_matches_for
+
+    app = load_app_config()
+    db = DuckDBManager(app.storage.database)
+    ticker = args.ticker.upper()
+
+    if args.date:
+        analysis_date = datetime.strptime(args.date, "%Y-%m-%d").date()
+    else:
+        latest = db.query_df(
+            "SELECT MAX(analysis_date) AS latest FROM ranking_results"
+        ).iloc[0]["latest"]
+        if not latest or (hasattr(latest, "isna") and pd.isna(latest)):
+            print("stock-profile: no ranking results; run rank first")
+            db.close()
+            return 1
+        analysis_date = latest if isinstance(latest, date) else latest.date()
+    date_str = analysis_date.strftime("%Y-%m-%d")
+
+    df = db.query_df(
+        "SELECT * FROM ranking_results WHERE analysis_date = ? AND ticker = ?",
+        [date_str, ticker],
+    )
+    if df.empty:
+        print(f"stock-profile: no ranking row for {ticker} on {date_str}")
+        db.close()
+        return 1
+
+    engine = ScreeningEngine(load_screens_config(), load_ranking_config())
+    matches = screen_matches_for(df, engine)
+    profile = build_profile(df.iloc[0], matches)
+    rendered = render(profile, args.format)
+
+    out_dir = Path(app.storage.output_directory)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    ext = "txt" if args.format == "text" else "json"
+    path = out_dir / f"stock_profile_{ticker}_{date_str}.{ext}"
+    path.write_text(rendered, encoding="utf-8")
+
+    if args.format == "json":
+        print(rendered)  # stdout: JSON document only (AC14)
+        print(f"stock-profile: written to {path}", file=_sys.stderr)
+    else:
+        print(rendered)
+        print(f"stock-profile: written to {path}")
+    db.close()
+    return 0
+
+
 def _cmd_validate(args: argparse.Namespace) -> int:
     app = load_app_config()
     db = DuckDBManager(app.storage.database)
@@ -517,6 +570,11 @@ def build_parser() -> argparse.ArgumentParser:
     screen = sub.add_parser("screen", help="Apply configured screens to a stored ranking snapshot (P2.2)")
     screen.add_argument("--date", type=str, default=None, help="Ranking date as YYYY-MM-DD (default: latest)")
     screen.add_argument("--only", type=str, default=None, help="Comma-separated screen names to run (default: all)")
+
+    prof = sub.add_parser("stock-profile", help="Structured per-ticker profile from a stored ranking snapshot (P2.3)")
+    prof.add_argument("--ticker", type=str, required=True, help="Ticker symbol")
+    prof.add_argument("--date", type=str, default=None, help="Ranking date as YYYY-MM-DD (default: latest)")
+    prof.add_argument("--format", type=str, choices=["text", "json"], default="text", help="Output format (default: text)")
     validate = sub.add_parser("validate", help="Validate securities identity and ranking output")
     validate.add_argument("--date", type=str, default=None, help="Validation date as YYYY-MM-DD (default: latest)")
     pipeline = sub.add_parser("pipeline", help="Run validate->ingest->normalize->metrics->rank->validate->export")
@@ -557,6 +615,7 @@ def main(argv: list[str] | None = None) -> int:
         "rank": _cmd_rank,
         "export": _cmd_export,
         "screen": _cmd_screen,
+        "stock-profile": _cmd_stock_profile,
         "validate": _cmd_validate,
         "pipeline": _cmd_pipeline,
         "historical": _cmd_historical,
