@@ -6,7 +6,13 @@ from typing import Any
 
 import yaml
 
-from .models import AppConfig, RankingFullConfig, UniverseConfig, XBRLMapping
+from .models import (
+    AppConfig,
+    RankingFullConfig,
+    ScreensConfig,
+    UniverseConfig,
+    XBRLMapping,
+)
 
 DEFAULT_CONFIG_DIR = Path(__file__).parent.parent.parent.parent / "config"
 
@@ -42,3 +48,9 @@ def load_xbrl_mapping(path: Path | None = None) -> XBRLMapping:
     path = path or (DEFAULT_CONFIG_DIR / "xbrl_mapping.yaml")
     data = _load_yaml(path)
     return XBRLMapping.model_validate(data)
+
+
+def load_screens_config(path: Path | None = None) -> ScreensConfig:
+    path = path or (DEFAULT_CONFIG_DIR / "screens.yaml")
+    data = _load_yaml(path)
+    return ScreensConfig.model_validate(data)

@@ -12,6 +12,7 @@ import pandas as pd
 from .config.loader import (
     load_app_config,
     load_ranking_config,
+    load_screens_config,
     load_universe_config,
     load_xbrl_mapping,
 )
@@ -190,6 +191,79 @@ def _cmd_export(args: argparse.Namespace) -> int:
     if not paths:
         logger.warning("No outputs were generated for %s", date_str)
     print(f"export: ranking for {date_str} exported to {app.storage.output_directory}")
+    db.close()
+    return 0
+
+
+def _cmd_screen(args: argparse.Namespace) -> int:
+    from .ranking.screens import ScreeningEngine
+
+    app = load_app_config()
+    db = DuckDBManager(app.storage.database)
+
+    if args.date:
+        analysis_date = datetime.strptime(args.date, "%Y-%m-%d").date()
+    else:
+        latest = db.query_df(
+            "SELECT MAX(analysis_date) AS latest FROM ranking_results"
+        ).iloc[0]["latest"]
+        if not latest or (hasattr(latest, "isna") and pd.isna(latest)):
+            print("screen: no ranking results; run rank first")
+            db.close()
+            return 1
+        analysis_date = latest if isinstance(latest, date) else latest.date()
+    date_str = analysis_date.strftime("%Y-%m-%d")
+
+    df = db.query_df(
+        "SELECT * FROM ranking_results WHERE analysis_date = ?", [date_str]
+    )
+    if df.empty:
+        print(f"screen: no ranking_results rows for {date_str}")
+        db.close()
+        return 1
+
+    engine = ScreeningEngine(load_screens_config(), load_ranking_config())
+
+    only = None
+    if args.only:
+        only = {s.strip() for s in args.only.split(",") if s.strip()}
+        unknown = only - set(engine.screen_names)
+        if unknown:
+            print(
+                f"screen: unknown screen(s) {sorted(unknown)}; "
+                f"valid: {sorted(engine.screen_names)}"
+            )
+            db.close()
+            return 1
+
+    results = {
+        name: engine.apply_screen(df, name)
+        for name in engine.screen_names
+        if only is None or name in only
+    }
+
+    out_dir = Path(app.storage.output_directory) / "screen_results"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    base_cols = [
+        "ticker", "cik", "company_name", "sector", "industry", "peer_group",
+        "composite_score", "data_quality_score", "quality_status",
+        "risk_status", "analysis_date",
+    ]
+    for name, matched in results.items():
+        cond_cols = [
+            c.column
+            for c in engine.screen(name).conditions
+            if c.column not in base_cols
+        ]
+        cols = [c for c in base_cols + cond_cols if c in matched.columns]
+        path = out_dir / f"screen_{name}_{date_str}.csv"
+        matched[cols].to_csv(path, index=False, date_format="%Y-%m-%d")
+        print(f"screen: {name}: {len(matched)} tickers -> {path}")
+
+    summary = engine.screen_summary(results, len(df))
+    summary_path = out_dir / f"screen_summary_{date_str}.csv"
+    summary.to_csv(summary_path, index=False)
+    print(f"screen: summary -> {summary_path}")
     db.close()
     return 0
 
@@ -439,6 +513,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     export = sub.add_parser("export", help="Export ranking for a date")
     export.add_argument("--date", type=str, default=None, help="Export historical ranking as YYYY-MM-DD (default: latest)")
+
+    screen = sub.add_parser("screen", help="Apply configured screens to a stored ranking snapshot (P2.2)")
+    screen.add_argument("--date", type=str, default=None, help="Ranking date as YYYY-MM-DD (default: latest)")
+    screen.add_argument("--only", type=str, default=None, help="Comma-separated screen names to run (default: all)")
     validate = sub.add_parser("validate", help="Validate securities identity and ranking output")
     validate.add_argument("--date", type=str, default=None, help="Validation date as YYYY-MM-DD (default: latest)")
     pipeline = sub.add_parser("pipeline", help="Run validate->ingest->normalize->metrics->rank->validate->export")
@@ -478,6 +556,7 @@ def main(argv: list[str] | None = None) -> int:
         "metrics": _cmd_metrics,
         "rank": _cmd_rank,
         "export": _cmd_export,
+        "screen": _cmd_screen,
         "validate": _cmd_validate,
         "pipeline": _cmd_pipeline,
         "historical": _cmd_historical,

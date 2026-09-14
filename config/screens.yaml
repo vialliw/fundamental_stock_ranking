@@ -1,0 +1,103 @@
+# P2.2 — Screen definitions (config-driven; no thresholds in Python).
+# Screens are independent and overlapping; a ticker may match several.
+# Predicates use the verified P1 status vocabulary (see task spec R0).
+screens:
+  TOP_QUALITY:
+    description: "Highest-quality companies in the universe"
+    logic: all
+    conditions:
+      - column: composite_score
+        op: ">="
+        value: 75
+      - column: data_quality_score
+        op: ">="
+        value: 70
+      - column: risk_status
+        op: "NOT IN"
+        value: ["CRITICAL", "HIGH_RISK"]
+
+  BEST_IN_CLASS:
+    description: "Best in a meaningful peer group"
+    logic: all
+    conditions:
+      - column: best_in_peer_group
+        op: "=="
+        value: true
+      - column: peer_benchmark_reliability
+        op: ">="
+        value_from: "benchmark_reliability.min_reliability_for_best_in_class"
+
+  QUALITY_IMPROVING:
+    description: "High quality with positive momentum"
+    logic: all
+    conditions:
+      - column: quality_status
+        op: "IN"
+        value: ["EXCELLENT", "EXCEPTIONAL"]
+      - column: quality_trend
+        op: "=="
+        value: "IMPROVING"
+
+  EMERGING_WINNERS:
+    description: "Moderate quality, strongly improving"
+    logic: all
+    conditions:
+      - column: quality_status
+        op: "IN"
+        value: ["GOOD", "AVERAGE"]
+      - column: fundamental_momentum
+        op: ">"
+        value: 5
+      - column: quadrant
+        op: "IN"
+        value: ["HIGH_QUALITY_IMPROVING", "LOW_QUALITY_IMPROVING"]
+
+  QUALITY_WITH_RISK:
+    description: "High quality but elevated risk"
+    logic: all
+    conditions:
+      - column: composite_score
+        op: ">="
+        value: 65
+      - column: risk_status
+        op: "IN"
+        value: ["HIGH_RISK", "CAUTION"]
+
+  QUALITY_DETERIORATING:
+    description: "Formerly high-quality, deteriorating"
+    logic: all
+    conditions:
+      - column: composite_score
+        op: ">="
+        value: 50
+      - column: quality_trend
+        op: "=="
+        value: "DETERIORATING"
+      - column: fundamental_momentum
+        op: "<"
+        value: -3
+
+  FUNDAMENTALLY_BROKEN:
+    description: "Severe fundamental deterioration"
+    logic: all
+    conditions:
+      - column: composite_score
+        op: "<"
+        value: 40
+      - column: risk_status
+        op: "=="
+        value: "CRITICAL"
+      - column: quality_trend
+        op: "=="
+        value: "DETERIORATING"
+
+  INSUFFICIENT_DATA:
+    description: "Cannot rank confidently"
+    logic: any
+    conditions:
+      - column: data_quality_score
+        op: "<"
+        value: 30
+      - column: confidence_multiplier
+        op: "<"
+        value: 0.5
