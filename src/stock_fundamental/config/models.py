@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class WinsorizePercentiles(BaseModel):
@@ -184,6 +184,45 @@ class MomentumConfig(BaseModel):
     )
 
 
+class BenchmarkReliabilityBandsConfig(BaseModel):
+    invalid_max_n: int = 2
+    low_max_n: int = 5
+    moderate_max_n: int = 10
+    good_max_n: int = 20
+
+    @model_validator(mode="after")
+    def _ordered_partition(self) -> BenchmarkReliabilityBandsConfig:
+        if not (
+            0 <= self.invalid_max_n
+            < self.low_max_n
+            < self.moderate_max_n
+            < self.good_max_n
+        ):
+            raise ValueError(
+                "reliability bands must satisfy "
+                "0 <= invalid_max_n < low_max_n < moderate_max_n < good_max_n"
+            )
+        return self
+
+
+class BenchmarkReliabilityConfig(BaseModel):
+    bands: BenchmarkReliabilityBandsConfig = Field(
+        default_factory=BenchmarkReliabilityBandsConfig
+    )
+    min_reliability_for_best_in_class: str = "MODERATE"
+
+    @field_validator("min_reliability_for_best_in_class")
+    @classmethod
+    def _valid_reliability_name(cls, v: str) -> str:
+        from ..ranking.reliability import BenchmarkReliability
+
+        if v not in BenchmarkReliability.__members__:
+            raise ValueError(
+                f"must be one of {list(BenchmarkReliability.__members__)}"
+            )
+        return v
+
+
 class RankingFullConfig(RankingBaseConfig):
     groups: dict[str, GroupConfig]
     inverse_factors: list[str] = Field(default_factory=list)
@@ -191,6 +230,9 @@ class RankingFullConfig(RankingBaseConfig):
     flags: FlagSeverityConfig = Field(default_factory=FlagSeverityConfig)
     confidence: ConfidenceConfig = Field(default_factory=ConfidenceConfig)
     momentum: MomentumConfig = Field(default_factory=MomentumConfig)
+    benchmark_reliability: BenchmarkReliabilityConfig = Field(
+        default_factory=BenchmarkReliabilityConfig
+    )
 
     @field_validator("groups")
     @classmethod

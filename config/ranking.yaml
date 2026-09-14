@@ -114,3 +114,12 @@ ranking:
       score_change_1q: 0.5
       score_change_1y: 0.3
       slope: 0.2
+
+  # P2.1:
+  benchmark_reliability:
+    bands:
+      invalid_max_n: 2          # n < 2  -> INVALID
+      low_max_n: 5              # n < 5  -> LOW
+      moderate_max_n: 10        # n < 10 -> MODERATE
+      good_max_n: 20            # n < 20 -> GOOD; n >= 20 -> STRONG
+    min_reliability_for_best_in_class: MODERATE

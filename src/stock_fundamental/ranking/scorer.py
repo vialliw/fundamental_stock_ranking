@@ -27,6 +27,7 @@ from .benchmark import (
 from .explain import add_explanation_columns
 from .flags import add_flag_columns
 from .peer import KEY_METRICS, add_peer_metrics
+from .reliability import add_benchmark_reliability
 
 logger = logging.getLogger(__name__)
 
@@ -381,6 +382,15 @@ def score_universe(
     _add_group_rank("sector", LEVEL_SECTOR)
     _add_group_rank("industry", LEVEL_INDUSTRY)
     _add_group_rank("peer_group", LEVEL_PEER_GROUP)
+
+    _rel_bands = ranking_cfg.benchmark_reliability.bands
+    for _col, _out in (
+        ("sector", "sector_benchmark_reliability"),
+        ("industry", "industry_benchmark_reliability"),
+        ("peer_group", "peer_benchmark_reliability"),
+    ):
+        if _col in df.columns:
+            add_benchmark_reliability(df, _col, _out, _rel_bands)
 
     return df.sort_values("rank")
 
