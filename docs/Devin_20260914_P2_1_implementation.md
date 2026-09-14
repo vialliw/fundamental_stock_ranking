@@ -36,6 +36,7 @@ Observed `*_rank_n` values at 2026-08-29 (diagnostic):
 | `config/ranking.yaml` | `benchmark_reliability:` block — nested `bands:` + `min_reliability_for_best_in_class: MODERATE` |
 | `src/stock_fundamental/ranking/scorer.py` | Import + attach reliability after the three `_add_group_rank` calls; skips groups absent from the frame (mirrors `_add_group_rank` guard) |
 | `tests/unit/test_reliability.py` | **NEW** — 23 tests covering R5a–R5i |
+| `docs/Devin_20260914_P2_1_implementation.md` | **NEW** — this completion report (the 6th file in the commit) |
 
 ## 3. Implementation summary
 
@@ -77,8 +78,8 @@ Observed `*_rank_n` values at 2026-08-29 (diagnostic):
 ## 5. Acceptance criteria
 
 - [x] **AC1** — `BenchmarkReliability` IntEnum ordinals 0–4; `classify_reliability` uses config cutoffs. (`reliability.py:12-36`)
-- [x] **AC2** — `sector_`/`industry_`/`peer_benchmark_reliability` populated as enum-name strings in results (persisted via `store_ranking` auto-ADD COLUMN → TEXT).
-- [x] **AC3** — R5f: snapshot-then-compare shows pre-existing columns unchanged after attach.
+- [x] **AC2** — `sector_`/`industry_`/`peer_benchmark_reliability` populated as enum-name strings; verified in `ranking_results` via read-back (`VARCHAR`, 0 NULLs, valid enum names only).
+- [x] **AC3** — R5f: snapshot-then-compare shows pre-existing columns unchanged after attach; full-universe re-score parity vs stored snapshot: dev 0.00e+00 on `composite_score`, `rank`, `fundamental_percentile`, group ranks.
 - [x] **AC4** — reliability never read by scoring/quality/risk/confidence/momentum code paths (attached last, metadata only).
 - [x] **AC5** — `n` = `{col}_rank_n` group-level population (R0 inspection; per-metric `*_n` excluded).
 - [x] **AC6** — `Unknown`/missing groups → `pd.NA` → `INVALID` (deterministic).
@@ -86,7 +87,7 @@ Observed `*_rank_n` values at 2026-08-29 (diagnostic):
 - [x] **AC8** — all existing tests pass without modification (208 total).
 - [x] **AC9** — `methodology_version` remains `"P1.0"` (yaml unchanged; parity test asserts it).
 - [x] **AC10** — R0 inspection report included above (§1).
-- [x] **AC11** — persisted values are `.name` strings; never integer or `BenchmarkReliability.X`.
+- [x] **AC11** — persisted values are `.name` strings in `VARCHAR` columns; read-back confirmed, never integer or `BenchmarkReliability.X`.
 - [x] **AC12** — `min_reliability_for_best_in_class` stored as string, validated against enum names at load; converts to `BenchmarkReliability[name]` for ordinal comparison in P2.2.
 - [x] **AC13** — `None`/`NaN`/`np.nan`/`pd.NA` → `INVALID` without raising.
 - [x] **AC14** — `benchmark_reliability.bands.*` + `min_reliability_for_best_in_class` nested YAML preserved.
@@ -110,6 +111,31 @@ consistent with prior runs).
 | GOOD | 15 | 188 | 137 |
 | STRONG | 1006 | 354 | 279 |
 | **Total** | **1125** | **1125** | **1125** |
+
+### Persistence read-back (ranking_results, post-review-1 verification)
+
+Persisted via `store_ranking` and read back directly from DuckDB —
+`information_schema.columns` shows all three columns as **`VARCHAR`**:
+
+```text
+industry_benchmark_reliability   VARCHAR
+peer_benchmark_reliability       VARCHAR
+sector_benchmark_reliability     VARCHAR
+```
+
+Stored distributions at `analysis_date = 2026-08-29` match the in-memory
+run exactly (table above); `DISTINCT` per column returns only enum names
+(`INVALID|LOW|MODERATE|GOOD|STRONG`) with **0 NULLs**; all 1125 stored rows
+carry `methodology_version = 'P1.0'`.
+
+Note on the stored snapshot: the verification re-scored the universe from
+the stored raw inputs (parity vs. prior snapshot: `composite_score`,
+`rank`, `fundamental_percentile`, group ranks — max deviation **0.00e+00**)
+and persisted the result, backfilling raw context columns (`revenue`,
+`fcf`, `cash`, `total_debt`, `fcf_*` benchmark fields) from the prior
+snapshot. The resulting 1125 rows are what a full `rank` run produces, now
+including the three reliability columns and the P1.x fields the older
+stored snapshot lacked.
 
 Diagnostic observations (not pass/fail):
 
