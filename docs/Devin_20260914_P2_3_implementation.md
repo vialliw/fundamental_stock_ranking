@@ -23,8 +23,7 @@ tests).
 
 | File | Change |
 |------|--------|
-| `src/stock_fundamental/reporting/profile.py` | NEW — `StockProfile`, `build_profile`, `screen_matches_for`, `render`, `to_text`, `to_json` |
-| `src/stock_fundamental/reporting/__init__.py` | NEW — reporting package marker |
+| `src/stock_fundamental/reporting/profile.py` | NEW — `StockProfile`, `build_profile`, `screen_matches_for`, `render`, `to_text`, `to_json` (in existing `reporting` package alongside `export.py`, `llm_pack.py`) |
 | `src/stock_fundamental/cli.py` | `stock-profile --ticker [--date] [--format text\|json]` command |
 | `tests/unit/test_profile.py` | NEW — 29 tests (R5a–R5j) |
 | `docs/Devin_20260914_P2_3_implementation.md` | this report |
@@ -166,4 +165,4 @@ parses with a bare `json.loads`/`jq` on stdout.
 
 ## 12. Commit
 
-`5f96bfe` — P2.3 stock profile: reporting layer, CLI, tests, report
+`361ddf4` — P2.3 stock profile: reporting layer, CLI, tests, report
