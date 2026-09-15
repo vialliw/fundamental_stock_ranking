@@ -173,4 +173,4 @@ emitted (Unknown group, `best_in_peer_group=false`); `BEST_INDUSTRY`
 
 ## 10. Commit
 
-`<pending>` — P2.4 reason codes: derived reasons + profile integration
+`98fe945` — P2.4 reason codes: derived reasons + profile integration
