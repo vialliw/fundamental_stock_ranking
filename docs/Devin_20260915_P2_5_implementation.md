@@ -6,7 +6,7 @@
 | **Milestone** | P2.5 (final P2 integration milestone) |
 | **Spec** | `docs/tasks/P2.5_output_design.md` v3 — approved for implementation at review round 2 |
 | **Spec commit** | `0e9a7bc` |
-| **Implementation commit** | `7c6c1f4` |
+| **Implementation commit** | `660887a` |
 | **Status** | Implementation complete; awaiting external review |
 
 ---
