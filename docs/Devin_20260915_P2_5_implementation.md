@@ -4,9 +4,9 @@
 |---|---|
 | **Date** | 2026-09-15 |
 | **Milestone** | P2.5 (final P2 integration milestone) |
-| **Spec** | `docs/tasks/P2.5_output_design.md` v3 — approved for implementation at review round 2 |
-| **Spec commit** | `0e9a7bc` |
-| **Implementation commit** | `660887a` |
+| **Spec** | `docs/tasks/P2.5_output_design.md` v4 — approved at review round 2; amended at implementation review 1 (compatibility boundary) |
+| **Spec commit** | `0e9a7bc` (+v4 amendment in `cd49b17`) |
+| **Implementation commits** | `660887a` + `cd49b17` (boundary amendment) |
 | **Status** | Implementation complete; awaiting external review |
 
 ---
