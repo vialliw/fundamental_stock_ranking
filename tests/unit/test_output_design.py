@@ -766,3 +766,43 @@ class TestCliIntegration:
         assert rc == 0
         assert (out2 / f"ranking_{OLDER}.csv").exists()
         assert not (out2 / "ranking_latest.csv").exists()
+
+
+# ---------------------------------------------------------------------------
+# R5i — legacy-snapshot compatibility boundary
+# ---------------------------------------------------------------------------
+
+
+class TestLegacyBoundary:
+    def test_pre_p21_snapshot_fails_actionably(
+        self, temp_duckdb, tmp_path, monkeypatch
+    ):
+        """A snapshot lacking P2.1 persisted inputs (leader flag + NULL
+        rank_n — the 2026-08-23-style state) fails fast with an actionable
+        error, writes nothing, and synthesizes no fields."""
+        _no_llm(monkeypatch)
+        _seed_ranking(
+            temp_duckdb,
+            [
+                _row(
+                    "A",
+                    1,
+                    best_in_industry=True,
+                    industry="Computer Storage Devices",
+                    industry_rank_n=None,
+                )
+            ],
+            OLDER,
+        )
+        # Keep a newer compatible snapshot so DATE stays the max date and
+        # the OLDER export is the one under test.
+        _seed_ranking(temp_duckdb, [_row("A", 1)], DATE)
+        _seed_latest_support(temp_duckdb)
+        out = tmp_path / "o"
+        with pytest.raises(ValueError) as exc:
+            _exporter(temp_duckdb, out).export_all(str(OLDER))
+        msg = str(exc.value)
+        assert str(OLDER) in msg
+        assert "historical ranking engine" in msg
+        # Nothing written — no dated outputs, no _latest set.
+        assert list(out.glob("*")) == []

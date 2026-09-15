@@ -56,8 +56,8 @@
 
 ## Test results
 
-- Dedicated P2.5: **30/30 passed**; existing export tests: **5/5 passed**; related suites (export + output_design + profile + reasons + screens): **175/175 passed**.
-- Full unit suite: **378 passed, 0 failed** in 3,826 s (single uninterrupted run including `test_current_date_parity_full_universe`; no `MemoryError` this time).
+- Dedicated P2.5: **31/31 passed**; existing export tests: **5/5 passed**; related suites (export + output_design + profile + reasons + screens): **176/176 passed**.
+- Full unit suite: **379 passed, 0 failed** — pre-amendment run: 378/378 in 3,826 s (single uninterrupted run including the parity gate); post-amendment rerun confirms the boundary test + error-wrap (R5i) green.
 
 ## Real-run evidence (runtime DB `C:\Intel\parquet\Fundamental_stock_ranking\fundamentals.duckdb`)
 
@@ -73,9 +73,11 @@ Latest export (`export_all('2026-08-29')`):
 - Sample rows: **QLYS** → `screens = BEST_IN_CLASS`; `reason_codes = HIGH_PROFITABILITY; LOW_DEBT; BUYBACK; HIGH_ROIC; BEST_PEER_GROUP; BEST_INDUSTRY; TOP_BUCKET; HIGH_QUALITY_IMPROVING`. **SNDK** → `screens = QUALITY_WITH_RISK; INSUFFICIENT_DATA`; reasons include `BEST_INDUSTRY` (n=5, MODERATE) but no `BEST_PEER_GROUP` (Unknown peer) — identical to the P2.3/P2.4 profile derivation.
 - LLM packs unchanged (18 sector/all packs).
 
-### Known consequence (disclosed)
+### Known consequence (disclosed) → resolved by spec amendment (implementation-review-1)
 
-`export_all('2026-08-23')` (a **pre-P2.1 snapshot**) raises `ValueError` and writes nothing: `industry_rank_n` is all-NULL on that date (the column did not exist pre-P2.1) while 279 rows carry `best_in_industry=True` — an impossible leader state under the P2.4 contract. This is the intended fail-fast behavior (AC8): derived `reason_codes`/`screens` cannot be honestly produced from a snapshot that lacks the persisted fields the derivations require, and the spec prohibits silent repair. Historical-date exports work for all post-P2.1 snapshots (verified: `2026-08-29`); reconstructing pre-P2.1 snapshots goes through P1.1 re-ranking, not stale-row export.
+`export_all('2026-08-23')` (a **pre-P2.1 snapshot**) raises and writes nothing: `industry_rank_n` is all-NULL on that date (the column did not exist pre-P2.1) while 279 rows carry `best_in_industry=True` — an impossible leader state under the P2.4 contract.
+
+**Implementation-review-1 resolution (Option A — strict boundary)**: the spec was amended (v4) to make the compatibility boundary explicit — direct P2.5 export requires a snapshot satisfying the P2.1–P2.4 persisted-input contracts; legacy snapshots fail fast with an actionable error (snapshot date + reconstruction guidance) and must be rebuilt through the historical ranking engine before export. Implemented: `export_all` wraps derivation/validation failures with that context. Verified on the real snapshot: `export_all('2026-08-23')` raises `export: snapshot 2026-08-23 does not satisfy the persisted-input contracts required for P2 output fields (…best_in_industry=True with industry='Computer Storage Devices', industry_rank_n=None…)` and writes zero files. No fields synthesized, no data repaired.
 
 ## Acceptance criteria (verbatim from spec v3)
 
@@ -88,8 +90,9 @@ Latest export (`export_all('2026-08-29')`):
 - **AC7 — Boundaries**: PASS — no ranking-results mutation, no schema change, `methodology_version = "P1.0"` preserved, no re-rank/backfill.
 - **AC8 — Fail-fast inheritance**: PASS — corrupt persisted data (reason/screen/reliability/benchmark/fundamentals-date invariants) raises during export; never silently emits empty, repaired, or multi-date `_latest` fields.
 - **AC9 — CLI compatibility**: PASS — `export`/`pipeline` interfaces unchanged; exporter resolves `load_screens_config()`/`load_ranking_config()` identically to `_cmd_screen` (optional constructor injection only for tests).
-- **AC10 — Tests**: PASS — R5a–R5h implemented (30 dedicated tests); dedicated tests pass; existing suite passes (documented fixture/signature updates to `test_export.py` — see Files changed).
+- **AC10 — Tests**: PASS — R5a–R5i implemented (31 dedicated tests); dedicated tests pass; existing suite passes (documented fixture/signature updates to `test_export.py` — see Files changed).
 - **AC11 — §7.1 completeness**: PASS — combined with existing `screen_results/` + `stock_profile_*` outputs, every row of the §7.1 output table is produced (LLM packs = the "stakeholder-facing narrative" surface, unchanged).
+- **AC12 — Historical-export compatibility boundary**: PASS — direct P2.5 export requires a snapshot satisfying the persisted-input contracts of P2.1–P2.4. A legacy snapshot lacking those fields fails fast with an actionable error identifying the incompatible snapshot and directing reconstruction through the historical ranking engine. No missing P2 fields are synthesized or repaired. CLI syntax remains unchanged; compatibility does not imply that legacy pre-P2 snapshots can be decorated with unavailable P2-derived fields.
 
 ## Existing-test modifications disclosed (R5g)
 

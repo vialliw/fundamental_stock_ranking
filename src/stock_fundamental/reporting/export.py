@@ -375,11 +375,24 @@ class RankingExporter:
         # Derivation and validation run before any output is written —
         # corrupt persisted data raises here (fail-fast), and no `_latest`
         # file is ever replaced until staging below succeeds.
-        derived, reason_lists = self._derive(persisted)
-        fundamentals_df = benchmarks_df = historical_df = None
+        # A snapshot lacking the P2.1–P2.4 persisted inputs (e.g. pre-P2.1
+        # rows) cannot carry derived screens/reason_codes; fail with an
+        # actionable compatibility error rather than synthesizing fields.
+        try:
+            derived, reason_lists = self._derive(persisted)
+            benchmarks_df = None
+            if is_latest:
+                benchmarks_df = self._benchmarks_df(persisted)
+        except (KeyError, ValueError) as e:
+            raise ValueError(
+                f"export: snapshot {analysis_date} does not satisfy the "
+                f"persisted-input contracts required for P2 output fields "
+                f"({e}). Reconstruct the snapshot through the historical "
+                f"ranking engine before exporting it."
+            ) from e
+        fundamentals_df = historical_df = None
         if is_latest:
             fundamentals_df = self._fundamentals_df(analysis_date)
-            benchmarks_df = self._benchmarks_df(persisted)
             historical_df = self._historical_df()
 
         csv_text = self._csv_text(derived)
