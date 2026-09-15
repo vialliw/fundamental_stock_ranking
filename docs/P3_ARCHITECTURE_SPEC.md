@@ -1,12 +1,13 @@
-# P3 Architecture Spec v0.3 — Valuation & Investment Ranking
+# P3 Architecture Spec v0.4 — Valuation & Investment Ranking
 
-**Status:** DRAFT v0.3 — for external review round 3
+**Status:** APPROVED v0.4 — P3 methodology gate passed at external review
+round 3 (subject to the three required cleanups now applied); ready for
+P3.1 task-spec derivation
 **Author:** PM / System Architect
 **Date:** 2026-09-15
 **Predecessor:** P2 milestone COMPLETE (P2.1–P2.5 all PASS; `cd49b17`)
-**Gating decision:** P3 implementation cannot begin until this spec passes
-external review (the "P3 methodology gate" — same process as P1's DEC-008
-and P2's DEC-022).
+**Gating decision:** passed — P3 implementation proceeds through
+task specs derived from this document.
 
 > **v0.2 changes:** Addresses 5 MUST-FIX and 3 SHOULD-FIX items from
 > external review round 1 (`P3_ARCHITECTURE_SPEC.review1.md`):
@@ -203,15 +204,20 @@ total_return_adjusted_close splits AND dividends/distributions
    - Historical market cap uses **`raw_close_asof × PIT
      shares_outstanding`** — both on the same historical basis, so splits
      cancel correctly.
-3. **P3.1 must ingest the corporate-action data needed to normalize
-   splits** (provider split factors or split-adjusted series verified
-   against provider split events), or explicitly defer historical
-   market-cap valuation until basis consistency is proven. This is a
-   gate-level requirement, not a task-level detail.
-4. The provider's adjustment semantics are verified at P3.1 R0 against
-   known split events (e.g., a ticker with a documented split must show
-   `raw_close` discontinuity and `split_adjusted_close` continuity across
-   the split date) — an empirical check, not a documentation-trust check.
+3. **Valuation-critical fields are `raw_close` + `price_date` +
+   `source` + `retrieved_at`.** Split-adjusted fields
+   (`split_adj_close`, provider `adj_close`, split events) are optional
+   audit/analysis data. If `split_adj_close` is populated its semantics
+   MUST be declared and empirically verified (per item 4) — but absence
+   of split-adjusted history does **not** block valuation, since
+   P3.1–P3.4 calculations use `raw_close` only. Corporate-action
+   normalization is **not** a P3.2 prerequisite.
+4. If the provider emits a split-adjusted series, its semantics are
+   verified at P3.1 R0 against known split events (a ticker with a
+   documented split must show `raw_close` discontinuity and
+   `split_adj_close` continuity across the split date) — an empirical
+   check, not a documentation-trust check — before the field is trusted
+   for any audit use.
 
 Q5/Q6 from v0.1 are resolved here at architecture level: the per-metric
 numerator basis is defined in §4.1's metric table; the residual task-level
@@ -462,6 +468,9 @@ VALUE_TRAP:
     - column: fcf_yield_peer_group_percentile   # cheap vs peers
       op: ">="
       value: 75            # top-quartile cheap
+    - column: fcf_yield_peer_group_observation_n  # metric sample sufficiency
+      op: ">="                                 # (§5.3 — explicit, not
+      value_from: "valuation.min_benchmark_observations"  #  implicit NULL)
     - column: peer_benchmark_reliability        # cheapness must be reliable
       op: ">="                                 # ordinal BenchmarkReliability
       value_from: "valuation.min_reliability_for_value_trap"  # default MODERATE
@@ -479,12 +488,19 @@ The condition uses ordinal `BenchmarkReliability` comparison (the P2.2
 lesson — never string comparison), threshold config-driven, default
 `MODERATE`, recalibratable without Python changes.
 
+**Both evidence requirements are explicit:** the `observation_n` condition
+documents metric-sample sufficiency directly in the screen rather than
+relying only on P3.3's NULL-percentile generation — `VALUE_TRAP` requires
+cheapness AND metric sample sufficiency AND group reliability AND good
+quality AND deteriorating trend, all auditable in the screen definition.
+
 Exact cheapness/quality values are calibration decisions at task-spec time;
-the architectural contract is: valuation percentile + reliability gate +
-quality + trend, config-driven, independent and overlapping like all
-P2.2 screens. If the screening engine's `value_from`/ordinal-comparison
-support does not cover reliability columns today, P3.4 extends the
-condition vocabulary — that is in-scope engine work, not a workaround.
+the architectural contract is: valuation percentile + explicit sufficiency
++ reliability gate + quality + trend, config-driven, independent and
+overlapping like all P2.2 screens. If the screening engine's
+`value_from`/ordinal-comparison support does not cover reliability columns
+today, P3.4 extends the condition vocabulary — that is in-scope engine
+work, not a workaround.
 
 ## 8. Output integration
 
@@ -506,7 +522,7 @@ condition vocabulary — that is in-scope engine work, not a workaround.
 
 | ID | Task | Depends on |
 |----|------|-----------|
-| P3.1 | Market data ingestion: `PriceProvider` interface + `PriceSemantics` declaration, first provider impl, `market_prices` cache, split/corporate-action normalization, `prices` CLI, pipeline stage, outage detection, coverage report | spec approval |
+| P3.1 | Market data ingestion: `PriceProvider` interface + `PriceSemantics` declaration, first provider impl, `market_prices` cache (`raw_close` required; split-adjusted fields optional/audit), `prices` CLI, pipeline stage, outage detection, coverage report | spec approval |
 | P3.2 | Valuation metrics: `shares_outstanding` XBRL mapping + re-ingest; FLOW/STOCK PIT joins; 8 ratios on verified price basis; NULL-domain + missing-reason vocabulary; `ranking_results` extension | P3.1 |
 | P3.3 | Relative valuation: industry/peer cheap-percentiles via frozen direction map + reliability bands; `valuation_score` + coverage fields | P3.2 |
 | P3.4 | `VALUE_TRAP` screen (+ engine `value_from`/ordinal-reliability support if needed) + profile `VALUATION` block + CSV decision on real coverage | P3.3 |
@@ -573,35 +589,40 @@ yfinance or an equivalent documented-semantics provider).
   `valuation_metric_coverage` = available weight / configured weight;
   score NULL below `valuation.min_coverage`; coverage never multiplied
   into the score; per-metric missing reason from the §5.2 vocabulary.
-- AC10b: Per-metric `{metric}_{dim}_observation_n` persisted;
+- AC11: Per-metric `{metric}_{dim}_observation_n` persisted;
   `cheap_percentile` NULL + `INSUFFICIENT_BENCHMARK` when observation_n <
   `valuation.min_benchmark_observations`, regardless of group population;
   P2.1 `BenchmarkReliability` semantics unchanged.
-- AC11: `VALUE_TRAP` requires benchmark reliability ≥
+- AC12: `VALUE_TRAP` requires explicit `observation_n` sufficiency AND
+  benchmark reliability ≥
   `valuation.min_reliability_for_value_trap` (default MODERATE, ordinal
   `BenchmarkReliability`, config-driven); no Python thresholds.
-- AC12: CSV stays at 65 columns through P3.1–P3.3; any P3.4 additions
+- AC13: CSV stays at 65 columns through P3.1–P3.3; any P3.4 additions
   decided on measured coverage, hard cap 70.
-- AC13: Provider outage is quantitatively defined (systemic error or
+- AC14: Provider outage is quantitatively defined (systemic error or
   failure-rate threshold); one bad ticker never aborts the batch;
   coverage report produced.
-- AC14: New tests per task spec; existing 379-test suite passes
+- AC15: New tests per task spec; existing 379-test suite passes
   unchanged; full-universe parity gate green.
 
 ## 12. Implementation-level notes for task-spec derivation
 
-- **P3.1 spec must pin**: provider choice + **`PriceSemantics`
-  verification** (empirical split-event check per §3.4.4 — trust but
-  verify), table DDL (cache semantics), as-of query contract, staleness +
-  outage config keys, rate-limit/retry policy, coverage report shape,
-  fake-provider test seam, corporate-action normalization path.
+- **P3.1 spec must pin**: provider choice; table DDL (cache semantics);
+  as-of query contract (`price_row_asof`); staleness + outage config keys;
+  rate-limit/retry policy; coverage report shape; fake-provider test seam.
+  `PriceSemantics` verification (empirical split-event check) applies only
+  if a split-adjusted field is populated — it is not a P3.2 prerequisite.
 - **P3.2 spec must pin**: `shares_outstanding` XBRL mapping +
-  re-ingestion scope (R0 must measure `EntityCommonStockSharesOutstanding`
-  coverage across the universe); the §4.0 dual-condition PIT contract
+  re-ingestion scope; the §4.0 dual-condition PIT contract
   (`instant_date ≤ D` AND `available_date ≤ D`, deterministic precedence);
   FLOW/STOCK TTM construction vs instant join; exact denominator column
   sources; the §5.2 missing-reason vocabulary; `ranking_results` column
-  additions.
+  additions. **P3.2 R0 is a hard observation gate** — it must report:
+  universe ticker count; tickers with PIT `shares_outstanding`; coverage
+  %; coverage by SEC concept; coverage by filing type; missing-ticker
+  sample/reasons; duplicate/amendment resolution counts. Materially poor
+  coverage returns to architecture review — **never** silently substitute
+  `diluted_shares`.
 - **P3.3 spec must pin**: which metrics get relatives, the config
   direction map + weights, `min_coverage` default, `{metric}_{dim}_
   observation_n` derivation + `min_benchmark_observations` default,
@@ -620,3 +641,4 @@ yfinance or an equivalent documented-semantics provider).
 | v0.1 | 2026-09-15 | Initial draft for external review |
 | v0.2 | 2026-09-15 | Review 1: 5 MUST-FIX + 3 SHOULD-FIX resolved — price/share basis contract, FLOW/STOCK PIT semantics, frozen cheap-percentile direction, coverage/confidence contract, VALUE_TRAP reliability gate; Q1–Q7 rulings applied; parity AC strengthened |
 | v0.3 | 2026-09-15 | Review 2: 3 MUST-FIX + 1 SHOULD-FIX resolved — market-cap same-historical-basis contract (raw_close × PIT shares), shares_outstanding dual-condition availability + precedence, metric-level observation_n sufficiency layer, basis-neutral price_row_asof |
+| v0.4 | 2026-09-15 | Review 3: methodology gate APPROVED; 3 required cleanups applied — split normalization removed as P3.2 prerequisite (raw_close-only valuation), VALUE_TRAP explicit observation_n gate, ACs renumbered AC1–AC15; P3.2 R0 hard observation gate added |
