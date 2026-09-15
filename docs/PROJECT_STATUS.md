@@ -6,9 +6,9 @@ Short-form status. The PM updates this after each accepted milestone.
 **Repo:** `vialliw/fundamental_stock_ranking` (branch `master`)
 **Last accepted commit:** `cd49b17` — P2.5: output design (65-col curated CSV; derived `screens`/`reason_codes`; `_latest` Parquet set; historical-export compatibility boundary)
 **Last QA result:** PASS (P2.5 — external review APPROVED round 2; 31 new tests; 379/379 full suite incl. parity gate; real 2026-08-29 export verified; `methodology_version` P1.0 preserved)
-**Current milestone:** P1 milestone COMPLETE. **P2 milestone COMPLETE** (P2.1–P2.5 all PASS); P3 Valuation is NEXT.
+**Current milestone:** P1 milestone COMPLETE. **P2 milestone COMPLETE** (P2.1–P2.5 all PASS). **P3 architecture v0.4 APPROVED** (`37f030a` — methodology gate passed); P3.1 in task-spec review.
 **Current blocking issues:** None
-**Active task spec:** None — P3 task-spec derivation pending
+**Active task spec:** `docs/tasks/P3.1_market_data_ingestion.md` **v2** (`bacaf87`) — resubmitted for external review; latest completed verdict: v1 HOLD (4 findings addressed in v2, closure pending v2 review). Implementation not started/not approved.
 
 ## Completed
 - P0.1 Security identity — PASS (`b292685`)
@@ -33,10 +33,11 @@ Short-form status. The PM updates this after each accepted milestone.
 - **P2 milestone COMPLETE** — P2.1–P2.5 all PASS; methodology `"P1.0"` frozen throughout; derived-not-persisted architecture held end-to-end.
 
 ## Current
-- None (P2 complete; P3 task-spec derivation next)
+- P3 architecture spec v0.4 — APPROVED (`37f030a`; methodology gate passed, 3 review rounds)
+- P3.1 Market Data Ingestion task spec v2 — under external review (`bacaf87`)
 
 ## Next
-- P3 Valuation / investment ranking (task-spec derivation, then implementation)
+- P3.1 implementation after task-spec approval; then P3.2 PIT valuation → P3.3 relative valuation → P3.4 screens/outputs (P3.5 composite integration = separate methodology gate)
 - P2 design debt resolution: DEBT-001/002 RESOLVED by P2.1; DEBT-003 (classification coverage), DEBT-007 (filings table), DEBT-009 (trajectory provenance) deferred
 
 ## Known design debt (see DESIGN_DEBT.md)
