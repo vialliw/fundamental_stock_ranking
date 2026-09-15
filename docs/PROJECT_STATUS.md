@@ -4,11 +4,11 @@ Short-form status. The PM updates this after each accepted milestone.
 
 **Project:** Fundamental Stock Ranking
 **Repo:** `vialliw/fundamental_stock_ranking` (branch `master`)
-**Last accepted commit:** `98fe945` — P2.4: machine-readable reason codes (derived `Reason` objects; leader/categorical/red-detail invariants; REASONS block + `reasons` JSON in stock profile)
-**Last QA result:** PASS (P2.4 — external review APPROVED round 1; 53 new tests; 348 tests verified incl. standalone parity rerun; real 2026-08-29 QLYS/SNDK runs; `methodology_version` P1.0 preserved)
-**Current milestone:** P1 milestone COMPLETE. P2.1 COMPLETE. P2.2 COMPLETE. P2.3 COMPLETE. P2.4 COMPLETE; P2.5 Output Design is NEXT.
+**Last accepted commit:** `cd49b17` — P2.5: output design (65-col curated CSV; derived `screens`/`reason_codes`; `_latest` Parquet set; historical-export compatibility boundary)
+**Last QA result:** PASS (P2.5 — external review APPROVED round 2; 31 new tests; 379/379 full suite incl. parity gate; real 2026-08-29 export verified; `methodology_version` P1.0 preserved)
+**Current milestone:** P1 milestone COMPLETE. **P2 milestone COMPLETE** (P2.1–P2.5 all PASS); P3 Valuation is NEXT.
 **Current blocking issues:** None
-**Active task spec:** P2.5 task-spec derivation pending
+**Active task spec:** None — P3 task-spec derivation pending
 
 ## Completed
 - P0.1 Security identity — PASS (`b292685`)
@@ -29,12 +29,14 @@ Short-form status. The PM updates this after each accepted milestone.
 - P2.2 Screening engine — PASS (`3edcd1b`) — 8 config-driven screens; `notna()`-masked predicates; ordinal `BenchmarkReliability` via `value_from` (single source); `screen --date/--only` → `screen_results/` CSVs; 58 new tests; 266 unit tests; real run: BEST_IN_CLASS 35, EMERGING_WINNERS 14, INSUFFICIENT_DATA 161, TOP_QUALITY/FUNDAMENTALLY_BROKEN 0 (calibration obs → DEBT-010).
 - P2.3 Stock profile — PASS (`361ddf4`) — persisted-row-only reporting layer; native-type normalization; group percentiles `100*(n-r+1)/n` from stored rank/n; strict reliability contract (Unknown→INVALID rendered, corrupt→raise); persisted `why_good`/`why_bad` only; single-row `ScreeningEngine.apply_all` membership (proven equivalent); `stock-profile --ticker/--date/--format` → `stock_profile_{T}_{D}.{txt,json}`; JSON-only stdout; 29 new tests; 295 unit tests; real run: QLYS Known-peer (BEST_IN_CLASS) + SNDK Unknown-peer (N/A + INVALID).
 - P2.4 Explainability extensions — PASS (`98fe945`) — `ranking/reasons.py` derived `Reason` objects (fixed §6.3 vocabulary, `kind` polarity, red-flag enrichment from persisted `red_flag_details`); strict invariants (impossible leaders raise, categorical drift raises, absent column→`KeyError` vs NULL→legitimate); leader caution suffix via ordinal reliability vs config min; `REASONS` text block + `reasons` JSON in profile; 53 new tests; 348 tests verified (resource-interrupted full run + standalone parity pass); real run: QLYS (BEST_PEER_GROUP n=69 STRONG) + SNDK (no peer leader, enriched DILUTION, WEAK_QUALITY).
+- P2.5 Output design — PASS (`660887a` + `cd49b17`) — `MAIN_CSV_COLUMNS` 65-col curated whitelist (budget 70); derived `screens`/`reason_codes` at export via implemented P2.2/P2.4 APIs (never persisted); surface separation (CSV curated / Parquet schema+2 / JSON +2+structured `reasons`); `_latest` set (`ranking_latest.csv` byte-copy, `fundamentals_latest`/`benchmarks_latest`/`historical_scores` parquet) only on `MAX(analysis_date)` export, stage-then-publish; benchmarks long-format echo w/ NULL-aware constancy; `fundamental_metrics` single-date invariant; pre-P2.1 snapshots fail fast with actionable reconstruction error (AC12 boundary); 31 new tests; 379 unit tests; real run: QLYS BEST_IN_CLASS + 8 reason codes, benchmarks 960 rows industry+peer_group.
+- **P2 milestone COMPLETE** — P2.1–P2.5 all PASS; methodology `"P1.0"` frozen throughout; derived-not-persisted architecture held end-to-end.
 
 ## Current
-- None (P2.4 complete; P2.5 task-spec derivation next)
+- None (P2 complete; P3 task-spec derivation next)
 
 ## Next
-- P2.5 Output design (task-spec derivation, then implementation)
+- P3 Valuation / investment ranking (task-spec derivation, then implementation)
 - P2 design debt resolution: DEBT-001/002 RESOLVED by P2.1; DEBT-003 (classification coverage), DEBT-007 (filings table), DEBT-009 (trajectory provenance) deferred
 
 ## Known design debt (see DESIGN_DEBT.md)
@@ -46,7 +48,7 @@ Short-form status. The PM updates this after each accepted milestone.
 6. Screen-threshold calibration: `TOP_QUALITY`/`FUNDAMENTALLY_BROKEN` select 0 on 2026-08-29 — monitor across snapshots (DEBT-010); no threshold change without review.
 
 ## Test baseline
-- `pytest tests/unit` → 348 passed as of P2.4 (includes full-universe parity gate; verified via full run + standalone parity rerun after a transient system MemoryError)
+- `pytest tests/unit` → 379 passed as of P2.5 (single uninterrupted run incl. full-universe parity gate)
 - Full `rank` → 1,125 companies; securities/classification/benchmark reports
   all PASS; silent fallbacks = 0
 - Historical integration → 15 passed (1:45:48); full-universe parity 0.00e+00

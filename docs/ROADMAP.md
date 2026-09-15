@@ -42,15 +42,15 @@ position.
 | P2.2 | Screening engine | PASS | `3edcd1b` — 8 screens in `config/screens.yaml`; null-safe predicates; ordinal reliability via `value_from`; CLI `screen` → `screen_results/` CSVs; 58 tests; methodology P1.0 frozen |
 | P2.3 | Stock profile | PASS | `361ddf4` — `reporting/profile.py` + `stock-profile` CLI; persisted-row only; group percentiles from stored rank/n; strict reliability/explanation contracts; text+JSON; 29 tests; 295 suite; methodology P1.0 frozen |
 | P2.4 | Explainability extensions | PASS | `98fe945` — `ranking/reasons.py` derived `Reason` objects; fixed vocabulary + strict invariants; REASONS block + `reasons` JSON in profile; 53 tests; methodology P1.0 frozen |
-| P2.5 | Output design | Next | Column discipline, output partitioning; depends on P2.2/P2.3 |
+| P2.5 | Output design | PASS | `660887a` + `cd49b17` — 65-col curated CSV; derived `screens`/`reason_codes`; `_latest` parquet set (fundamentals/benchmarks/historical); NULL-aware benchmark echo; stage-then-publish; pre-P2.1 snapshots fail fast w/ reconstruction guidance; 31 tests; 379 suite; methodology P1.0 frozen |
 
-Spec: `P2_ARCHITECTURE_SPEC.md` v0.5 (APPROVED — P2 methodology gate passed in review round 5).
+Spec: `P2_ARCHITECTURE_SPEC.md` v0.5 (APPROVED — P2 methodology gate passed in review round 5). **P2 milestone COMPLETE.**
 
 ## P3 — Valuation / investment ranking
 
 | ID | Milestone | Status | Notes |
 |----|-----------|--------|-------|
-| P3 | Valuation + investment ranking | Pending | |
+| P3 | Valuation + investment ranking | Next | |
 
 ## Sequencing rules
 - P0.5 cannot start until P0.4 is fully closed (follow-up defects fixed).

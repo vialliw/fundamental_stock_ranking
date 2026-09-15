@@ -79,7 +79,7 @@ Latest export (`export_all('2026-08-29')`):
 
 **Implementation-review-1 resolution (Option A — strict boundary)**: the spec was amended (v4) to make the compatibility boundary explicit — direct P2.5 export requires a snapshot satisfying the P2.1–P2.4 persisted-input contracts; legacy snapshots fail fast with an actionable error (snapshot date + reconstruction guidance) and must be rebuilt through the historical ranking engine before export. Implemented: `export_all` wraps derivation/validation failures with that context. Verified on the real snapshot: `export_all('2026-08-23')` raises `export: snapshot 2026-08-23 does not satisfy the persisted-input contracts required for P2 output fields (…best_in_industry=True with industry='Computer Storage Devices', industry_rank_n=None…)` and writes zero files. No fields synthesized, no data repaired.
 
-## Acceptance criteria (verbatim from spec v3)
+## Acceptance criteria (verbatim from spec v4)
 
 - **AC1 — Column discipline**: PASS — `ranking_{date}.csv` / `ranking_latest.csv` contain exactly the R1a whitelist (`MAIN_CSV_COLUMNS`, 65 columns, ordered); count asserted from the constant; hard budget 70.
 - **AC2 — P2 columns present**: PASS — `sector_benchmark_reliability`, `industry_benchmark_reliability`, `peer_benchmark_reliability` (persisted names verbatim), `screens`, `reason_codes` (derived flat `"; "`-joined) all present in the main CSV.
