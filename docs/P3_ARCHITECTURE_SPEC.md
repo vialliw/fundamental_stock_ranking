@@ -1,12 +1,36 @@
-# P3 Architecture Spec v0.1 — Valuation & Investment Ranking
+# P3 Architecture Spec v0.2 — Valuation & Investment Ranking
 
-**Status:** DRAFT v0.1 — for external review
+**Status:** DRAFT v0.2 — for external review round 2
 **Author:** PM / System Architect
 **Date:** 2026-09-15
 **Predecessor:** P2 milestone COMPLETE (P2.1–P2.5 all PASS; `cd49b17`)
 **Gating decision:** P3 implementation cannot begin until this spec passes
 external review (the "P3 methodology gate" — same process as P1's DEC-008
 and P2's DEC-022).
+
+> **v0.2 changes:** Addresses 5 MUST-FIX and 3 SHOULD-FIX items from
+> external review round 1 (`P3_ARCHITECTURE_SPEC.review1.md`):
+> (1) `adj_close × diluted_shares` market-cap contract rejected — explicit
+> three-way price-adjustment semantics + share-basis contract (§3.4);
+> (2) PIT fundamentals separated by accounting type — FLOW metrics get TTM
+> construction, STOCK metrics get latest instant observation; empirical
+> finding: `diluted_shares` is weighted-average, not shares outstanding
+> (§4.0);
+> (3) valuation percentile direction frozen — `0=expensive, 100=cheap`,
+> explicit per-metric direction map in config (§5.1);
+> (4) `valuation_score` coverage/confidence contract — count, coverage,
+> minimum-coverage eligibility, formal missing-reason vocabulary (§5.2);
+> (5) `VALUE_TRAP` requires minimum benchmark reliability, config-driven
+> via ordinal `BenchmarkReliability` (§7);
+> (6) `market_prices` is an idempotent canonical price cache, not
+> append-only (§3.2);
+> (7) provider outage quantified (§3.5);
+> (8) price availability vs valuation eligibility persisted separately
+> (§4.2).
+> Reviewer rulings applied: Q2 → persist in `ranking_results`;
+> Q3 → orthogonal axis, `P1.0` frozen through P3.1–P3.4;
+> Q4 → 65-col CSV frozen until P3.4 coverage data; Q7 → NULL + reason.
+> Regression strengthened to full-universe exact parity (AC8).
 
 > This spec settles the open architectural questions for P3: the market-data
 > source, point-in-time valuation semantics, relative-valuation machinery,
@@ -53,11 +77,15 @@ Concretely:
 ## 2. Prerequisites — all satisfied
 
 - P0/P1/P2 complete and validated (Master Spec §23 precondition met).
-- `diluted_shares` already ingested (`normalized_facts`: 649,680 facts /
-  1,119 tickers; `fundamental_metrics`: 1,056 rows) — share counts available
-  for market cap.
 - `total_debt`, `cash`, `eps`/`net_income`, `revenue`, `fcf`, `ebitda`-proxies
-  persisted in `ranking_results` — all valuation denominators exist.
+  persisted in `ranking_results` — valuation denominators exist.
+- **Verified (v0.2 R0): `diluted_shares` is weighted-average, NOT shares
+  outstanding.** `normalized_facts` breakdown: 646,325 duration facts across
+  1,086 tickers from `WeightedAverageNumberOfDilutedSharesOutstanding`
+  (a flow statistic), versus only ~33 tickers with instant-dated
+  `dei:EntityCommonStockSharesOutstanding` / `us-gaap:CommonStockSharesOutstanding`.
+  Using it for market cap would multiply price by a period-average — wrong.
+  P3 must ingest `EntityCommonStockSharesOutstanding` explicitly (§4.0).
 - `requests` is the established HTTP client (`sec/client.py`).
 - P1.1 historical reconstruction + P1.2 methodology-version isolation give
   the machinery P3 needs if the composite ever changes.
@@ -83,21 +111,25 @@ paid vendor. The interface must make swapping providers a config change.
 Rationale: licensing/rate-limit/ToS risk lives behind one interface; tests
 use a fake provider.
 
-### 3.2 `market_prices` table (append-only, auditable)
+### 3.2 `market_prices` table — idempotent canonical price cache
 
 ```text
 ticker          TEXT
 price_date      DATE          -- trading day
 close           DOUBLE        -- as-reported close
-adj_close       DOUBLE        -- split/dividend-adjusted close
+split_adj_close DOUBLE        -- split-only adjusted (see §3.4)
+adj_close       DOUBLE        -- provider's adjusted close (semantics
+                              --   documented per provider, §3.4)
 source          TEXT          -- provider name (auditability)
-retrieved_at    TIMESTAMP     -- ingestion audit trail
-PRIMARY KEY equivalent: (ticker, price_date, source)
+retrieved_at    TIMESTAMP     -- last-retrieved timestamp
+UNIQUE (ticker, price_date, source)
 ```
 
-Append-only like `raw_facts`/`normalized_facts`: ingestion is idempotent
-re-pull (same key → overwrite or skip, never duplicate). No mutation of
-prior rows once written.
+This is a **canonical price cache**, not an append-only log: re-ingesting a
+`(ticker, price_date, source)` key **upserts** (provider corrections and
+restated adjustments legitimately overwrite — `retrieved_at` refreshes).
+If provider-correction auditing is ever needed, it goes in a separate
+ingestion-history table; this table does not pretend to be immutable.
 
 ### 3.3 Point-in-time price semantics — the core contract
 
@@ -111,26 +143,52 @@ price_asof(ticker, D) = close/adj_close where price_date =
 - **Never** a price after D (PIT leakage = the cardinal sin, same as
   `available_date` in fundamentals).
 - Staleness tolerance: if `D − price_date > max_price_lag_days` (config,
-  default ~7 calendar days covering holiday weekends) → the row's
-  valuation fields are NULL + flagged stale, **not** failed — a stale
-  price is a data-availability fact, not corruption.
-- Missing history entirely (delisted, provider gap) → NULL valuation
-  fields, flagged; never zero, never forward-filled from the future.
+  default ~7 calendar days covering holiday weekends) → `price_status =
+  STALE` and valuation fields are NULL, **not** failed — a stale price is
+  a data-availability fact, not corruption.
+- Missing history entirely (delisted, provider gap) → `price_status =
+  MISSING`, NULL valuation fields; never zero, never forward-filled from
+  the future.
 
-### 3.4 Split-adjustment basis — must be consistent
+### 3.4 Price/share adjustment-basis contract — MUST-FIX 1
 
-Share counts come from filings (`diluted_shares`, as-reported for the
-filing period). Prices must therefore be on a **split-adjusted basis
-consistent with the share count's filing basis**, or market cap is wrong
-by the split factor. Contract:
+Three economically different series exist and must be distinguished
+explicitly — a provider's generic `adj_close` must **never** be assumed to
+mean "split-adjusted":
 
-- Store both `close` (raw) and `adj_close` (split-adjusted).
-- `market_cap = adj_close_asof × diluted_shares_asof` where share count is
-  the latest fact with `available_date ≤ D` (same PIT join as metrics).
-- Documented caveat: share-count drift between the price date and the
-  share-count filing date is accepted (next filing corrects it); the
-  alternative — restating shares per price date — is not feasible from
-  SEC data alone. Recorded as a known limitation, not silently ignored.
+```text
+raw_close                   as-traded price on price_date
+split_adjusted_close        normalized for stock splits only
+total_return_adjusted_close splits AND dividends/distributions
+                            (a return series, NOT a price)
+```
+
+**Architecture contract:**
+
+1. The `PriceProvider` adapter must **declare and document** the adjustment
+   semantics of every price field it emits (`PriceSemantics` metadata:
+   which field is raw / split-only / total-return). A provider that cannot
+   document this cannot supply valuation prices.
+2. Valuation calculations may use **only** a price series whose split basis
+   is demonstrably consistent with the share/EPS denominator:
+   - `total_return_adjusted_close` is **forbidden** for market cap and
+     price-based multiples (it bakes in reinvested dividends — it is a
+     cumulative-return index, not a historical price).
+   - Historical market cap requires `split_adjusted_close` consistent with
+     the filing basis of the share count (§4.0).
+3. **P3.1 must ingest the corporate-action data needed to normalize
+   splits** (provider split factors or split-adjusted series verified
+   against provider split events), or explicitly defer historical
+   market-cap valuation until basis consistency is proven. This is a
+   gate-level requirement, not a task-level detail.
+4. The provider's adjustment semantics are verified at P3.1 R0 against
+   known split events (e.g., a ticker with a documented split must show
+   `raw_close` discontinuity and `split_adjusted_close` continuity across
+   the split date) — an empirical check, not a documentation-trust check.
+
+Q5/Q6 from v0.1 are resolved here at architecture level: the per-metric
+numerator basis is defined in §4.1's metric table; the residual task-level
+work is implementing the declared basis, not choosing it.
 
 ### 3.5 Ingestion mechanics
 
@@ -139,43 +197,84 @@ by the split factor. Contract:
   not block or interleave with SEC ingestion).
 - Rate limiting, retries, and per-ticker failure isolation (one bad ticker
   logs + continues; a provider outage fails the stage loudly).
+- **Outage is defined quantitatively** (config keys): the stage fails when
+  (a) a systemic error occurs — auth rejection, or HTTP 5xx/timeouts on the
+  first `outage_probe_n` consecutive requests — or (b) per-ticker failure
+  rate exceeds `max_failure_rate` (default ~10%) over the attempted batch.
+  A single bad ticker is a coverage event, not an outage.
 - Coverage report: tickers with no price data, stale prices, gaps —
   surfaced like the existing data-quality reports.
 
 ## 4. Valuation metrics
 
+### 4.0 PIT fundamentals by accounting type — MUST-FIX 2
+
+"Latest fact where `available_date ≤ D`" is **not** uniform semantics.
+Valuation fundamentals split by accounting type:
+
+```text
+FLOW / duration metrics          STOCK / instant metrics
+  revenue, net income, EPS,        cash, total_debt,
+  FCF, EBITDA                      shares_outstanding
+  → TTM constructed from           → latest PIT-available
+    PIT-available periods            balance-sheet observation
+    (period end_date ≤ D,            (instant_date ≤ D,
+    fact available_date ≤ D)         fact available_date ≤ D)
+```
+
+**Shares outstanding — verified correction.** `diluted_shares` is a
+weighted-average flow statistic (646k duration facts / 1,086 tickers), not
+point-in-time shares. P3 must add a distinct `shares_outstanding` metric to
+the XBRL mapping sourced from `dei:EntityCommonStockSharesOutstanding` +
+`us-gaap:CommonStockSharesOutstanding` (cover-page facts, instant-dated —
+near-universal coverage expected, verified at P3.2 R0). Market cap uses
+`shares_outstanding`, never weighted-average `diluted_shares`.
+`diluted_shares` remains correct only as the EPS denominator's own basis.
+
 Per company per `analysis_date` — all PIT (price_asof × fundamentals_asof):
 
-| Metric | Formula | Notes |
-|--------|---------|-------|
-| `market_cap` | `adj_close_asof × diluted_shares_asof` | §3.4 basis |
-| `enterprise_value` | `market_cap + total_debt − cash` | persisted terms |
-| `pe_ttm` | `close_asof / eps_diluted_ttm` | NULL when EPS ≤ 0 (meaningless, not error) |
-| `ev_ebitda` | `enterprise_value / ebitda_ttm` | NULL when EBITDA ≤ 0 |
-| `ev_sales` | `enterprise_value / revenue_ttm` | |
-| `p_fcf` | `market_cap / fcf_ttm` | NULL when FCF ≤ 0 |
-| `fcf_yield` | `fcf_ttm / market_cap` | inverse of P/FCF — positive-domain safe |
-| `peg` | `pe_ttm / eps_growth` (or revenue growth fallback) | NULL when growth ≤ 0 |
+| Metric | Formula | Price basis | Notes |
+|--------|---------|-------------|-------|
+| `market_cap` | `split_adj_close_asof × shares_outstanding_asof` | split-adjusted | §3.4/§4.0 contract |
+| `enterprise_value` | `market_cap + total_debt − cash` | — | STOCK terms, latest instant ≤ D |
+| `pe_ttm` | `split_adj_close_asof / eps_diluted_ttm` | split-adjusted | NULL when EPS ≤ 0 |
+| `ev_ebitda` | `enterprise_value / ebitda_ttm` | — | NULL when EBITDA ≤ 0 |
+| `ev_sales` | `enterprise_value / revenue_ttm` | — | FLOW denominator TTM |
+| `p_fcf` | `market_cap / fcf_ttm` | — | NULL when FCF ≤ 0 |
+| `fcf_yield` | `fcf_ttm / market_cap` | — | positive-domain-safe inverse |
+| `peg` | `pe_ttm / eps_growth_ttm` | — | NULL when growth ≤ 0 |
 
-Negative-denominator ratios → **NULL with the domain recorded**
-(`value_domain_ok` flag or explicit NULL + reason), never a meaningless
-negative multiple and never clamped — same discipline as P0.3's
-"silent fallbacks = 0".
+Every per-share ratio numerator uses the **same split basis as its
+denominator's share count** — `split_adj_close` pairs with
+filing-basis shares/EPS. `raw_close` is stored for audit/display but is
+never a valuation input (it breaks silently across splits).
 
-### 4.1 Persistence — flagged decision (§10, Q2)
+Negative-denominator ratios → **NULL with the domain recorded**, never a
+meaningless negative multiple and never clamped — same discipline as
+P0.3's "silent fallbacks = 0".
 
-Two options:
+### 4.1 Persistence — reviewer ruling: extend `ranking_results` (Q2 = A)
 
-- **A (recommended):** extend `ranking_results` with valuation columns —
-  consistent with the established "one wide row per company per snapshot"
-  model; benchmark medians/percentiles land alongside fundamentals
-  medians; the curated CSV is unaffected (explicit whitelist).
-- **B:** separate `valuation_results(analysis_date, ticker, …)` table —
-  keeps `ranking_results` frozen but introduces a second snapshot table
-  and join surface everywhere.
+Valuation columns persist **in `ranking_results`** — consistent with the
+established "one wide row per company per snapshot" model; benchmark
+medians/percentiles land alongside fundamentals medians; Parquet/JSON pick
+them up automatically (full-fidelity surfaces); the curated CSV is
+unaffected (explicit 65-col whitelist, §8).
 
-Option A preserves the single-snapshot-row model and the derived-at-export
-precedent; flagging for the reviewer.
+### 4.2 Price availability vs valuation eligibility — separate fields
+
+Two distinct states, both persisted (SHOULD-FIX: no broad single flag):
+
+```text
+price_asof_date          DATE   -- the price_date actually used
+price_lag_days           INT    -- analysis_date − price_asof_date
+price_status             TEXT   -- OK | STALE | MISSING
+
+valuation_metric_count   INT    -- metrics with a valid value
+valuation_metric_coverage DOUBLE-- available weight / configured weight (§5.2)
+valuation_status         TEXT   -- OK | PARTIAL | UNAVAILABLE
+                                 (+ per-metric missing reason, §5.2)
+```
 
 ## 5. Relative valuation (reuse, don't rebuild)
 
@@ -190,10 +289,65 @@ benchmark machinery rather than inventing a second normalizer:
   P3 does not add sector benchmark symmetry for its own sake; valuation
   relatives follow the existing industry/peer_group dimensions.
 
-A composite **`valuation_score`** (higher = cheaper relative to group) is
-proposed as a weighted blend of the ratio percentiles (weights in config,
-e.g. equal-weight over available metrics). Whether it feeds anything beyond
-display/screens is §6's methodology question.
+### 5.1 Percentile directionality — frozen at architecture level (MUST-FIX 3)
+
+Valuation metrics have opposite economic directions (`pe_ttm` lower=cheap,
+`fcf_yield` higher=cheap). All relative percentiles must share one
+interpretation:
+
+```text
+cheap_percentile semantics:  0 = most expensive in group
+                           100 = cheapest in group
+```
+
+Direction is **config-declared per metric**, never inferred from names:
+
+```yaml
+valuation:
+  metrics:
+    pe_ttm:    { direction: lower_is_cheaper, weight: 1.0 }
+    ev_ebitda: { direction: lower_is_cheaper, weight: 1.0 }
+    ev_sales:  { direction: lower_is_cheaper, weight: 1.0 }
+    p_fcf:     { direction: lower_is_cheaper, weight: 1.0 }
+    fcf_yield: { direction: higher_is_cheaper, weight: 1.0 }
+    peg:       { direction: lower_is_cheaper, weight: 1.0 }
+```
+
+`lower_is_cheaper` → `cheap_percentile = 100 − raw_percentile`;
+`higher_is_cheaper` → `cheap_percentile = raw_percentile`. An undeclared
+metric direction fails config validation at startup — same ordered-partition
+philosophy as the P2.1 reliability bands.
+
+### 5.2 `valuation_score` — coverage/confidence contract (MUST-FIX 4)
+
+Equal-weight-over-available makes a 6-metric score and a 1-metric score
+non-comparable. The contract:
+
+```text
+valuation_score           = weighted mean of available cheap_percentiles
+valuation_metric_coverage = sum(weights of valid metrics)
+                          / sum(all configured weights)
+valuation_score is NULL   when coverage < valuation.min_coverage (config)
+```
+
+`valuation_score` is **not** multiplied by coverage — economic valuation
+and confidence stay separate (the P1 quality-vs-data-quality precedent).
+Coverage travels alongside as `valuation_metric_count` /
+`valuation_metric_coverage` (§4.2) so consumers can gate on it.
+
+Every missing metric carries a **formal missing-reason vocabulary**
+(satisfies AC11 — every NULL explainable):
+
+```text
+MISSING_PRICE              no price row at all
+STALE_PRICE                price beyond max_price_lag_days
+MISSING_DENOMINATOR        required fundamental absent
+NON_POSITIVE_DENOMINATOR   denominator ≤ 0 (domain N/A)
+INSUFFICIENT_BENCHMARK     group too small → INVALID reliability
+```
+
+Persisted as a per-metric reason map (like `red_flag_details`' structured
+JSON) so screens/profiles can explain why a stock has no valuation.
 
 ## 6. Methodology version — the central decision
 
@@ -229,6 +383,9 @@ VALUE_TRAP:
     - column: fcf_yield_peer_group_percentile   # cheap vs peers
       op: ">="
       value: 75            # top-quartile cheap
+    - column: peer_benchmark_reliability        # cheapness must be reliable
+      op: ">="                                 # ordinal BenchmarkReliability
+      value_from: "valuation.min_reliability_for_value_trap"  # default MODERATE
     - column: quality_status
       op: "IN"
       value: ["EXCELLENT", "GOOD"]
@@ -237,17 +394,26 @@ VALUE_TRAP:
       value: "DETERIORATING"
 ```
 
-Exact conditions/values are calibration decisions at task-spec time; the
-architectural contract is only: valuation percentile + quality + trend,
-config-driven, independent and overlapping like all P2.2 screens.
+**Reliability gate is architectural (MUST-FIX 5):** cheap-vs-5-peers is not
+evidence of a trap — the screen may not fire on an unreliable benchmark.
+The condition uses ordinal `BenchmarkReliability` comparison (the P2.2
+lesson — never string comparison), threshold config-driven, default
+`MODERATE`, recalibratable without Python changes.
+
+Exact cheapness/quality values are calibration decisions at task-spec time;
+the architectural contract is: valuation percentile + reliability gate +
+quality + trend, config-driven, independent and overlapping like all
+P2.2 screens. If the screening engine's `value_from`/ordinal-comparison
+support does not cover reliability columns today, P3.4 extends the
+condition vocabulary — that is in-scope engine work, not a workaround.
 
 ## 8. Output integration
 
-- **Main CSV**: the 65-col whitelist + 70-col budget leave ~5 columns of
-  headroom. Proposal: add **at most** `market_cap`, `fcf_yield`,
-  `pe_ttm`, `valuation_score` (+ `value_trap` membership already flows
-  through `screens`) — or keep CSV untouched and put valuation in
-  Parquet/profile only. §10, Q4 — flagged.
+- **Main CSV**: stays **frozen at 65 columns** through P3.1–P3.3 (reviewer
+  ruling, Q4). The CSV is a stable consumer interface — additions are
+  decided in P3.4 only after real valuation coverage is measured, and only
+  if they buy something concrete (`value_trap` membership already flows
+  through `screens` regardless).
 - **Parquet/JSON**: valuation columns flow automatically (full-fidelity
   surfaces take all persisted columns).
 - **Profile**: add a `VALUATION` block (market cap, EV, key multiples,
@@ -261,70 +427,97 @@ config-driven, independent and overlapping like all P2.2 screens.
 
 | ID | Task | Depends on |
 |----|------|-----------|
-| P3.1 | Market data ingestion: `PriceProvider` interface, first provider impl, `market_prices` table, `prices` CLI, pipeline stage, coverage report | spec approval |
-| P3.2 | Valuation metrics: PIT as-of joins (price × shares × fundamentals), 8 ratios, NULL-domain discipline, persistence | P3.1 |
-| P3.3 | Relative valuation: industry/peer medians + percentiles + reliability bands; `valuation_score` | P3.2 |
-| P3.4 | `VALUE_TRAP` screen + profile `VALUATION` block + CSV/parquet export integration | P3.3 |
+| P3.1 | Market data ingestion: `PriceProvider` interface + `PriceSemantics` declaration, first provider impl, `market_prices` cache, split/corporate-action normalization, `prices` CLI, pipeline stage, outage detection, coverage report | spec approval |
+| P3.2 | Valuation metrics: `shares_outstanding` XBRL mapping + re-ingest; FLOW/STOCK PIT joins; 8 ratios on verified price basis; NULL-domain + missing-reason vocabulary; `ranking_results` extension | P3.1 |
+| P3.3 | Relative valuation: industry/peer cheap-percentiles via frozen direction map + reliability bands; `valuation_score` + coverage fields | P3.2 |
+| P3.4 | `VALUE_TRAP` screen (+ engine `value_from`/ordinal-reliability support if needed) + profile `VALUATION` block + CSV decision on real coverage | P3.3 |
 | P3.5 | (gated, optional) composite integration → `methodology_version "P3.0"` | separate methodology review |
 
-Sequencing: strict P3.1 → P3.2 → P3.3 → P3.4; P3.5 is a distinct
-methodology decision, not part of the default sequence.
+Sequencing: strict P3.1 → P3.2 → P3.3 → P3.4 — reviewer explicitly requires
+P3.2 and P3.3 remain separate gates (PIT valuation correctness is proven
+before relative normalization begins). P3.5 is a distinct methodology
+decision, not part of the default sequence.
 
-## 10. Open questions — for external review
+## 10. Reviewer rulings on open questions (round 1)
 
-| # | Question | Current recommendation |
-|---|----------|------------------------|
-| Q1 | Which price provider first? | yfinance (free, daily history, split-adjusted `adj_close`); interface keeps it swappable. **PM decision** (licensing/ToS acceptable? paid vendor preferred?) |
-| Q2 | Persist valuation into `ranking_results` (A) or separate table (B)? | A — consistent with wide-snapshot model; CSV unaffected |
-| Q3 | Methodology: orthogonal axis only, or composite integration in P3? | Orthogonal only; composite integration = separate gated P3.5 |
-| Q4 | Add ≤4 valuation columns to the 65-col CSV or keep it frozen? | Lean add (`market_cap`, `fcf_yield`, `pe_ttm`, `valuation_score`) — but budget is hard-capped at 70; if reviewer prefers frozen CSV, valuation lives in parquet/profile only |
-| Q5 | `adj_close` vs `close` for `market_cap`? | `adj_close` × filing-basis shares (§3.4); share-drift caveat documented |
-| Q6 | Raw close or adjusted for ratio numerators? | P/E-style ratios should use the **same basis** as their denominators — raw `close` vs split-basis EPS needs care; spec the basis per metric at task time |
-| Q7 | Delisted/no-price tickers? | NULL valuation fields + coverage-flagged; never exclude silently from the universe |
+| # | Question | Ruling |
+|---|----------|--------|
+| Q1 | Price provider | **Abstraction approved; provider not frozen.** yfinance acceptable for development/prototyping, but only after its adjustment semantics are verified per §3.4. Provider behavior must not become methodology. PM still owns the licensing/ToS decision for production use. |
+| Q2 | Persistence | **Extend `ranking_results`** (Option A) — settled. |
+| Q3 | Methodology | **Orthogonal axis; `P1.0` frozen** through P3.1–P3.4 — settled. |
+| Q4 | CSV | **Keep 65-column CSV frozen** through P3.1–P3.3; reconsider additions in P3.4 on measured coverage. |
+| Q5 | Market-cap price basis | v0.1 proposal **rejected** — replaced by §3.4 contract (`split_adj_close` × `shares_outstanding`, split-only basis). |
+| Q6 | Ratio numerator basis | **Defined per metric in §4 table** — `split_adj_close` paired with filing-basis denominators; `raw_close` never a valuation input. |
+| Q7 | No-price tickers | **NULL + reason/coverage flag; never exclude** — settled. |
+
+No open questions remain blocking; Q1's production-provider decision is a
+PM licensing call, not an architecture blocker (development proceeds on
+yfinance or an equivalent documented-semantics provider).
 
 ## 11. Acceptance criteria (draft — refined per review)
 
-- AC1: `PriceProvider` interface exists; provider swappable via config; no
-  provider SDK leaks outside the provider module.
-- AC2: `market_prices` append-only with `(ticker, price_date, source)`
-  uniqueness; `source` + `retrieved_at` on every row (auditability).
+- AC1: `PriceProvider` interface exists with declared `PriceSemantics`
+  (raw / split-adjusted / total-return per field); provider swappable via
+  config; no provider SDK leaks outside the provider module.
+- AC2: `market_prices` is an idempotent canonical cache — `(ticker,
+  price_date, source)` unique + upsertable; `source` + `retrieved_at` on
+  every row.
 - AC3: **PIT correctness** — no price with `price_date > analysis_date`
   can influence any valuation field (test-proven; same discipline as
   `available_date`).
-- AC4: Staleness tolerance configurable; stale/absent prices → NULL +
-  flag, never error, never forward-fill.
-- AC5: All 8 valuation metrics computed per the §4 formulas; negative
+- AC4: Staleness tolerance configurable; stale/absent prices →
+  `price_status` STALE/MISSING + NULL valuation inputs, never error,
+  never forward-fill.
+- AC5: All 8 valuation metrics per §4 formulas and pinned price bases;
+  `total_return_adjusted_close` never a valuation input; negative
   denominators → NULL, never meaningless negatives or clamps.
-- AC6: Valuation relatives reuse the existing benchmark machinery
-  (industry/peer_group median + percentile + P2.1 reliability); no second
-  normalizer.
-- AC7: `VALUE_TRAP` exists in `screens.yaml` only — no Python thresholds;
-  independent + overlapping like all screens.
-- AC8: `methodology_version` stays `"P1.0"` unless/until a separately gated
-  composite-integration spec changes it; P3.1–P3.4 change no existing
-  score, status, momentum, or rank.
-- AC9: Column budget respected — CSV stays ≤ 70 whether or not valuation
-  columns are added (§10 Q4 ruling).
-- AC10: One bad ticker's price failure never aborts the batch; provider
-  outage fails the stage loudly; coverage report produced.
-- AC11: No silent fallbacks — every valuation NULL is explainable
-  (missing price / missing fundamental / negative domain / stale).
-- AC12: New tests per task spec; existing 379-test suite passes unchanged;
-  full-universe parity gate still green.
+- AC6: `market_cap` uses `split_adj_close × shares_outstanding`
+  (instant-basis), never weighted-average `diluted_shares`; `dei:
+  EntityCommonStockSharesOutstanding` coverage verified at P3.2 R0.
+- AC7: FLOW metrics are TTM-constructed from PIT-available periods;
+  STOCK metrics use latest PIT instant observation — no generic
+  "latest fact" join across accounting types.
+- AC8: `methodology_version` stays `"P1.0"` through P3.1–P3.4 —
+  **full-universe exact parity** of all existing P1/P2 ranking outputs
+  (composite_score, percentiles, ranks, statuses, momentum, confidence)
+  demonstrated before and after valuation enrichment; not merely
+  "tests pass".
+- AC9: All cheap-percentiles share `0=expensive, 100=cheap` semantics;
+  per-metric direction declared in config; undeclared direction fails
+  config validation at startup.
+- AC10: `valuation_score` = weighted mean of available cheap percentiles;
+  `valuation_metric_coverage` = available weight / configured weight;
+  score NULL below `valuation.min_coverage`; coverage never multiplied
+  into the score; per-metric missing reason from the §5.2 vocabulary.
+- AC11: `VALUE_TRAP` requires benchmark reliability ≥
+  `valuation.min_reliability_for_value_trap` (default MODERATE, ordinal
+  `BenchmarkReliability`, config-driven); no Python thresholds.
+- AC12: CSV stays at 65 columns through P3.1–P3.3; any P3.4 additions
+  decided on measured coverage, hard cap 70.
+- AC13: Provider outage is quantitatively defined (systemic error or
+  failure-rate threshold); one bad ticker never aborts the batch;
+  coverage report produced.
+- AC14: New tests per task spec; existing 379-test suite passes
+  unchanged; full-universe parity gate green.
 
 ## 12. Implementation-level notes for task-spec derivation
 
-- **P3.1 spec must pin**: provider choice (Q1 resolved), table DDL, as-of
-  query contract, staleness config key, rate-limit/retry policy, coverage
-  report shape, fake-provider test seam.
-- **P3.2 spec must pin**: exact per-metric formulas + denominator sources
-  (which persisted column is TTM basis), share-count basis consistency
-  (Q5/Q6), NULL-domain enumeration, persistence target (Q2).
-- **P3.3 spec must pin**: which valuation metrics get relatives, weight
-  config for `valuation_score`, reliability-band reuse (same thresholds,
-  new metric family).
-- **P3.4 spec must pin**: `VALUE_TRAP` exact conditions (calibration), CSV
-  columns if Q4=add, profile block layout.
+- **P3.1 spec must pin**: provider choice + **`PriceSemantics`
+  verification** (empirical split-event check per §3.4.4 — trust but
+  verify), table DDL (cache semantics), as-of query contract, staleness +
+  outage config keys, rate-limit/retry policy, coverage report shape,
+  fake-provider test seam, corporate-action normalization path.
+- **P3.2 spec must pin**: `shares_outstanding` XBRL mapping +
+  re-ingestion scope (R0 must measure `EntityCommonStockSharesOutstanding`
+  coverage across the universe); FLOW/STOCK TTM construction vs instant
+  join; exact denominator column sources; the §5.2 missing-reason
+  vocabulary; `ranking_results` column additions.
+- **P3.3 spec must pin**: which metrics get relatives, the config
+  direction map + weights, `min_coverage` default, reliability-band reuse
+  (same thresholds, new metric family).
+- **P3.4 spec must pin**: `VALUE_TRAP` exact conditions + reliability
+  gate (engine `value_from`/ordinal support if needed), the CSV-addition
+  decision on measured coverage, profile block layout.
 - Universal: PIT-leakage tests are mandatory for every valuation field
   (a test that backdates `analysis_date` and proves the price used is the
   as-of price, not latest).
@@ -334,3 +527,4 @@ methodology decision, not part of the default sequence.
 | Version | Date | Changes |
 |---------|------|---------|
 | v0.1 | 2026-09-15 | Initial draft for external review |
+| v0.2 | 2026-09-15 | Review 1: 5 MUST-FIX + 3 SHOULD-FIX resolved — price/share basis contract, FLOW/STOCK PIT semantics, frozen cheap-percentile direction, coverage/confidence contract, VALUE_TRAP reliability gate; Q1–Q7 rulings applied; parity AC strengthened |
