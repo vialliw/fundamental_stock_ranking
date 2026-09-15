@@ -271,6 +271,7 @@ def _cmd_screen(args: argparse.Namespace) -> int:
 def _cmd_stock_profile(args: argparse.Namespace) -> int:
     import sys as _sys
 
+    from .ranking.reasons import build_reasons
     from .ranking.screens import ScreeningEngine
     from .reporting.profile import build_profile, render, screen_matches_for
 
@@ -302,7 +303,8 @@ def _cmd_stock_profile(args: argparse.Namespace) -> int:
 
     engine = ScreeningEngine(load_screens_config(), load_ranking_config())
     matches = screen_matches_for(df, engine)
-    profile = build_profile(df.iloc[0], matches)
+    reasons = build_reasons(df.iloc[0], load_ranking_config())
+    profile = build_profile(df.iloc[0], matches, reasons)
     rendered = render(profile, args.format)
 
     out_dir = Path(app.storage.output_directory)

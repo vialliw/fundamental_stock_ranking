@@ -48,8 +48,12 @@ def _row_dict(**over) -> dict:
         "confidence_multiplier": np.float64(1.0),
         "data_quality_score": np.float64(88.0),
         "risk_status": "NORMAL",
-        "red_flags": "SHARE_DILUTION; LOW_DATA_CONFIDENCE",
-        "positive_flags": "HIGH_REVENUE_GROWTH; HIGH_ROIC; LOW_DEBT; BUYBACK",
+        "red_flags": "DILUTION; LOW_DATA_CONFIDENCE",
+        "red_flag_details": (
+            '[{"code": "DILUTION", "severity": "MEDIUM", '
+            '"metric": "share_dilution", "value": 0.069, '
+            '"threshold": 0.05}]'),
+        "positive_flags": "HIGH_GROWTH; HIGH_ROIC; LOW_DEBT; BUYBACK",
         "sector": "Technology",
         "industry": "Software",
         "peer_group": "Education Tech",
@@ -63,6 +67,8 @@ def _row_dict(**over) -> dict:
         "industry_benchmark_reliability": "GOOD",
         "peer_benchmark_reliability": "MODERATE",
         "best_in_peer_group": True,
+        "best_in_industry": False,
+        "fundamental_bucket": "TOP 5%",
         "why_good": "High revenue growth; Strong profitability (score 92.3)",
         "why_bad": "Share dilution; Weak Shareholder Quality (score 11.4)",
     }
@@ -192,7 +198,7 @@ class TestMissingMomentum:
 class TestFlagsAndEmpties:
     def test_flags_split_and_counts(self, row):
         p = _profile(row)
-        assert p.red_flags == ["SHARE_DILUTION", "LOW_DATA_CONFIDENCE"]
+        assert p.red_flags == ["DILUTION", "LOW_DATA_CONFIDENCE"]
         assert len(p.positive_flags) == 4
         assert "Red Flags: 2" in to_text(p)
         assert "Positive Flags: 4" in to_text(p)

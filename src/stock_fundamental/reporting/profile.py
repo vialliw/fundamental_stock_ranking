@@ -28,6 +28,7 @@ from typing import Any
 
 import pandas as pd
 
+from ..ranking.reasons import Reason
 from ..ranking.reliability import BenchmarkReliability
 
 _GROUP_RANK_COLS = ("sector", "industry", "peer_group")
@@ -148,9 +149,14 @@ class StockProfile:
 
     why_good: str = ""
     why_bad: str = ""
+    reasons: list[Reason] = field(default_factory=list)
 
 
-def build_profile(row: pd.Series, screen_matches: list[str]) -> StockProfile:
+def build_profile(
+    row: pd.Series,
+    screen_matches: list[str],
+    reasons: list[Reason] | None = None,
+) -> StockProfile:
     for required in ("why_good", "why_bad"):
         if required not in row.index:
             raise KeyError(f"required persisted column missing: {required}")
@@ -198,6 +204,7 @@ def build_profile(row: pd.Series, screen_matches: list[str]) -> StockProfile:
         screen_matches=list(screen_matches),
         why_good=str(row["why_good"]),
         why_bad=str(row["why_bad"]),
+        reasons=list(reasons) if reasons is not None else [],
     )
 
 
@@ -210,6 +217,12 @@ def screen_matches_for(row_df: pd.DataFrame, engine) -> list[str]:
 
 def _num(v: float | None) -> str:
     return "N/A" if v is None else f"{v:.1f}"
+
+
+def _reasons_block(p: StockProfile) -> str:
+    if not p.reasons:
+        return "  (none)"
+    return "\n".join(f"  {r.code}: {r.text}" for r in p.reasons)
 
 
 def _rank_suffix(rank: int | None, n: int | None) -> str:
@@ -265,7 +278,10 @@ SCREENS
 
 EXPLANATION
   Why good: {p.why_good or '(none)'}
-  Why bad: {p.why_bad or '(none)'}"""
+  Why bad: {p.why_bad or '(none)'}
+
+REASONS
+{_reasons_block(p)}"""
 
 
 def to_json(p: StockProfile) -> dict[str, Any]:
@@ -311,6 +327,7 @@ def to_json(p: StockProfile) -> dict[str, Any]:
         },
         "screens": {"matches": list(p.screen_matches)},
         "explanation": {"why_good": p.why_good, "why_bad": p.why_bad},
+        "reasons": [r.to_dict() for r in p.reasons],
     }
 
 
