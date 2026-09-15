@@ -41,8 +41,8 @@ position.
 | P2.1 | Benchmark reliability bands (DEBT-001/002) | PASS | `7038351` — IntEnum bands, group-level `*_rank_n`, INVALID on missing; 208 tests; persistence read-back verified; methodology P1.0 frozen |
 | P2.2 | Screening engine | PASS | `3edcd1b` — 8 screens in `config/screens.yaml`; null-safe predicates; ordinal reliability via `value_from`; CLI `screen` → `screen_results/` CSVs; 58 tests; methodology P1.0 frozen |
 | P2.3 | Stock profile | PASS | `361ddf4` — `reporting/profile.py` + `stock-profile` CLI; persisted-row only; group percentiles from stored rank/n; strict reliability/explanation contracts; text+JSON; 29 tests; 295 suite; methodology P1.0 frozen |
-| P2.4 | Explainability extensions | Next | Momentum/reliability/quadrant-aware reason lines; depends on P2.1/P2.2 |
-| P2.5 | Output design | Pending | Column discipline, output partitioning; depends on P2.2/P2.3 |
+| P2.4 | Explainability extensions | PASS | `98fe945` — `ranking/reasons.py` derived `Reason` objects; fixed vocabulary + strict invariants; REASONS block + `reasons` JSON in profile; 53 tests; methodology P1.0 frozen |
+| P2.5 | Output design | Next | Column discipline, output partitioning; depends on P2.2/P2.3 |
 
 Spec: `P2_ARCHITECTURE_SPEC.md` v0.5 (APPROVED — P2 methodology gate passed in review round 5).
 
