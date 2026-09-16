@@ -1743,3 +1743,28 @@ Would the same historical snapshot reproduce later?
 The goal is not maximal complexity.
 
 The goal is a ranking system whose numbers, classifications, historical results, explanations, and outputs remain trustworthy as the project evolves.
+
+---
+
+# 42. In-Repo Review Cycle Skills
+
+The spec write ↔ review cycle is codified as project skills under
+`.devin/skills/` (visible to both the writer/PM session and the reviewer
+session):
+
+- `/spec-draft <task>` — writer side: R0-first drafting procedure, spec
+  format, sequential-AC + verbatim-AC rules, scope firewall.
+- `/spec-review <spec-path>` — reviewer side: gate checklist, review-file
+  format (VERDICT / MUST-FIX / SHOULD-FIX / PASS / FINAL GATE / SEND-BACK),
+  verdict semantics, output naming `<base>.review<N>.md`.
+- `/spec-intake <review-path>` — writer side: classify verdict, apply
+  findings, bump version, sync state files in the same commit.
+- `/spec-status [task]` — either side: current spec version, latest review
+  verdict, who owes what next, and a state-file freshness check
+  (PROJECT_STATUS.md + this file must never go stale — that drift was
+  flagged in the P3.1 review-2 state audit).
+
+Cycle: writer drafts via `/spec-draft` → commits → reviewer runs
+`/spec-review` → writes `.reviewN.md` → writer runs `/spec-intake` →
+repeats until APPROVE → implementation proceeds under the same
+AC-verbatim completion-report discipline.
