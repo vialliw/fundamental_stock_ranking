@@ -1586,16 +1586,28 @@ methodology gate PASSED
 approved architecture referenced as v0.4 / commit 37f030a
 
 Current work:
-P3.1 Market Data Ingestion task-spec review
+P3 task-spec review cycle (P3.1 approved; P3.2 in review)
 
-Latest P3.1 review:
-v1 HOLD
+P3.1 Market Data Ingestion task spec:
+v4 APPROVED (b240ca3, 4 review rounds)
+implementation NOT started — Stage 1 = R0 provider qualification
+(R0.3 raw-close + R0.5 error-visibility empirical gates);
+failure -> P3.1 BLOCKED report -> PM/provider selection
 
-Outstanding P3.1 blockers:
-1. provider-neutral implementable error taxonomy
-2. explicit outage denominator + minimum attempts
-3. source-version reproducibility metadata
-4. no incomplete current-day bar persisted as official close
+P3.2 PIT Valuation Metrics task spec:
+v3 resubmitted for external review
+(docs/tasks/P3.2_valuation_metrics_v3_for_review.md)
+status: DRAFT / BLOCKED ON P3.1 IMPLEMENTATION (strict sequencing)
+v1 verdict: HOLD (9 MUST-FIX, resolved in v2)
+v2 verdict: HOLD (6 MUST-FIX, resolved in v3)
+
+Outstanding P3.2 review-2 items addressed in v3:
+1. dedicated_all_explicit normalization dispatch survives normal commands
+2. deterministic FLOW TTM builder + frozen (fy-1, same fp) PEG window
+3. ValuationComputationError numeric-domain contract (no false reasons)
+4. full provenance: cash/debt + EPS components + provider_symbol + JSON
+5. valuation_evaluated three-state marker (evaluated/skipped/legacy)
+6. frozen add_valuation one-to-one non-mutating merge contract
 ```
 
 Update this section after every approved milestone.
