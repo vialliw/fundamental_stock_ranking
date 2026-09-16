@@ -1127,30 +1127,41 @@ P3.5 is a separate methodology decision and must not be smuggled into P3.1–P3.
 
 ---
 
-# 29. Current P3.1 Review State
+# 29. Current P3 Review State
 
-Current artifact:
+Current artifacts:
 
 ```text
 P3.1 — Market Data Ingestion — Implementation Task Spec
-v2 — DRAFT, resubmitted for review (commit bacaf87)
+v4 — APPROVED (commit b240ca3, 4 external review rounds)
+     implementation NOT started — Stage 1 = R0 provider
+     qualification (R0.3 raw-close + R0.5 error-visibility
+     empirical gates); failure → P3.1 BLOCKED report → PM
+
+P3.2 — PIT Valuation Metrics — Implementation Task Spec
+v2 — DRAFT, resubmitted for review
+     (docs/tasks/P3.2_valuation_metrics_v2_for_review.md)
+     status: DRAFT / BLOCKED ON P3.1 IMPLEMENTATION
 ```
 
-Latest completed external verdict:
+Latest completed external verdicts:
 
 ```text
-v1 HOLD
+P3.1 v4: APPROVE WITH REQUIRED CLEANUPS (applied — closed)
+P3.2 v1: HOLD (9 MUST-FIX + 8 SHOULD-FIX)
 ```
 
-Review-1 disposition:
+P3.2 review-1 disposition:
 
 > **v1 HOLD findings addressed in the submitted v2 text; formal closure
 > remains pending external v2 review.**
 
-The spec was otherwise strongly aligned with architecture. The four v1
-blockers below now have proposed resolutions in v2 (§29.1–29.4); whether
-those resolutions are sufficient is decided by the pending v2 review — they
-are not yet formally closed.
+P3.1 subsections below (§29.1–29.4) are retained as resolved-history —
+all were closed by v3/v4 and the final approval. The active review focus
+is now P3.2 v2: prerequisite gating, shares coverage thresholds,
+STOCK/FLOW precedence contracts, PEG/EBITDA semantics, stale-price
+nulling, structured missing reasons, P3.2/P3.3 scope separation,
+historical seam, and durable input/provenance persistence.
 
 ## 29.1 Provider error taxonomy must be implementable
 

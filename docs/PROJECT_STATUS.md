@@ -6,9 +6,9 @@ Short-form status. The PM updates this after each accepted milestone.
 **Repo:** `vialliw/fundamental_stock_ranking` (branch `master`)
 **Last accepted commit:** `cd49b17` — P2.5: output design (65-col curated CSV; derived `screens`/`reason_codes`; `_latest` Parquet set; historical-export compatibility boundary)
 **Last QA result:** PASS (P2.5 — external review APPROVED round 2; 31 new tests; 379/379 full suite incl. parity gate; real 2026-08-29 export verified; `methodology_version` P1.0 preserved)
-**Current milestone:** P1 milestone COMPLETE. **P2 milestone COMPLETE** (P2.1–P2.5 all PASS). **P3 architecture v0.4 APPROVED** (`37f030a` — methodology gate passed); P3.1 in task-spec review.
-**Current blocking issues:** None
-**Active task spec:** `docs/tasks/P3.1_market_data_ingestion.md` **v2** (`bacaf87`) — resubmitted for external review; latest completed verdict: v1 HOLD (4 findings addressed in v2, closure pending v2 review). Implementation not started/not approved.
+**Current milestone:** P1 milestone COMPLETE. **P2 milestone COMPLETE** (P2.1–P2.5 all PASS). **P3 architecture v0.4 APPROVED** (`37f030a` — methodology gate passed); P3 task specs in review.
+**Current blocking issues:** P3.1 implementation gated on R0 provider qualification (R0.3 raw-close + R0.5 error-visibility empirical checks).
+**Active task spec:** `docs/tasks/P3.1_market_data_ingestion.md` **v4 APPROVED** (`b240ca3`) — implementation not started; Stage 1 = R0 provider qualification gate. `docs/tasks/P3.2_valuation_metrics_v2_for_review.md` **v2** — resubmitted for external review; v1 verdict HOLD (9 MUST-FIX addressed in v2); status `DRAFT / BLOCKED ON P3.1 IMPLEMENTATION`.
 
 ## Completed
 - P0.1 Security identity — PASS (`b292685`)
@@ -34,10 +34,12 @@ Short-form status. The PM updates this after each accepted milestone.
 
 ## Current
 - P3 architecture spec v0.4 — APPROVED (`37f030a`; methodology gate passed, 3 review rounds)
-- P3.1 Market Data Ingestion task spec v2 — under external review (`bacaf87`)
+- P3.1 Market Data Ingestion task spec **v4 APPROVED** (`b240ca3`) — implementation gated on R0 provider qualification (R0.3/R0.5 empirical checks); not started
+- P3.2 PIT Valuation Metrics task spec **v2** — under external review (`P3.2_valuation_metrics_v2_for_review.md`); v1 HOLD resolved in v2; spec remains BLOCKED ON P3.1 IMPLEMENTATION per strict sequencing
+- Spec review-cycle skills + `docs/REVIEW_WORKFLOW.md` committed (`58d2a8a`, `d1eb7a3`); historical governance trail committed (`5a0f81c`)
 
 ## Next
-- P3.1 implementation after task-spec approval; then P3.2 PIT valuation → P3.3 relative valuation → P3.4 screens/outputs (P3.5 composite integration = separate methodology gate)
+- P3.1 Stage 1: R0 provider qualification (raw-close + error-visibility gates); then P3.1 implementation → P3.2 implementation (after approval) → P3.3 relative valuation → P3.4 screens/outputs (P3.5 composite integration = separate methodology gate)
 - P2 design debt resolution: DEBT-001/002 RESOLVED by P2.1; DEBT-003 (classification coverage), DEBT-007 (filings table), DEBT-009 (trajectory provenance) deferred
 
 ## Known design debt (see DESIGN_DEBT.md)
