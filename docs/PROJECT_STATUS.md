@@ -8,7 +8,7 @@ Short-form status. The PM updates this after each accepted milestone.
 **Last QA result:** PASS (P2.5 — external review APPROVED round 2; 31 new tests; 379/379 full suite incl. parity gate; real 2026-08-29 export verified; `methodology_version` P1.0 preserved)
 **Current milestone:** P1 milestone COMPLETE. **P2 milestone COMPLETE** (P2.1–P2.5 all PASS). **P3 architecture v0.4 APPROVED** (`37f030a` — methodology gate passed); P3 task specs in review.
 **Current blocking issues:** P3.1 implementation gated on R0 provider qualification (R0.3 raw-close + R0.5 error-visibility empirical checks).
-**Active task spec:** `docs/tasks/P3.1_market_data_ingestion.md` **v4 APPROVED** (`b240ca3`) — implementation not started; Stage 1 = R0 provider qualification gate. `docs/tasks/P3.2_valuation_metrics_v2_for_review.md` **v2** — resubmitted for external review; v1 verdict HOLD (9 MUST-FIX addressed in v2); status `DRAFT / BLOCKED ON P3.1 IMPLEMENTATION`.
+**Active task spec:** `docs/tasks/P3.1_market_data_ingestion.md` **v4 APPROVED** (`b240ca3`) — implementation not started; Stage 1 = R0 provider qualification gate. `docs/tasks/P3.2_valuation_metrics_v4_for_review.md` **v4** — resubmitted for external review; v1/v2/v3 verdicts HOLD (all findings addressed progressively); status `DRAFT / BLOCKED ON P3.1 IMPLEMENTATION`.
 
 ## Completed
 - P0.1 Security identity — PASS (`b292685`)
@@ -35,7 +35,7 @@ Short-form status. The PM updates this after each accepted milestone.
 ## Current
 - P3 architecture spec v0.4 — APPROVED (`37f030a`; methodology gate passed, 3 review rounds)
 - P3.1 Market Data Ingestion task spec **v4 APPROVED** (`b240ca3`) — implementation gated on R0 provider qualification (R0.3/R0.5 empirical checks); not started
-- P3.2 PIT Valuation Metrics task spec **v2** — under external review (`P3.2_valuation_metrics_v2_for_review.md`); v1 HOLD resolved in v2; spec remains BLOCKED ON P3.1 IMPLEMENTATION per strict sequencing
+- P3.2 PIT Valuation Metrics task spec **v4** — under external review (`P3.2_valuation_metrics_v4_for_review.md`); v1/v2/v3 HOLDs resolved progressively; spec remains BLOCKED ON P3.1 IMPLEMENTATION per strict sequencing
 - Spec review-cycle skills + `docs/REVIEW_WORKFLOW.md` committed (`58d2a8a`, `d1eb7a3`); historical governance trail committed (`5a0f81c`)
 
 ## Next

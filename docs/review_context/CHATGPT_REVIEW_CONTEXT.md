@@ -1139,8 +1139,8 @@ v4 — APPROVED (commit b240ca3, 4 external review rounds)
      empirical gates); failure → P3.1 BLOCKED report → PM
 
 P3.2 — PIT Valuation Metrics — Implementation Task Spec
-v2 — DRAFT, resubmitted for review
-     (docs/tasks/P3.2_valuation_metrics_v2_for_review.md)
+v4 — DRAFT, resubmitted for review
+     (docs/tasks/P3.2_valuation_metrics_v4_for_review.md)
      status: DRAFT / BLOCKED ON P3.1 IMPLEMENTATION
 ```
 
@@ -1149,19 +1149,22 @@ Latest completed external verdicts:
 ```text
 P3.1 v4: APPROVE WITH REQUIRED CLEANUPS (applied — closed)
 P3.2 v1: HOLD (9 MUST-FIX + 8 SHOULD-FIX)
+P3.2 v2: HOLD (6 MUST-FIX + 8 SHOULD-FIX)
+P3.2 v3: HOLD (6 MUST-FIX + 8 SHOULD-FIX)
 ```
 
-P3.2 review-1 disposition:
+P3.2 review-3 disposition:
 
-> **v1 HOLD findings addressed in the submitted v2 text; formal closure
-> remains pending external v2 review.**
+> **v3 HOLD findings addressed in the submitted v4 text; formal closure
+> remains pending external v4 review.**
 
 P3.1 subsections below (§29.1–29.4) are retained as resolved-history —
 all were closed by v3/v4 and the final approval. The active review focus
-is now P3.2 v2: prerequisite gating, shares coverage thresholds,
-STOCK/FLOW precedence contracts, PEG/EBITDA semantics, stale-price
-nulling, structured missing reasons, P3.2/P3.3 scope separation,
-historical seam, and durable input/provenance persistence.
+is now P3.2 v4: dedicated-normalization idempotency vs preserved append
+behavior, the named `peg_alignment_coverage` gate, compound-TTM
+quarter-set alignment, explicit `_ensure_schema` DDL + skip-first type
+safety, strict `{ticker}`-only merge collisions, and the
+absent-vs-corrupt NaN contract.
 
 ## 29.1 Provider error taxonomy must be implementable
 
