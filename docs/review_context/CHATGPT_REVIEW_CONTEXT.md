@@ -1139,8 +1139,8 @@ v4 — APPROVED (commit b240ca3, 4 external review rounds)
      empirical gates); failure → P3.1 BLOCKED report → PM
 
 P3.2 — PIT Valuation Metrics — Implementation Task Spec
-v4 — DRAFT, resubmitted for review
-     (docs/tasks/P3.2_valuation_metrics_v4_for_review.md)
+v5 — DRAFT, resubmitted for review
+     (docs/tasks/P3.2_valuation_metrics_v5_for_review.md)
      status: DRAFT / BLOCKED ON P3.1 IMPLEMENTATION
 ```
 
@@ -1151,20 +1151,21 @@ P3.1 v4: APPROVE WITH REQUIRED CLEANUPS (applied — closed)
 P3.2 v1: HOLD (9 MUST-FIX + 8 SHOULD-FIX)
 P3.2 v2: HOLD (6 MUST-FIX + 8 SHOULD-FIX)
 P3.2 v3: HOLD (6 MUST-FIX + 8 SHOULD-FIX)
+P3.2 v4: HOLD (1 MUST-FIX + 8 SHOULD-FIX)
 ```
 
-P3.2 review-3 disposition:
+P3.2 review-4 disposition:
 
-> **v3 HOLD findings addressed in the submitted v4 text; formal closure
-> remains pending external v4 review.**
+> **v4 HOLD finding addressed in the submitted v5 text; formal closure
+> remains pending external v5 review.**
 
 P3.1 subsections below (§29.1–29.4) are retained as resolved-history —
 all were closed by v3/v4 and the final approval. The active review focus
-is now P3.2 v4: dedicated-normalization idempotency vs preserved append
-behavior, the named `peg_alignment_coverage` gate, compound-TTM
-quarter-set alignment, explicit `_ensure_schema` DDL + skip-first type
-safety, strict `{ticker}`-only merge collisions, and the
-absent-vs-corrupt NaN contract.
+is now P3.2 v5: currency/unit eligibility frozen before arithmetic —
+`valuation_currency = analysis.currency`, exact required-unit table,
+SEC facts filtered to required unit before precedence, strengthened
+P3.1 unblock currency gate, persisted currency fields, and the R0.4
+per-metric/per-anchor currency report.
 
 ## 29.1 Provider error taxonomy must be implementable
 
@@ -1598,19 +1599,36 @@ implementation NOT started — Stage 1 = R0 provider qualification
 failure -> P3.1 BLOCKED report -> PM/provider selection
 
 P3.2 PIT Valuation Metrics task spec:
-v3 resubmitted for external review
-(docs/tasks/P3.2_valuation_metrics_v3_for_review.md)
+v5 resubmitted for external review
+(docs/tasks/P3.2_valuation_metrics_v5_for_review.md)
 status: DRAFT / BLOCKED ON P3.1 IMPLEMENTATION (strict sequencing)
 v1 verdict: HOLD (9 MUST-FIX, resolved in v2)
 v2 verdict: HOLD (6 MUST-FIX, resolved in v3)
+v3 verdict: HOLD (6 MUST-FIX, resolved in v4)
+v4 verdict: HOLD (1 MUST-FIX, resolved in v5)
 
-Outstanding P3.2 review-2 items addressed in v3:
+Outstanding P3.2 review-4 item addressed in v5:
+currency/unit eligibility frozen before arithmetic —
+valuation_currency = analysis.currency; exact required-unit table;
+SEC facts filtered to required unit BEFORE precedence (foreign/
+dimensionally-invalid units never compete); P3.1 unblock gate
+strengthened (per-row currency or verified invariant; unknown/
+mismatch stops persistence); valuation/price/market-cap currency
+persisted; R0.4 currency/unit report per metric+anchor
+
+Closed in earlier rounds (history):
 1. dedicated_all_explicit normalization dispatch survives normal commands
 2. deterministic FLOW TTM builder + frozen (fy-1, same fp) PEG window
 3. ValuationComputationError numeric-domain contract (no false reasons)
 4. full provenance: cash/debt + EPS components + provider_symbol + JSON
 5. valuation_evaluated three-state marker (evaluated/skipped/legacy)
 6. frozen add_valuation one-to-one non-mutating merge contract
+7. dedicated-routine vs command-dispatch test split (v4)
+8. named peg_alignment_coverage gate = 0.70 (v4)
+9. compound-TTM quarter-set alignment (v4)
+10. explicit _ensure_schema DDL + skip-first type safety (v4)
+11. strict {ticker}-only merge collisions (v4)
+12. absent-vs-corrupt NaN contract (v4)
 ```
 
 Update this section after every approved milestone.
