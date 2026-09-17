@@ -1139,9 +1139,9 @@ v4 — APPROVED (commit b240ca3, 4 external review rounds)
      empirical gates); failure → P3.1 BLOCKED report → PM
 
 P3.2 — PIT Valuation Metrics — Implementation Task Spec
-v5 — DRAFT, resubmitted for review
-     (docs/tasks/P3.2_valuation_metrics_v5_for_review.md)
-     status: DRAFT / BLOCKED ON P3.1 IMPLEMENTATION
+v6 — APPROVED (review-5 cleanups applied)
+     (docs/tasks/P3.2_valuation_metrics.md)
+     status: APPROVED / IMPLEMENTATION BLOCKED ON P3.1
 ```
 
 Latest completed external verdicts:
@@ -1152,20 +1152,19 @@ P3.2 v1: HOLD (9 MUST-FIX + 8 SHOULD-FIX)
 P3.2 v2: HOLD (6 MUST-FIX + 8 SHOULD-FIX)
 P3.2 v3: HOLD (6 MUST-FIX + 8 SHOULD-FIX)
 P3.2 v4: HOLD (1 MUST-FIX + 8 SHOULD-FIX)
+P3.2 v5: APPROVE WITH REQUIRED CLEANUPS (6 cleanups — applied in v6,
+         closed; no further external review required)
 ```
 
-P3.2 review-4 disposition:
-
-> **v4 HOLD finding addressed in the submitted v5 text; formal closure
-> remains pending external v5 review.**
-
 P3.1 subsections below (§29.1–29.4) are retained as resolved-history —
-all were closed by v3/v4 and the final approval. The active review focus
-is now P3.2 v5: currency/unit eligibility frozen before arithmetic —
+all were closed by v3/v4 and the final approval. P3.2's spec contract is
+final at v6: currency/unit eligibility frozen before arithmetic —
 `valuation_currency = analysis.currency`, exact required-unit table,
-SEC facts filtered to required unit before precedence, strengthened
-P3.1 unblock currency gate, persisted currency fields, and the R0.4
-per-metric/per-anchor currency report.
+SEC facts filtered to required unit before precedence, price-currency
+proof provenance (`price_currency_basis` ROW|SOURCE_INVARIANT), the
+R0.4 hard-gate subgate, and 48 persisted columns. Implementation remains
+blocked until P3.1 is implemented, completion-reviewed, and the
+four-condition unblock checklist passes.
 
 ## 29.1 Provider error taxonomy must be implementable
 
@@ -1599,22 +1598,24 @@ implementation NOT started — Stage 1 = R0 provider qualification
 failure -> P3.1 BLOCKED report -> PM/provider selection
 
 P3.2 PIT Valuation Metrics task spec:
-v5 resubmitted for external review
-(docs/tasks/P3.2_valuation_metrics_v5_for_review.md)
-status: DRAFT / BLOCKED ON P3.1 IMPLEMENTATION (strict sequencing)
+v6 APPROVED (canonical file: docs/tasks/P3.2_valuation_metrics.md)
+status: APPROVED / IMPLEMENTATION BLOCKED ON P3.1 (strict sequencing)
 v1 verdict: HOLD (9 MUST-FIX, resolved in v2)
 v2 verdict: HOLD (6 MUST-FIX, resolved in v3)
 v3 verdict: HOLD (6 MUST-FIX, resolved in v4)
 v4 verdict: HOLD (1 MUST-FIX, resolved in v5)
+v5 verdict: APPROVE WITH REQUIRED CLEANUPS (6 cleanups, resolved in v6)
 
-Outstanding P3.2 review-4 item addressed in v5:
+v5/v6 additions closed by the final cleanups:
 currency/unit eligibility frozen before arithmetic —
 valuation_currency = analysis.currency; exact required-unit table;
 SEC facts filtered to required unit BEFORE precedence (foreign/
 dimensionally-invalid units never compete); P3.1 unblock gate
 strengthened (per-row currency or verified invariant; unknown/
-mismatch stops persistence); valuation/price/market-cap currency
-persisted; R0.4 currency/unit report per metric+anchor
+mismatch stops persistence); price_currency_basis ROW|SOURCE_INVARIANT
+records currency-proof provenance; valuation/price/market-cap currency
+persisted with equality invariants; R0.4 currency/unit report per
+metric+anchor with price-currency subgate a hard gate; 48 columns
 
 Closed in earlier rounds (history):
 1. dedicated_all_explicit normalization dispatch survives normal commands
