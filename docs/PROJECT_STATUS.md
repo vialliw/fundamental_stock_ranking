@@ -8,7 +8,7 @@ Short-form status. The PM updates this after each accepted milestone.
 **Last QA result:** PASS (P2.5 — external review APPROVED round 2; 31 new tests; 379/379 full suite incl. parity gate; real 2026-08-29 export verified; `methodology_version` P1.0 preserved)
 **Current milestone:** P1 milestone COMPLETE. **P2 milestone COMPLETE** (P2.1–P2.5 all PASS). **P3 architecture v0.4 APPROVED** (`37f030a` — methodology gate passed); P3 task specs in review.
 **Current blocking issues:** P3.1 implementation gated on R0 provider qualification (R0.3 raw-close + R0.5 error-visibility empirical checks).
-**Active task spec:** `docs/tasks/P3.1_market_data_ingestion.md` **v4 APPROVED** (`b240ca3`) — implementation not started; Stage 1 = R0 provider qualification gate. `docs/tasks/P3.2_valuation_metrics.md` **v6 APPROVED** — review-5 verdict APPROVE WITH REQUIRED CLEANUPS, all six applied; status `APPROVED / IMPLEMENTATION BLOCKED ON P3.1`.
+**Active task spec:** `docs/tasks/P3.1_market_data_ingestion.md` **v4 APPROVED** (`b240ca3`) — implementation not started; Stage 1 = R0 provider qualification gate. `docs/tasks/P3.2_valuation_metrics.md` **v6 APPROVED** — review cycle complete (v5 cleanups + review-6 closure corrections applied, `3041ffd`); status `APPROVED / IMPLEMENTATION BLOCKED ON P3.1`.
 
 ## Completed
 - P0.1 Security identity — PASS (`b292685`)

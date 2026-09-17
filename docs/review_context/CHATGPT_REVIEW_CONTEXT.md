@@ -1153,7 +1153,10 @@ P3.2 v2: HOLD (6 MUST-FIX + 8 SHOULD-FIX)
 P3.2 v3: HOLD (6 MUST-FIX + 8 SHOULD-FIX)
 P3.2 v4: HOLD (1 MUST-FIX + 8 SHOULD-FIX)
 P3.2 v5: APPROVE WITH REQUIRED CLEANUPS (6 cleanups — applied in v6,
-         closed; no further external review required)
+         closed)
+P3.2 v6: APPROVE WITH REQUIRED CLEANUPS (3 documentation corrections
+         — applied to canonical at 3041ffd, closed; review cycle
+         COMPLETE)
 ```
 
 P3.1 subsections below (§29.1–29.4) are retained as resolved-history —
@@ -1605,6 +1608,8 @@ v2 verdict: HOLD (6 MUST-FIX, resolved in v3)
 v3 verdict: HOLD (6 MUST-FIX, resolved in v4)
 v4 verdict: HOLD (1 MUST-FIX, resolved in v5)
 v5 verdict: APPROVE WITH REQUIRED CLEANUPS (6 cleanups, resolved in v6)
+v6 verdict: APPROVE WITH REQUIRED CLEANUPS (3 doc corrections,
+            resolved at 3041ffd — canonical file authoritative)
 
 v5/v6 additions closed by the final cleanups:
 currency/unit eligibility frozen before arithmetic —
