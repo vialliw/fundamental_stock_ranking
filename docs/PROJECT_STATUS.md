@@ -8,7 +8,7 @@ Short-form status. The PM updates this after each accepted milestone.
 **Last QA result:** PASS (P2.5 — external review APPROVED round 2; 31 new tests; 379/379 full suite incl. parity gate; real 2026-08-29 export verified; `methodology_version` P1.0 preserved)
 **Current milestone:** P1 milestone COMPLETE. **P2 milestone COMPLETE** (P2.1–P2.5 all PASS). **P3 architecture v0.4 APPROVED** (`37f030a` — methodology gate passed); P3 task specs in review.
 **Current blocking issues:** P3.1 implementation gated on R0 provider qualification (R0.3 raw-close + R0.5 error-visibility empirical checks).
-**Active task spec:** `docs/tasks/P3.1_market_data_ingestion.md` **v4 APPROVED** (`b240ca3`) — implementation not started; Stage 1 = R0 provider qualification gate. `docs/tasks/P3.2_valuation_metrics.md` **v6 APPROVED** — review cycle complete (v5 cleanups + review-6 closure corrections applied, `3041ffd`); status `APPROVED / IMPLEMENTATION BLOCKED ON P3.1`.
+**Active task spec:** `docs/tasks/P3.1_market_data_ingestion.md` **v4 APPROVED** (`b240ca3`) — Stage 1 R0 executed 2026-09-17: **R0.3 FAILED — yfinance 1.7.0 `Close` is split-normalized, not raw**; P3.1 status `BLOCKED / NOT IMPLEMENTED` pending PM provider decision (`docs/Devin_20260917_P3_1_R0_blocker.md`). `docs/tasks/P3.2_valuation_metrics.md` **v6 APPROVED** — review cycle complete (v5 cleanups + review-6 closure corrections applied, `3041ffd`); status `APPROVED / IMPLEMENTATION BLOCKED ON P3.1`.
 
 ## Completed
 - P0.1 Security identity — PASS (`b292685`)
@@ -39,7 +39,7 @@ Short-form status. The PM updates this after each accepted milestone.
 - Spec review-cycle skills + `docs/REVIEW_WORKFLOW.md` committed (`58d2a8a`, `d1eb7a3`); historical governance trail committed (`5a0f81c`)
 
 ## Next
-- P3.1 Stage 1: R0 provider qualification (raw-close + error-visibility gates); then P3.1 implementation → P3.2 implementation (after approval) → P3.3 relative valuation → P3.4 screens/outputs (P3.5 composite integration = separate methodology gate)
+- **PM decision required**: P3.1 R0.3 failed (yfinance `Close` is split-normalized, not raw) — select alternate raw-close provider or reopen architecture for a reviewed reconstruction contract; then re-run R0 → P3.1 implementation → P3.2 → P3.3 → P3.4 (P3.5 = separate methodology gate)
 - P2 design debt resolution: DEBT-001/002 RESOLVED by P2.1; DEBT-003 (classification coverage), DEBT-007 (filings table), DEBT-009 (trajectory provenance) deferred
 
 ## Known design debt (see DESIGN_DEBT.md)

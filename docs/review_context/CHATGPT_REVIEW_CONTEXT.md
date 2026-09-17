@@ -1134,9 +1134,14 @@ Current artifacts:
 ```text
 P3.1 — Market Data Ingestion — Implementation Task Spec
 v4 — APPROVED (commit b240ca3, 4 external review rounds)
-     implementation NOT started — Stage 1 = R0 provider
-     qualification (R0.3 raw-close + R0.5 error-visibility
-     empirical gates); failure → P3.1 BLOCKED report → PM
+     Stage 1 R0 executed 2026-09-17 — **R0.3 FAILED**:
+     yfinance 1.7.0 `Close` is split-normalized to current
+     basis across all three split windows (AAPL 4:1, NVDA
+     10:1, TSLA 3:1 — continuous, no raw discontinuity)
+     → **P3.1 BLOCKED / NOT IMPLEMENTED**
+     (docs/Devin_20260917_P3_1_R0_blocker.md) — pending PM
+     decision: alternate raw-close provider or
+     architecture-level reconstruction contract
 
 P3.2 — PIT Valuation Metrics — Implementation Task Spec
 v6 — APPROVED (review-5 cleanups applied)
@@ -1596,9 +1601,16 @@ P3 task-spec review cycle (P3.1 approved; P3.2 in review)
 
 P3.1 Market Data Ingestion task spec:
 v4 APPROVED (b240ca3, 4 review rounds)
-implementation NOT started — Stage 1 = R0 provider qualification
-(R0.3 raw-close + R0.5 error-visibility empirical gates);
-failure -> P3.1 BLOCKED report -> PM/provider selection
+Stage 1 R0 executed 2026-09-17 — **R0.3 FAILED**:
+yfinance 1.7.0 Close is split-normalized to current basis
+across all three split windows (AAPL 4:1, NVDA 10:1, TSLA
+3:1 — continuous, no raw discontinuity; pre-split values =
+as-traded close / cumulative split factor)
+-> **P3.1 BLOCKED / NOT IMPLEMENTED**
+(docs/Devin_20260917_P3_1_R0_blocker.md) — pending PM
+decision: alternate raw-close provider (e.g. Polygon
+adjusted=false, Tiingo) or architecture-level
+reconstruction contract
 
 P3.2 PIT Valuation Metrics task spec:
 v6 APPROVED (canonical file: docs/tasks/P3.2_valuation_metrics.md)
