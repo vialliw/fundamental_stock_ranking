@@ -39,7 +39,7 @@ Short-form status. The PM updates this after each accepted milestone.
 - Spec review-cycle skills + `docs/REVIEW_WORKFLOW.md` committed (`58d2a8a`, `d1eb7a3`); historical governance trail committed (`5a0f81c`)
 
 ## Next
-- **PM decision required**: P3.1 R0.3 failed (yfinance `Close` is split-normalized, not raw) — select alternate raw-close provider or reopen architecture for a reviewed reconstruction contract; then re-run R0 → P3.1 implementation → P3.2 → P3.3 → P3.4 (P3.5 = separate methodology gate)
+- **PM decision required**: P3.1 R0.3 failed (yfinance `Close` is split-normalized, not raw) — select alternate raw-close provider or reopen architecture for a reviewed reconstruction contract; then re-run R0 → P3.1 implementation → P3.2 → P3.3 → P3.4 (P3.5 = separate methodology gate). Free-provider landscape researched (`Devin_20260917_P3_1_R0_blocker.md`): **Alpaca Basic** is the only free candidate that mechanically fits (explicit `adjustment=raw`, batch bars, 2016+ history, per-response currency) — open risk is IEX-only feed, measurable at R0; backup **FMP free** (dedicated non-split-adjusted endpoint, cadence TBD); cheapest fully-qualifying paid = Polygon/Massive Starter $29/mo
 - P2 design debt resolution: DEBT-001/002 RESOLVED by P2.1; DEBT-003 (classification coverage), DEBT-007 (filings table), DEBT-009 (trajectory provenance) deferred
 
 ## Known design debt (see DESIGN_DEBT.md)
