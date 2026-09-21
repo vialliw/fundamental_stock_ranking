@@ -1142,11 +1142,13 @@ v4 — APPROVED (commit b240ca3, 4 external review rounds)
      (docs/Devin_20260917_P3_1_R0_blocker.md) — pending PM
      decision: alternate raw-close provider or
      architecture-level reconstruction contract.
-     Reconstruction amendment in external review —
-     `P3_CA_reconstruction_proposal10_for_review.md` (v10):
-     review-09 HOLD items addressed (policy persistence split,
-     closed policy-hash schema, NULL semantics on RAW rows);
-     awaiting architecture v0.5 gate verdict
+     Reconstruction amendment APPROVED —
+     `P3_CA_reconstruction_proposal11_for_review.md` (v11):
+     v10 (`53870e0`) received APPROVE WITH REQUIRED
+     CLEANUPS at review-10; all cleanups applied exactly.
+     Next: integrate into canonical P3 architecture v0.5,
+     then P3.1 v5 + P3.2 v7 spec cycles — implementation
+     remains blocked until those gates pass
 
 P3.2 — PIT Valuation Metrics — Implementation Task Spec
 v6 — APPROVED (review-5 cleanups applied)
