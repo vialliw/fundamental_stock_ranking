@@ -738,12 +738,22 @@ separators); pretty-printed renderings are non-canonical:
 {"schema_version":"reconstruction-policy-v1","provider":"yfinance","provider_version":"1.7.0","reconstruction_version":"yf-recon-v1","qualified_classes":["FORWARD_SPLIT","REVERSE_SPLIT"],"classes":{"FORWARD_SPLIT":{"tolerance_abs":null,"tolerance_rel":"0.005","calibration_version":"r0-cal-TBD","boundary_rule":"ex_date>D"},"REVERSE_SPLIT":{"tolerance_abs":null,"tolerance_rel":"0.005","calibration_version":"r0-cal-TBD","boundary_rule":"ex_date>D"}},"eligibility_rule_version":"eligibility-v1"}
 ```
 
+**Verified golden vector** (independently computed at review-11):
+the canonical line above is exactly **495 UTF-8 bytes** with lowercase
+SHA-256:
+
+```text
+21a52ce6c6af0f65527ae9a6267d302142038d66a9e02dae2785040be0d2522e
+```
+
 Adding any new validity-affecting config field requires bumping
 `schema_version` — never silently extending `-v1`. The hash therefore
 changes iff any validity-affecting policy changes. P3.1 must include a
 **golden-vector unit test**: known policy object → exact canonical
 UTF-8 bytes → exact expected lowercase SHA-256 digest — not merely
-round-trip equivalence (same discipline as the factor-set hash).
+round-trip equivalence (same discipline as the factor-set hash). The
+test hard-codes the canonical bytes and the digest above; it must not
+compute its expected digest with the production serializer under test.
 
 **Policy-consistency invariant:** a canonical row may be
 `RECONSTRUCTED_RAW`/`VALID` only when both its `factor_set_hash` and
@@ -1052,8 +1062,8 @@ deprecated `raise_errors`/process-global `hide_exceptions` semantics.
 
 - Not permission to persist provider `Close` as `close` — the R0.3
   evidence stands; reconstruction evidence is required first.
-- Not a spec change by itself — approval yields architecture v0.5,
-  then P3.1 v5 through the normal cycle.
+- Not a spec change by itself — approval yields canonical architecture
+  v0.5, then P3.1 v5 and P3.2 v7 through their normal review cycles.
 - Not a claim of superiority over a native raw provider — the
   contingency path; its factor stream doubles as the independent
   cross-check for any provider later chosen.

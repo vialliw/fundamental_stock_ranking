@@ -1604,7 +1604,11 @@ methodology gate PASSED
 approved architecture referenced as v0.4 / commit 37f030a
 
 Current work:
-P3 task-spec review cycle (P3.1 approved; P3.2 in review)
+P3 corporate-action reconstruction amendment APPROVED
+(P3_CA_reconstruction_proposal11_for_review.md, v11 at
+45fd7bc — review cycle CLOSED). Next gated step:
+integrate into canonical P3_ARCHITECTURE_SPEC.md v0.5,
+then derive/review P3.1 v5 and P3.2 v7.
 
 P3.1 Market Data Ingestion task spec:
 v4 APPROVED (b240ca3, 4 review rounds)
@@ -1614,10 +1618,10 @@ across all three split windows (AAPL 4:1, NVDA 10:1, TSLA
 3:1 — continuous, no raw discontinuity; pre-split values =
 as-traded close / cumulative split factor)
 -> **P3.1 BLOCKED / NOT IMPLEMENTED**
-(docs/Devin_20260917_P3_1_R0_blocker.md) — pending PM
-decision: alternate raw-close provider (e.g. Polygon
-adjusted=false, Tiingo) or architecture-level
-reconstruction contract
+(docs/Devin_20260917_P3_1_R0_blocker.md) — the
+reconstruction-contract path was chosen and APPROVED
+at architecture level (proposal v11); implementation
+stays blocked until P3.1 v5 spec + R0 gates pass
 
 P3.2 PIT Valuation Metrics task spec:
 v6 APPROVED (canonical file: docs/tasks/P3.2_valuation_metrics.md)
