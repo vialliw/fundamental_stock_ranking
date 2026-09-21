@@ -1146,9 +1146,11 @@ v4 — APPROVED (commit b240ca3, 4 external review rounds)
      `P3_CA_reconstruction_proposal11_for_review.md` (v11):
      v10 (`53870e0`) received APPROVE WITH REQUIRED
      CLEANUPS at review-10; all cleanups applied exactly.
-     Next: integrate into canonical P3 architecture v0.5,
-     then P3.1 v5 + P3.2 v7 spec cycles — implementation
-     remains blocked until those gates pass
+     Canonical P3_ARCHITECTURE_SPEC.md v0.5 DRAFTED —
+     amendment integrated (§3.6 + AC16–AC20); pending
+     external review. Then P3.1 v5 + P3.2 v7 spec
+     cycles — implementation remains blocked until
+     those gates pass
 
 P3.2 — PIT Valuation Metrics — Implementation Task Spec
 v6 — APPROVED (review-5 cleanups applied)
@@ -1606,9 +1608,10 @@ approved architecture referenced as v0.4 / commit 37f030a
 Current work:
 P3 corporate-action reconstruction amendment APPROVED
 (P3_CA_reconstruction_proposal11_for_review.md, v11 at
-45fd7bc — review cycle CLOSED). Next gated step:
-integrate into canonical P3_ARCHITECTURE_SPEC.md v0.5,
-then derive/review P3.1 v5 and P3.2 v7.
+45fd7bc — review cycle CLOSED). Canonical
+P3_ARCHITECTURE_SPEC.md v0.5 DRAFTED — amendment
+integrated (§3.6 + AC16–AC20); pending external review.
+Then derive/review P3.1 v5 and P3.2 v7.
 
 P3.1 Market Data Ingestion task spec:
 v4 APPROVED (b240ca3, 4 review rounds)

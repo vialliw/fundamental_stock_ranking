@@ -1,10 +1,11 @@
-# P3 Architecture Spec v0.4 — Valuation & Investment Ranking
+# P3 Architecture Spec v0.5 — Valuation & Investment Ranking
 
-**Status:** APPROVED v0.4 — P3 methodology gate passed at external review
-round 3 (subject to the three required cleanups now applied); ready for
-P3.1 task-spec derivation
+**Status:** DRAFT v0.5 — integrates the APPROVED corporate-action
+reconstruction amendment (`docs/tasks/P3_CA_reconstruction_proposal11_
+for_review.md`, review cycle CLOSED at review-11, commits `45fd7bc` +
+`5228c1a`); for external review
 **Author:** PM / System Architect
-**Date:** 2026-09-15
+**Date:** 2026-09-21
 **Predecessor:** P2 milestone COMPLETE (P2.1–P2.5 all PASS; `cd49b17`)
 **Gating decision:** passed — P3 implementation proceeds through
 task specs derived from this document.
@@ -47,6 +48,40 @@ task specs derived from this document.
 > reliability unchanged (§5.3);
 > (4) `price_asof()` renamed to basis-neutral `price_row_asof()` returning
 > the row; each metric selects its declared field (§3.3).
+>
+> **v0.5 changes:** Integrates the approved corporate-action
+> reconstruction amendment — resolves the P3.1 R0.3 blocker (yfinance
+> 1.7.0 `Close` is capital-event normalized, not raw) without changing
+> the §4 valuation formulas or `methodology_version`:
+> (1) `close_basis`/`reconstruction_status` added — canonical `close` is
+> always raw-basis (`RAW` native or `RECONSTRUCTED_RAW` decoded inside
+> the provider adapter); downstream never sees provider-normalized data
+> (§3.6.1);
+> (2) bounded reconstruction factor `Π events where D < ex_date ≤ V`
+> with persisted `normalization_cutoff`; capital-event fetch horizon
+> covers `(D_min, V]`, never the price window's `end` (§3.6.2);
+> (3) forensic factor representation (raw text / authoritative DECIMAL /
+> computational DOUBLE) + deterministic `factor_set_hash` over a closed
+> payload; immutable `market_factor_sets` snapshot store (§3.6.4–3.6.5);
+> (4) authoritative event classification with frozen semantic vocabulary
+> and fail-safe eligibility — `UNVERIFIED`/`OTHER`/`UNKNOWN` events make
+> dependent rows `UNAVAILABLE`, never guessed (§3.6.3);
+> (5) immutable lineage: canonical `market_corporate_actions` (active
+> events only) + `market_corporate_action_history` with lifecycle
+> tombstones; `event_lineage_id` surrogate identity separated from
+> deterministic hash identity (§3.6.6);
+> (6) validity-policy versioning — immutable `market_reconstruction_
+> policies` (`reconstruction-policy-v1` closed payload + verified golden
+> vector) and `reconstruction_qualification_history`; `VALID` requires
+> matching factor-set hash + policy hash + `PASS` qualification
+> (§3.6.5, §3.6.7);
+> (7) dependency-closure invalidation for factor/policy/semantic changes
+> with staged validation and atomic publication (§3.6.7);
+> (8) canonical state matrix — `RECONSTRUCTED_RAW` + `UNAVAILABLE`
+> forces `close = NULL`; `RECONSTRUCTION_UNAVAILABLE` added to the §5.2
+> missing-reason vocabulary (§3.6.1, §5.2);
+> (9) R0 expanded to a stratified calibration + boundary + horizon +
+> decimal-representability + error-visibility gate (§3.6.8, §12).
 
 > This spec settles the open architectural questions for P3: the market-data
 > source, point-in-time valuation semantics, relative-valuation machinery,
@@ -127,19 +162,47 @@ paid vendor. The interface must make swapping providers a config change.
 Rationale: licensing/rate-limit/ToS risk lives behind one interface; tests
 use a fake provider.
 
+**v0.5:** for providers whose price series is capital-event normalized
+rather than raw (verified for yfinance 1.7.0 at P3.1 R0.3), the adapter
+additionally returns the provider's **capital-event factor stream**
+fetched to the provider normalization horizon `V` — never bounded by the
+requested price window's `end` — and reconstructs the as-traded raw
+close internally (§3.6). Downstream consumers see only canonical `close`
++ `close_basis` + `reconstruction_status`; provider-normalization quirks
+never leak past the adapter boundary.
+
 ### 3.2 `market_prices` table — idempotent canonical price cache
 
 ```text
 ticker          TEXT
 price_date      DATE          -- trading day
-close           DOUBLE        -- as-reported close
+close           DOUBLE        -- canonical raw-basis close (as-traded;
+                              --   see close_basis); NULL when
+                              --   reconstruction_status = UNAVAILABLE
+close_basis     TEXT          -- RAW | RECONSTRUCTED_RAW (§3.6.1)
+reconstruction_status TEXT    -- NOT_REQUIRED | VALID | UNAVAILABLE
 split_adj_close DOUBLE        -- split-only adjusted (see §3.4)
 adj_close       DOUBLE        -- provider's adjusted close (semantics
                               --   documented per provider, §3.4)
+normalized_close DOUBLE       -- provider-transformed series used as
+                              --   reconstruction input (provenance;
+                              --   NULL on native-raw rows)
+reconstruction_factor  DOUBLE -- Π capital-event factors applied
+factor_event_count     INT
+normalization_cutoff   DATE   -- V used for this row (§3.6.2)
+factor_set_hash        TEXT   -- FK → market_factor_sets (§3.6.5)
+reconstruction_version TEXT
+reconstruction_policy_version TEXT
+reconstruction_policy_hash    TEXT  -- FK → market_reconstruction_
+                              --   policies (§3.6.5)
 source          TEXT          -- provider name (auditability)
 retrieved_at    TIMESTAMP     -- last-retrieved timestamp
 UNIQUE (ticker, price_date, source)
 ```
+
+On `RAW`/`NOT_REQUIRED` rows every reconstruction-specific field is NULL
+— never fabricated for schema completeness. The hash columns, whenever
+non-NULL, are foreign keys to the two immutable stores (§3.6.5).
 
 This is a **canonical price cache**, not an append-only log: re-ingesting a
 `(ticker, price_date, source)` key **upserts** (provider corrections and
@@ -203,7 +266,10 @@ total_return_adjusted_close splits AND dividends/distributions
      It is stored and tested, but is **never a valuation numerator**.
    - Historical market cap uses **`raw_close_asof × PIT
      shares_outstanding`** — both on the same historical basis, so splits
-     cancel correctly.
+     cancel correctly. `raw_close` here means the canonical raw-basis
+     `close` (§3.6.1) — native `RAW` or `RECONSTRUCTED_RAW`/`VALID`;
+     `UNAVAILABLE` rows carry `close = NULL` and yield
+     `RECONSTRUCTION_UNAVAILABLE`, never a normalized value.
 3. **Valuation-critical fields are `raw_close` + `price_date` +
    `source` + `retrieved_at`.** Split-adjusted fields
    (`split_adj_close`, provider `adj_close`, split events) are optional
@@ -237,6 +303,239 @@ work is implementing the declared basis, not choosing it.
   A single bad ticker is a coverage event, not an outage.
 - Coverage report: tickers with no price data, stale prices, gaps —
   surfaced like the existing data-quality reports.
+
+### 3.6 Corporate-action reconstruction of raw close (v0.5 amendment)
+
+Motivation: yfinance 1.7.0 emits `Close` normalized by all
+capital-change factors (empirically proven at P3.1 R0.3 — continuous
+across AAPL 4:1, NVDA 10:1, TSLA 3:1, and GE's reverse-split/spin-off
+pseudo-factors `0.125`/`1.281`/`1.253`/`1.04`), while emitting the
+complete factor set in the same response. Reconstruction is
+**deterministic decoding** of a vendor-transformed series back to an
+independently observable as-traded tape close — the raw close at D was
+observable at D; later factors decode the provider representation
+rather than inject future economic information. Validity is proven by
+equivalence to independent raw-price evidence within calibrated
+per-class tolerances, never assumed from factor structure.
+
+#### 3.6.1 Basis and status contract — canonical state matrix
+
+`close` in `market_prices` is **always raw-basis**: `RAW` (native
+as-traded provider) or `RECONSTRUCTED_RAW` (decoded inside the adapter).
+Three orthogonal fields:
+
+```text
+price_status           OK | STALE | MISSING            (unchanged)
+close_basis            RAW | RECONSTRUCTED_RAW
+reconstruction_status  NOT_REQUIRED | VALID | UNAVAILABLE
+```
+
+| `close_basis` | `reconstruction_status` | `close` | `normalized_close` |
+|---|---|---|---|
+| `RAW` | `NOT_REQUIRED` | non-NULL | NULL (native-raw rows carry NULL reconstruction fields) |
+| `RECONSTRUCTED_RAW` | `VALID` | non-NULL | non-NULL when a transformed series exists |
+| `RECONSTRUCTED_RAW` | `UNAVAILABLE` | **NULL** | may remain populated for forensics — never the valuation close |
+
+All other combinations are invariant failures. `UNAVAILABLE` ⇒
+`close = NULL` — a downstream consumer that ignores
+`reconstruction_status` can never consume a known-unverified value.
+P3.2 receives `RECONSTRUCTION_UNAVAILABLE` as the missing reason
+(§5.2), never collapsed into `MISSING_PRICE`.
+
+#### 3.6.2 Reconstruction formula — bounded factor product
+
+```text
+reconstructed_close(D) = normalized_close(D) × reconstruction_factor(D, V)
+
+reconstruction_factor(D, V) = Π E.factor
+    over events E where  D < E.ex_date ≤ V
+```
+
+- **Boundary:** `ex_date > D` — an event does not apply on its own
+  ex-date (empirically proven for `FORWARD_SPLIT` on AAPL 2020-08-31;
+  including the event would yield a price that never traded). Per-class
+  boundary proof (`ex−1`/`ex`/`ex+1` sessions) is an R0 requirement.
+- **Normalization horizon `V`:** the provider's normalization basis
+  (yfinance: latest emitted session at retrieval). The capital-event
+  fetch horizon MUST cover `(D_min, V]` — never bounded by the price
+  window's `end`. `normalization_cutoff` is persisted per row and
+  inside the hashed factor-set payload. R0 must prove a price window
+  ending before a known later event still applies that factor.
+
+#### 3.6.3 Event classification — authoritative, fail-safe
+
+`canonical_event_class` is never derived from factor magnitude
+(forbidden heuristic). Every event carries:
+
+```text
+classification_source / classification_method / classification_version
+classification_evidence_ref / classification_status (CONFIRMED|UNVERIFIED)
+```
+
+Frozen vocabulary:
+
+```text
+FORWARD_SPLIT          > 1; production-eligible after R0 calibration
+REVERSE_SPLIT          < 1; production-eligible after R0 calibration
+STOCK_DISTRIBUTION     framework only; qualifies only if observed +
+                       separately calibrated
+SPINOFF_DISTRIBUTION   framework support approved; production
+                       qualification NOT YET — needs evidenced
+                       classification + stratified calibration +
+                       reviewed frozen tolerance
+OTHER                  authoritatively identified, unsupported type
+UNKNOWN                could not be authoritatively classified
+```
+
+Invariants: `UNKNOWN` ⇒ `UNVERIFIED`; `OTHER` ⇒ `CONFIRMED` (known but
+unsupported). **Eligibility:** an event may participate in a `VALID`
+factor set only when `CONFIRMED` AND in the production-qualified
+whitelist AND its class passed R0 calibration AND provenance is
+complete. Any `UNVERIFIED` participant ⇒ dependent rows `UNAVAILABLE`.
+Support is scoped to the dependent date range `price_date < E.ex_date`,
+never the whole ticker.
+
+#### 3.6.4 Forensic factor representation + deterministic `factor_set_hash`
+
+Per event, three representations:
+
+```text
+capital_adjustment_factor_raw      TEXT            provider-exact
+capital_adjustment_factor_decimal  DECIMAL(38,18)  AUTHORITATIVE,
+                                                 sole hash input
+capital_adjustment_factor          DOUBLE          computational only,
+                                                 never hashed
+```
+
+Decimal canonicalization frozen: no exponent notation; trailing zeroes
+trimmed (`"4"`/`"4.0"`/`"4.000"` → `"4"`). R0 proves all observed
+factors are DECIMAL(38,18)-representable (max integer/fractional digits,
+non-representable count; on failure enlarge, never round).
+
+`factor_set_hash` = SHA-256 (lowercase hex) over a canonically
+serialized snapshot with a **closed** payload (`factor-set-v1`):
+envelope = `schema_version, ticker, provider, provider_version,
+reconstruction_version, normalization_cutoff`; per-event =
+`ex_date, canonical_event_class, canonical decimal factor,
+classification_status, classification_version, dup_ord` (duplicate
+discriminator). Contains **deterministic current event semantics only**
+— no lineage identifiers. UTF-8 no BOM, compact separators, fixed key
+order, `null`/`[]` encodings. Same event semantics ⇒ same hash across
+clean rebuilds; golden-vector unit test required.
+
+#### 3.6.5 Immutable stores — factor sets, policies, qualification
+
+```text
+market_factor_sets          PK factor_set_hash; canonical serialized
+                            snapshot + provider/provider_version/
+                            reconstruction_version/normalization_cutoff
+                            consistent with payload; created_at = first
+                            insertion; INSERT-ONLY (re-encounter = no-op
+                            after byte-for-byte payload equality;
+                            retrieval timestamps live in history).
+                            POLICY-INDEPENDENT — one snapshot can be
+                            admitted under many policies.
+
+market_reconstruction_policies   PK reconstruction_policy_hash;
+                            reconstruction_policy_version; canonical
+                            serialized policy; created_at = first
+                            insertion; INSERT-ONLY. A stored
+                            reconstruction_policy_version on a price or
+                            history row MUST equal the version resolved
+                            by its policy hash.
+
+reconstruction_qualification_history
+                            PK (factor_set_hash, reconstruction_
+                            policy_hash); validation_result CHECK IN
+                            ('PASS','FAIL'); validated_at;
+                            validation_evidence_ref; INSERT-ONLY —
+                            same-pair same-result is a no-op; a different
+                            result requires a new hash (some validity-
+                            affecting dependency changed).
+```
+
+`reconstruction_policy_hash` = SHA-256 over a **closed**
+`reconstruction-policy-v1` payload — envelope order frozen:
+`schema_version, provider, provider_version, reconstruction_version,
+qualified_classes, classes, eligibility_rule_version`. The
+provider/version fields are the policy's **applicability scope** — a
+policy validates only factor sets matching its scope. Inner class-object
+key order frozen: `tolerance_abs, tolerance_rel, calibration_version,
+boundary_rule`. Same canonicalization rules as §3.6.4. Verified golden
+vector (495 UTF-8 bytes):
+`21a52ce6c6af0f65527ae9a6267d302142038d66a9e02dae2785040be0d2522e`.
+Adding a field requires a `schema_version` bump.
+
+`market_price_reconstruction_history` — append-only: one row per
+reconstruction computation with all provenance fields.
+
+#### 3.6.6 Corporate-action lineage — active canonical + tombstones
+
+```text
+market_corporate_actions   canonical ACTIVE events only, upsertable;
+    PK (ticker, source, event_lineage_id); columns: ex_date,
+    capital_adjustment_factor_raw/_decimal/DOUBLE, provider_event_type,
+    canonical_event_class, the five classification fields,
+    event_lineage_id, event_identity_method/version, retrieved_at
+
+market_corporate_action_history   IMMUTABLE; prior event versions +
+    lifecycle tombstones: history_action ∈ {OBSERVED, UPDATED,
+    SUPERSEDED, REMOVED}, reason, matching_outcome
+```
+
+`event_lineage_id` is a persisted surrogate tracking one event through
+corrections — it may be ingestion-order dependent and is **never** a
+`factor_set_hash` input. Provider date-proximity windows are candidate
+generation only, never sufficient evidence to merge events; a match
+requires deterministic corroborating evidence (stream-set diff, class,
+factor semantics, external evidence). Uncertain correspondence ⇒ no
+merge + dependent range `UNAVAILABLE`. Superseded/removed events are
+deleted from canonical, retained permanently in history — stale and
+replacement events never coexist as factor-set inputs.
+
+#### 3.6.7 Validity invariant + dependency-closure invalidation
+
+A canonical row may be `RECONSTRUCTED_RAW`/`VALID` only when ALL of:
+
+```text
+stored factor_set_hash      == currently expected factor-set hash
+stored reconstruction_policy_hash == currently applicable policy hash
+a PASS row exists in reconstruction_qualification_history for the pair
+```
+
+A missing or `FAIL` qualification may never produce `VALID`.
+
+**General rule:** whenever any dependency participating in either
+factor-set/reconstruction semantics or reconstruction-validity policy
+changes — event identity/correspondence, ex_date, factor,
+classification, provider semantics, `reconstruction_version`, or policy —
+determine the **complete affected dependency closure**, stage
+re-derivation/revalidation, validate, and publish **atomically** (one
+transaction; consumers never see mixed bases; rows failing revalidation
+publish as `UNAVAILABLE` in the same transaction). Frozen per-change
+scopes: ex_date correction → union of old+new dependent ranges; class
+dequalified → dependent rows `UNAVAILABLE`; class newly qualified →
+rows eligible; tolerance change → rows whose factor set includes that
+class; provider-semantics/version change → all rows in the
+`(provider, reconstruction_version)` scope unless narrower is proven.
+
+#### 3.6.8 R0 hard gate (P3.1 v5)
+
+All empirical — nothing is assumed: provider version pinning +
+re-verification; independent **raw-price observations** (full
+provenance) are the acceptance oracle for every supported class
+(corporate-action notices verify event identity only); ex-date boundary
+cases; multi-event tickers; normalization-horizon test; stratified
+per-class calibration (abs/rel/max/p95 error + evidence source) —
+tolerances frozen per class from evidence, never universal;
+classification-evidence provenance; DECIMAL(38,18) representability;
+lifecycle/correction tests (update/removal/supersession/ambiguous
+nearby events/policy-version invalidation); **R0.5 provider
+error/no-data differentiation preserved** — reconstruction resolves
+only the raw-close basis failure; yfinance 1.7.0's deprecated
+`raise_errors`/process-global `hide_exceptions` semantics still require
+the reviewed adapter contract. `SPINOFF_DISTRIBUTION` stays
+framework-only until separately calibrated and approved.
 
 ## 4. Valuation metrics
 
@@ -424,6 +723,10 @@ Every missing metric carries a **formal missing-reason vocabulary**
 ```text
 MISSING_PRICE              no price row at all
 STALE_PRICE                price beyond max_price_lag_days
+RECONSTRUCTION_UNAVAILABLE close_basis = RECONSTRUCTED_RAW with
+                           reconstruction_status = UNAVAILABLE
+                           (close = NULL; §3.6.1) — never collapsed
+                           into MISSING_PRICE
 MISSING_DENOMINATOR        required fundamental absent
 NON_POSITIVE_DENOMINATOR   denominator ≤ 0 (domain N/A)
 INSUFFICIENT_BENCHMARK     metric observation_n below
@@ -522,7 +825,7 @@ work, not a workaround.
 
 | ID | Task | Depends on |
 |----|------|-----------|
-| P3.1 | Market data ingestion: `PriceProvider` interface + `PriceSemantics` declaration, first provider impl, `market_prices` cache (`raw_close` required; split-adjusted fields optional/audit), `prices` CLI, pipeline stage, outage detection, coverage report | spec approval |
+| P3.1 | Market data ingestion: `PriceProvider` interface + `PriceSemantics` declaration, first provider impl, `market_prices` cache (`close` raw-basis via `close_basis`/`reconstruction_status`; split-adjusted fields optional/audit), **capital-event stream + adapter-side reconstruction per §3.6** (canonical events + immutable lineage/factor-set/policy/qualification stores), `prices` CLI, pipeline stage, outage detection, coverage report | spec approval + **R0 reconstruction gate (§3.6.8)** |
 | P3.2 | Valuation metrics: `shares_outstanding` XBRL mapping + re-ingest; FLOW/STOCK PIT joins; 8 ratios on verified price basis; NULL-domain + missing-reason vocabulary; `ranking_results` extension | P3.1 |
 | P3.3 | Relative valuation: industry/peer cheap-percentiles via frozen direction map + reliability bands; `valuation_score` + coverage fields | P3.2 |
 | P3.4 | `VALUE_TRAP` screen (+ engine `value_from`/ordinal-reliability support if needed) + profile `VALUATION` block + CSV decision on real coverage | P3.3 |
@@ -604,14 +907,49 @@ yfinance or an equivalent documented-semantics provider).
   coverage report produced.
 - AC15: New tests per task spec; existing 379-test suite passes
   unchanged; full-universe parity gate green.
+- AC16: Canonical `close` is always raw-basis —
+  `close_basis`/`reconstruction_status`/`price_status` obey the §3.6.1
+  state matrix; `RECONSTRUCTED_RAW` + `UNAVAILABLE` ⇒ `close = NULL`;
+  every other combination is an invariant failure; native-RAW rows
+  carry NULL reconstruction fields.
+- AC17: Reconstruction factor contract — `reconstruction_factor(D,V) =
+  Π factors over D < ex_date ≤ V`; capital-event fetch covers
+  `(D_min, V]`, never the price window `end`; `normalization_cutoff`
+  persisted and hashed; R0 proves boundary + horizon empirically.
+- AC18: `RECONSTRUCTED_RAW`/`VALID` requires matching stored
+  `factor_set_hash` + `reconstruction_policy_hash` + a `PASS`
+  qualification row for the pair; missing/FAIL qualification can never
+  yield `VALID`; any `UNVERIFIED`/`OTHER`/`UNKNOWN` event in a factor
+  set ⇒ dependent rows `UNAVAILABLE`.
+- AC19: Forensic persistence — `market_corporate_actions` holds active
+  events only; `market_corporate_action_history` is immutable with
+  `OBSERVED/UPDATED/SUPERSEDED/REMOVED` tombstones; `market_factor_sets`
+  + `market_reconstruction_policies` are insert-only hash-keyed stores
+  with byte-for-byte payload equality on re-encounter; golden-vector
+  tests assert exact canonical bytes + exact SHA-256 for both hash
+  payloads.
+- AC20: Factor/policy/semantic changes trigger dependency-closure
+  revalidation with stage → validate → atomic publish; no `VALID` row
+  retains a superseded factor-set or policy hash; `SPINOFF_DISTRIBUTION`
+  never produces `VALID` until separately calibrated and approved.
 
 ## 12. Implementation-level notes for task-spec derivation
 
-- **P3.1 spec must pin**: provider choice; table DDL (cache semantics);
-  as-of query contract (`price_row_asof`); staleness + outage config keys;
-  rate-limit/retry policy; coverage report shape; fake-provider test seam.
-  `PriceSemantics` verification (empirical split-event check) applies only
-  if a split-adjusted field is populated — it is not a P3.2 prerequisite.
+- **P3.1 spec must pin**: provider choice + pinned provider version;
+  table DDL (cache semantics + all §3.6.5/§3.6.6 stores); as-of query
+  contract (`price_row_asof`); staleness + outage config keys;
+  rate-limit/retry policy; coverage report shape; fake-provider test
+  seam; **capital-event fetch/persistence contract incl. horizon V**;
+  event classification method/version/evidence requirements;
+  `event_lineage_id` matching algorithm + what corroborating evidence
+  the pinned provider actually offers (R0 finding — window values are
+  NOT frozen at architecture level); canonical serializers +
+  golden-vector vectors for both hash payloads; production-qualified
+  class whitelist + initial `reconstruction-policy-v1` values frozen
+  from R0 calibration; the §3.6.8 R0 gate checklist incl. R0.5
+  error-visibility adapter contract. `PriceSemantics` verification
+  (empirical split-event check) applies only if a split-adjusted field
+  is populated — it is not a P3.2 prerequisite.
 - **P3.2 spec must pin**: `shares_outstanding` XBRL mapping +
   re-ingestion scope; the §4.0 dual-condition PIT contract
   (`instant_date ≤ D` AND `available_date ≤ D`, deterministic precedence);
@@ -622,7 +960,11 @@ yfinance or an equivalent documented-semantics provider).
   %; coverage by SEC concept; coverage by filing type; missing-ticker
   sample/reasons; duplicate/amendment resolution counts. Materially poor
   coverage returns to architecture review — **never** silently substitute
-  `diluted_shares`.
+  `diluted_shares`. **v0.5:** P3.2 is derived as spec **v7** — the
+  approved v6 contract is not silently mutated; v7 adds `close_basis` +
+  `reconstruction_status` inputs/provenance, `RECONSTRUCTION_UNAVAILABLE`
+  to the missing-reason vocabulary, and reconstruction-lineage
+  verification to the unblock checklist. Formula text unchanged.
 - **P3.3 spec must pin**: which metrics get relatives, the config
   direction map + weights, `min_coverage` default, `{metric}_{dim}_
   observation_n` derivation + `min_benchmark_observations` default,
@@ -642,3 +984,4 @@ yfinance or an equivalent documented-semantics provider).
 | v0.2 | 2026-09-15 | Review 1: 5 MUST-FIX + 3 SHOULD-FIX resolved — price/share basis contract, FLOW/STOCK PIT semantics, frozen cheap-percentile direction, coverage/confidence contract, VALUE_TRAP reliability gate; Q1–Q7 rulings applied; parity AC strengthened |
 | v0.3 | 2026-09-15 | Review 2: 3 MUST-FIX + 1 SHOULD-FIX resolved — market-cap same-historical-basis contract (raw_close × PIT shares), shares_outstanding dual-condition availability + precedence, metric-level observation_n sufficiency layer, basis-neutral price_row_asof |
 | v0.4 | 2026-09-15 | Review 3: methodology gate APPROVED; 3 required cleanups applied — split normalization removed as P3.2 prerequisite (raw_close-only valuation), VALUE_TRAP explicit observation_n gate, ACs renumbered AC1–AC15; P3.2 R0 hard observation gate added |
+| v0.5 | 2026-09-21 | Approved corporate-action reconstruction amendment integrated (proposal v11, review cycle closed — APPROVE): `close_basis`/`reconstruction_status` state matrix; bounded `(D,V]` factor reconstruction in-adapter; authoritative event classification + frozen class vocabulary; forensic factor representation + closed `factor_set_hash`/`reconstruction-policy-v1` payloads with golden vectors; immutable factor-set/policy stores + qualification history + `VALID` invariant; canonical active events + lifecycle tombstones + lineage-vs-hash identity separation; dependency-closure invalidation; `RECONSTRUCTION_UNAVAILABLE` missing reason; R0 expanded to stratified calibration/boundary/horizon/precision/error-visibility gate; ACs AC16–AC20 added; P3.2 derived as v7 |
