@@ -1153,9 +1153,14 @@ v5 — APPROVED — external chatgpt-review cycle CLOSED at
      until that spec and its gates pass
 
 P3.2 — PIT Valuation Metrics — Implementation Task Spec
-v6 — APPROVED (review-5 cleanups applied)
+v7 — APPROVED (external review CLOSED at round 12)
      (docs/tasks/P3.2_valuation_metrics.md)
      status: APPROVED / IMPLEMENTATION BLOCKED ON P3.1
+     (v7 supersedes v6 per architecture v0.5 §12 governance:
+     reconstruction-aware prices, session-close anchoring,
+     share-basis roll-forward, issuer-level market cap,
+     issuer_classes/fact-bindings/ADR-ratio-history governance
+     model, valuation_dependency_events channel)
 ```
 
 Latest completed external verdicts:
@@ -1173,16 +1178,23 @@ P3.2 v5: APPROVE WITH REQUIRED CLEANUPS (6 cleanups — applied in v6,
 P3.2 v6: APPROVE WITH REQUIRED CLEANUPS (3 documentation corrections
          — applied to canonical at 3041ffd, closed; review cycle
          COMPLETE)
+P3.2 v7 external cycle: v7_1–v7_11 NEEDS_REVISION → v7_12 APPROVED
+         (closed; resolutions tagged inline `(review-N)`/round refs;
+         artifacts P3_2_valuation_metrics_v7_1–v7_12 + advices)
 ```
 
 P3.1 subsections below (§29.1–29.4) are retained as resolved-history —
 all were closed by v3/v4 and the final approval. P3.2's spec contract is
-final at v6: currency/unit eligibility frozen before arithmetic —
-`valuation_currency = analysis.currency`, exact required-unit table,
-SEC facts filtered to required unit before precedence, price-currency
-proof provenance (`price_currency_basis` ROW|SOURCE_INVARIANT), the
-R0.4 hard-gate subgate, and 48 persisted columns. Implementation remains
-blocked until P3.1 is implemented, completion-reviewed, and the
+final at **v7** (architecture v0.5 integration, approved at external
+round 12): the v6 currency/unit eligibility contract survives in
+partial-success form — `valuation_currency`/`market_cap_currency` derive
+from the selected row's `price_currency`, per-metric
+`INCOMPATIBLE_CURRENCY` lives in the reasons — plus the v0.5 additions:
+reconstruction-aware price consumption, exchange-calendar session-close
+anchoring, share-basis roll-forward, issuer-level market cap with
+ADR substitution, and the P3.2-owned `valuation_dependency_events`
+governance channel with manifest/diff-hash completeness. Implementation
+remains blocked until P3.1 is implemented, completion-reviewed, and the
 four-condition unblock checklist passes.
 
 ## 29.1 Provider error taxonomy must be implementable
@@ -1615,7 +1627,7 @@ P3_ARCHITECTURE_SPEC.md v0.5 DRAFTED — amendment
 integrated (§3.6 + AC16–AC20). External chatgpt-review
 cycle CLOSED at round 10 — STATUS: APPROVED
 (rev/ artifacts P3_ARCHITECTURE_SPEC_v1–v10 + advices).
-Then derive/review P3.1 v5 and P3.2 v7.
+P3.1 v5 and P3.2 v7 both derived and APPROVED (below).
 
 P3.1 Market Data Ingestion task spec:
 v5 APPROVED — external chatgpt-review cycle CLOSED at
@@ -1634,9 +1646,12 @@ yfinance 1.7.0 Close split-normalized; reconstruction path
 chosen + approved at architecture level, proposal v11)
 
 P3.2 PIT Valuation Metrics task spec:
-v6 APPROVED (canonical file: docs/tasks/P3.2_valuation_metrics.md)
+v7 APPROVED (canonical file: docs/tasks/P3.2_valuation_metrics.md)
+external chatgpt-review cycle CLOSED at round 12 (STATUS: APPROVED;
+rev/ artifacts P3_2_valuation_metrics_v7_1–v7_12 + advices)
 status: APPROVED / IMPLEMENTATION BLOCKED ON P3.1 (strict sequencing);
-v7 derivation pending per arch v0.5 §12 governance
+supersedes v6 per arch v0.5 §12 governance
+v7 verdicts: v7_1–v7_11 NEEDS_REVISION → v7_12 APPROVED
 v1 verdict: HOLD (9 MUST-FIX, resolved in v2)
 v2 verdict: HOLD (6 MUST-FIX, resolved in v3)
 v3 verdict: HOLD (6 MUST-FIX, resolved in v4)
