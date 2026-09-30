@@ -1133,29 +1133,24 @@ Current artifacts:
 
 ```text
 P3.1 — Market Data Ingestion — Implementation Task Spec
-v4 — APPROVED (commit b240ca3, 4 external review rounds)
-     Stage 1 R0 executed 2026-09-17 — **R0.3 FAILED**:
-     yfinance 1.7.0 `Close` is split-normalized to current
-     basis across all three split windows (AAPL 4:1, NVDA
-     10:1, TSLA 3:1 — continuous, no raw discontinuity)
-     → **P3.1 BLOCKED / NOT IMPLEMENTED**
-     (docs/Devin_20260917_P3_1_R0_blocker.md) — pending PM
-     decision: alternate raw-close provider or
-     architecture-level reconstruction contract.
-     Reconstruction amendment APPROVED —
-     `P3_CA_reconstruction_proposal11_for_review.md` (v11):
-     v10 (`53870e0`) received APPROVE WITH REQUIRED
-     CLEANUPS at review-10; all cleanups applied exactly.
-     Canonical P3_ARCHITECTURE_SPEC.md v0.5 APPROVED —
-     external chatgpt-review cycle CLOSED at round 10
-     (STATUS: APPROVED; rev/ artifacts v1–v10):
-     amendment integrated (§3.6 + AC16–AC20) plus
-     price-session PIT anchoring, class/currency/
-     ADR issuer-cap contract, share roll-forward +
-     share_count_factor provenance, valuation-side
-     invalidation, AC21–AC28. Next: P3.1 v5 + P3.2 v7
-     spec cycles — implementation remains blocked
-     until those gates pass
+v5 — APPROVED — external chatgpt-review cycle CLOSED at
+     round 17 (STATUS: APPROVED; rev/ artifacts
+     P3_1_market_data_ingestion_v1–v17[_advices].md).
+     Integrates arch §3.6 reconstruction contract —
+     state matrix, (D,V] bounded formula, forensic
+     factor representations (raw + DECIMAL + DOUBLE with
+     frozen float(Decimal) derivation), closed
+     factor-set/policy hashes + golden vector, immutable
+     insert-only stores, row-level input consistency +
+     deterministic multi-failure audit path, lineage/
+     tombstone lifecycle, dependency-closure +
+     price_correction invalidation with issuer/class/ADR
+     expansion for P3.2, §3.6.8 R0 hard gate preserved.
+     Implementation STAGED — R0 gate executes first; a
+     gate failure stops P3.1 (blocker report, no VALID
+     reconstruction, no canonical persistence). Next:
+     P3.2 v7 spec cycle — implementation stays blocked
+     until that spec and its gates pass
 
 P3.2 — PIT Valuation Metrics — Implementation Task Spec
 v6 — APPROVED (review-5 cleanups applied)
@@ -1167,6 +1162,8 @@ Latest completed external verdicts:
 
 ```text
 P3.1 v4: APPROVE WITH REQUIRED CLEANUPS (applied — closed)
+P3.1 v5 external cycle: v1–v16 NEEDS_REVISION → v17 APPROVED
+         (closed; resolutions tagged inline `(review-N)`)
 P3.2 v1: HOLD (9 MUST-FIX + 8 SHOULD-FIX)
 P3.2 v2: HOLD (6 MUST-FIX + 8 SHOULD-FIX)
 P3.2 v3: HOLD (6 MUST-FIX + 8 SHOULD-FIX)
@@ -1621,21 +1618,25 @@ cycle CLOSED at round 10 — STATUS: APPROVED
 Then derive/review P3.1 v5 and P3.2 v7.
 
 P3.1 Market Data Ingestion task spec:
-v4 APPROVED (b240ca3, 4 review rounds)
-Stage 1 R0 executed 2026-09-17 — **R0.3 FAILED**:
-yfinance 1.7.0 Close is split-normalized to current basis
-across all three split windows (AAPL 4:1, NVDA 10:1, TSLA
-3:1 — continuous, no raw discontinuity; pre-split values =
-as-traded close / cumulative split factor)
--> **P3.1 BLOCKED / NOT IMPLEMENTED**
-(docs/Devin_20260917_P3_1_R0_blocker.md) — the
-reconstruction-contract path was chosen and APPROVED
-at architecture level (proposal v11); implementation
-stays blocked until P3.1 v5 spec + R0 gates pass
+v5 APPROVED — external chatgpt-review cycle CLOSED at
+round 17 (STATUS: APPROVED; rev/ artifacts v1–v17 +
+advices). Integrates §3.6: state matrix, (D,V] formula,
+forensic factors + frozen DECIMAL→DOUBLE derivation,
+closed hashes + golden vectors, immutable stores,
+row-level input consistency + deterministic multi-failure
+audit, lineage/tombstones, dependency-closure +
+price_correction invalidation (issuer/class/ADR-expanded),
+§3.6.8 R0 hard gate. Implementation STAGED on R0 — gate
+failure => blocker report, no VALID reconstruction, no
+canonical persistence.
+(supersedes v4 APPROVED b240ca3 — R0.3 FAILED 2026-09-17:
+yfinance 1.7.0 Close split-normalized; reconstruction path
+chosen + approved at architecture level, proposal v11)
 
 P3.2 PIT Valuation Metrics task spec:
 v6 APPROVED (canonical file: docs/tasks/P3.2_valuation_metrics.md)
-status: APPROVED / IMPLEMENTATION BLOCKED ON P3.1 (strict sequencing)
+status: APPROVED / IMPLEMENTATION BLOCKED ON P3.1 (strict sequencing);
+v7 derivation pending per arch v0.5 §12 governance
 v1 verdict: HOLD (9 MUST-FIX, resolved in v2)
 v2 verdict: HOLD (6 MUST-FIX, resolved in v3)
 v3 verdict: HOLD (6 MUST-FIX, resolved in v4)
