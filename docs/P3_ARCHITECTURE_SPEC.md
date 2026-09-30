@@ -1,9 +1,11 @@
 # P3 Architecture Spec v0.5 — Valuation & Investment Ranking
 
-**Status:** DRAFT v0.5 — integrates the APPROVED corporate-action
+**Status:** APPROVED v0.5 — integrates the APPROVED corporate-action
 reconstruction amendment (`docs/tasks/P3_CA_reconstruction_proposal11_
 for_review.md`, review cycle CLOSED at review-11, commits `45fd7bc` +
-`5228c1a`); for external review
+`5228c1a`); external chatgpt-review cycle CLOSED —
+`STATUS: APPROVED` at round 10 (artifact
+`P3_ARCHITECTURE_SPEC_v10.md`)
 **Author:** PM / System Architect
 **Date:** 2026-09-21
 **Predecessor:** P2 milestone COMPLETE (P2.1–P2.5 all PASS; `cd49b17`)
@@ -82,6 +84,22 @@ task specs derived from this document.
 > missing-reason vocabulary (§3.6.1, §5.2);
 > (9) R0 expanded to a stratified calibration + boundary + horizon +
 > decimal-representability + error-visibility gate (§3.6.8, §12).
+> Review rounds 1–9 (chatgpt-review cycle) added: `price_row_asof` reads
+> only the configured canonical `source` (§3.3); security-class basis +
+> share-basis roll-forward + issuer-level market-cap/ADR contract for
+> `shares_outstanding` (§4.0); single-currency operand contract +
+> `INCOMPATIBLE_CURRENCY` with persisted `price_currency` +
+> `valuation_currency` derivation (§3.2, §4.0, §5.2); timestamp-level
+> availability for price-paired fundamentals (§4.0);
+> split-adjusted-vs-canonical prerequisite wording corrected (§3.4);
+> frozen per-metric score `dimension`, required — no default
+> (§5.1/§5.2); provider/version/currency snapshot in valuation
+> provenance (§3.3, §4.2); frozen `market_cap` formula — single-class
+> product vs issuer-level `Σ(class_price × class_shares)` on one
+> session/one currency, ADR `ADR_price × (underlying_shares / r)` with
+> one representation per economic class; valuation-side invalidation
+> separate from reconstruction closure; AC21–AC28.
+> External review verdict: **STATUS: APPROVED** at round 10.
 
 > This spec settles the open architectural questions for P3: the market-data
 > source, point-in-time valuation semantics, relative-valuation machinery,
@@ -195,7 +213,16 @@ reconstruction_version TEXT
 reconstruction_policy_version TEXT
 reconstruction_policy_hash    TEXT  -- FK → market_reconstruction_
                               --   policies (§3.6.5)
+price_currency  TEXT          -- ISO-4217 currency the provider prices
+                              --   this row in; NULL when the provider
+                              --   does not declare it (then
+                              --   currency-compatibility checks fail
+                              --   safe, §4.0)
 source          TEXT          -- provider name (auditability)
+provider_version TEXT         -- provider release/version at retrieval
+                              --   (provenance for reproducibility;
+                              --   snapshotted into valuation output,
+                              --   §4.2)
 retrieved_at    TIMESTAMP     -- last-retrieved timestamp
 UNIQUE (ticker, price_date, source)
 ```
@@ -216,8 +243,21 @@ For `analysis_date` D, the valuation price row is:
 
 ```text
 price_row_asof(ticker, D) = the market_prices row where
-    price_date = MAX(price_date ≤ D)
+    source     = config.active_price_provider   -- configured canonical
+                                              --   provider only
+AND price_date = MAX(price_date ≤ D)
 ```
+
+`market_prices` may retain rows from multiple sources per
+`(ticker, price_date)` for audit/transition, but valuation reads **only
+the configured canonical source** — a provider switch never blends
+histories and rows from a de-configured source are invisible to
+valuation (still auditable). The provider-switch case is tested: after
+`active_price_provider` changes, as-of queries must return only the new
+source's rows. Every valuation output snapshots **which** provider +
+`provider_version` supplied the as-of row (§4.2) — a later provider
+switch or upgrade can never make historical recomputation silently
+non-reproducible.
 
 `price_row_asof` selects the **row**, not a price field — each valuation
 metric then takes its explicitly declared basis from that row
@@ -270,14 +310,17 @@ total_return_adjusted_close splits AND dividends/distributions
      `close` (§3.6.1) — native `RAW` or `RECONSTRUCTED_RAW`/`VALID`;
      `UNAVAILABLE` rows carry `close = NULL` and yield
      `RECONSTRUCTION_UNAVAILABLE`, never a normalized value.
-3. **Valuation-critical fields are `raw_close` + `price_date` +
-   `source` + `retrieved_at`.** Split-adjusted fields
+3. **Valuation-critical fields are the canonical raw-basis `close` +
+   `price_date` + `source` + `retrieved_at`.** Split-adjusted fields
    (`split_adj_close`, provider `adj_close`, split events) are optional
    audit/analysis data. If `split_adj_close` is populated its semantics
    MUST be declared and empirically verified (per item 4) — but absence
    of split-adjusted history does **not** block valuation, since
-   P3.1–P3.4 calculations use `raw_close` only. Corporate-action
-   normalization is **not** a P3.2 prerequisite.
+   P3.1–P3.4 calculations use `raw_close` only. Optional
+   split-adjusted/audit series are **not** a P3.2 prerequisite — but a
+   valid canonical raw-basis `close` **is** mandatory: for providers
+   requiring reconstruction (§3.6), only `RAW` or
+   `RECONSTRUCTED_RAW`/`VALID` rows are valuation-eligible.
 4. If the provider emits a split-adjusted series, its semantics are
    verified at P3.1 R0 against known split events (a ticker with a
    documented split must show `raw_close` discontinuity and
@@ -476,7 +519,17 @@ market_corporate_actions   canonical ACTIVE events only, upsertable;
     PK (ticker, source, event_lineage_id); columns: ex_date,
     capital_adjustment_factor_raw/_decimal/DOUBLE, provider_event_type,
     canonical_event_class, the five classification fields,
-    event_lineage_id, event_identity_method/version, retrieved_at
+    event_lineage_id, event_identity_method/version, retrieved_at,
+
+    share_count_factor DECIMAL(38,18) NULL — validated share-count
+    multiplier for roll-forward (§4.0); definitional for
+    FORWARD_SPLIT/REVERSE_SPLIT (= capital_adjustment_factor), else
+    NULL until separately validated, PLUS provenance fields:
+    share_factor_source / share_factor_method / share_factor_version /
+    share_factor_evidence_ref / share_factor_status
+    (CONFIRMED|UNVERIFIED). Corrections follow the valuation-side
+    invalidation rule (§4.0), NOT the reconstruction closure —
+    scope = share roll-forward dependents.
 
 market_corporate_action_history   IMMUTABLE; prior event versions +
     lifecycle tombstones: history_action ∈ {OBSERVED, UPDATED,
@@ -508,12 +561,17 @@ A missing or `FAIL` qualification may never produce `VALID`.
 **General rule:** whenever any dependency participating in either
 factor-set/reconstruction semantics or reconstruction-validity policy
 changes — event identity/correspondence, ex_date, factor,
-classification, provider semantics, `reconstruction_version`, or policy —
+classification, provider semantics, `reconstruction_version`, or
+policy —
 determine the **complete affected dependency closure**, stage
 re-derivation/revalidation, validate, and publish **atomically** (one
 transaction; consumers never see mixed bases; rows failing revalidation
-publish as `UNAVAILABLE` in the same transaction). Frozen per-change
-scopes: ex_date correction → union of old+new dependent ranges; class
+publish as `UNAVAILABLE` in the same transaction). This closure covers
+**reconstruction validity only** — shared corporate-action dependency
+changes additionally trigger the separate valuation-side invalidation
+rule (§4.0) for the market-cap family, which never alters
+`reconstruction_status`/`factor_set_hash`. Frozen per-change scopes:
+ex_date correction → union of old+new dependent ranges; class
 dequalified → dependent rows `UNAVAILABLE`; class newly qualified →
 rows eligible; tolerance change → rows whose factor set includes that
 class; provider-semantics/version change → all rows in the
@@ -563,14 +621,27 @@ near-universal coverage expected, verified at P3.2 R0). Market cap uses
 `shares_outstanding`, never weighted-average `diluted_shares`.
 `diluted_shares` remains correct only as the EPS denominator's own basis.
 
-**`shares_outstanding_asof(D)` PIT contract (MUST-FIX 2):**
+**`shares_outstanding_asof` PIT contract (MUST-FIX 2; v0.5 review-6
+anchor correction):** when the count feeds a price-paired metric it is
+selected against the **actual price session**, not `analysis_date`:
 
 ```text
-shares_outstanding_asof(ticker, D) = value of the fact where
-    instant_date ≤ D            -- the share count's own date
-AND available_date ≤ D          -- the FILING's public availability
-    (available_date = filing `filed` date, the existing convention)
+shares_outstanding_asof(ticker, price_asof_date P) =
+    value of the fact where
+    instant_date ≤ P                       -- the share count's own
+                                           --   date, on/before the
+                                           --   actual price session
+AND public before                        -- the FILING's availability:
+    price_session_close(P)               --   accepted_at ≤
+                                           --   price_session_close(P)
+                                           --   when a timestamp exists,
+                                           --   else conservative
+                                           --   available_date < P
 ```
+
+(The general convention `instant_date ≤ D AND available_date ≤ D` still
+governs non-price-paired PIT uses; see the timestamp-level rule below
+for the full eligibility contract.)
 
 - Availability comes from the **filing's** `available_date`, never inferred
   from the share fact's `instant_date` — a cover-page count dated near the
@@ -583,11 +654,147 @@ AND available_date ≤ D          -- the FILING's public availability
   P3.2 task-spec decision (candidate: none — market cap stays NULL with
   `MISSING_DENOMINATOR`; do not silently substitute `diluted_shares`).
 
+**Security-class basis (v0.5 review-1, blocking):** `shares_outstanding`
+must be the count for the **same security class the ticker prices**.
+`EntityCommonStockSharesOutstanding`/`CommonStockSharesOutstanding` may
+be class-level or issuer-aggregated for multi-class issuers, and ADRs
+price a ratio of underlying shares — a class-level count paired with the
+ticker's price produces a wrong market cap. P3.2 must deterministically
+match the fact to the security class the ticker trades (or prove
+issuer-level aggregation is correct for that listing); ambiguous cases
+→ NULL + `MISSING_DENOMINATOR`, never guessed. P3.2 R0 reports
+class-matching coverage including known multi-class issuers and ADRs.
+
+**Share-basis roll-forward (v0.5 review-3/4, blocking):** the selected
+fact's `instant_date` can predate a share-unit-changing event —
+PIT eligibility alone does NOT guarantee the same share basis as the
+as-of price. The count is rolled forward onto the **price's** basis:
+
+```text
+shares_outstanding_on_price_basis =
+    shares_outstanding_asof fact value
+    × Π share-unit factors over CONFIRMED events E where
+      instant_date < E.ex_date ≤ price_asof_date   -- the ACTUAL
+                                                   -- selected price
+                                                   -- session, not D
+```
+
+- **Interval ends at `price_asof_date`, not `analysis_date`** — a split
+  in `(price_asof_date, D]` must not roll shares onto a post-event
+  basis while multiplying by a pre-event price. Stale/weekend/
+  provider-gap cases are tested.
+- **Event source:** only the **configured canonical provider's** event
+  set (`source = config.active_price_provider`, §3.3) — retained
+  multi-provider events must never double-apply one corporate action.
+- **Factor semantics:** for `FORWARD_SPLIT`/`REVERSE_SPLIT` the
+  `capital_adjustment_factor` IS the share multiplier by definition of
+  the split ratio. `STOCK_DISTRIBUTION` (and any other class) requires a
+  separately **validated `share_count_factor`** — the price-decoding
+  factor is never assumed to be the share-count multiplier. Any
+  share-unit event in the window without a CONFIRMED, share-basis-
+  validated factor → NULL + `MISSING_DENOMINATOR`; unproven event
+  coverage for the ticker → same fail-safe.
+- PIT tests around split/reverse-split dates are mandatory, including
+  stale-price cases where `price_asof_date < D`.
+
+**Issuer-level market cap (v0.5 review-3, blocking):** `market_cap` is
+issuer-level equity value. Single-class issuers: `raw_close ×
+shares_outstanding` of that class. Multi-class issuers: a class-level
+count × price yields only a *class* cap, while net income / revenue /
+debt / cash are issuer-wide — dividing issuer fundamentals by one
+class's market value is wrong. Issuer-wide aggregation across
+economically relevant classes (each class's price × class shares) is
+required — and every component class must be priced on the **same
+issuer valuation session** (the primary ticker's `price_asof_date`);
+a class lacking a valid price for that session → NULL +
+`MISSING_DENOMINATOR` (summing prices from different trading dates is
+non-point-in-time). When a provably correct issuer-level cap cannot be
+formed → NULL — a class-level figure is never reported as issuer market
+cap. **One representation per economic class (v0.5 review-9,
+blocking):** each unique economic equity class contributes to the
+issuer sum exactly once. An ADR **substitutes** for its underlying
+ordinary class — when the ADR listing is used, the ordinary listing's
+own price line must not also enter the sum for the same shares (and
+vice versa); ambiguous class↔receipt mapping → NULL +
+`MISSING_DENOMINATOR`, never summed. ADRs (v0.5 review-8, blocking):
+the ratio `r` = **underlying ordinary shares per ADR**,
+effective-dated, applicable to `price_asof_date`, AND publicly known
+by that session close, persisted with `effective_date` + provenance.
+The ADR component of the issuer sum is frozen as
+`ADR_price × (underlying_share_count / r)` — equivalently
+`(ADR_price / r) × underlying_share_count` — i.e. the count is
+divided by `r`, never multiplied and never double-applied; a current
+ratio is never applied retrospectively to historical market caps;
+unproven/inapplicable → NULL.
+R0 reports multi-class/ADR prevalence in the universe.
+
+**Valuation-side invalidation (v0.5 review-6/7, blocking):** the share
+roll-forward and issuer-cap depend on the *same* canonical event data
+as price reconstruction — event identity/add/remove/supersession,
+ex_date, classification/eligibility, the capital factor (split share
+multipliers), `share_count_factor`, and the ADR ratio. A change to
+**any** of these shared dependencies invalidates the affected
+market-cap-family valuations: re-derive the impacted `(ticker,
+price_asof_date)` closure under the same stage → validate →
+atomic-publish discipline. When the change is also a
+price-reconstruction dependency it additionally triggers the §3.6.7
+closure — the two closures run independently and never conflate:
+valuation invalidation does not alter `reconstruction_status`/
+`factor_set_hash`, and a reconstruction `UNAVAILABLE` outcome is what
+the price row's own validity contract decides, not the valuation one.
+
+**Timestamp-level availability for price pairing (v0.5 review-3/5,
+blocking):** for valuation, the as-of instant is the **actual selected
+price's session close** — `price_session_close(price_asof_date)`, which
+can be earlier than `analysis_date` (weekend/stale/provider gap). Every
+price-paired fundamental — including the shares fact *before*
+roll-forward — is eligible only if publicly available before that
+instant:
+
+```text
+timestamp-level evidence exists  →  accepted_at ≤
+                                    price_session_close(price_asof_date)
+date-granular only               →  available_date < price_asof_date
+                                    (conservative prior-session rule)
+```
+
+The general `available_date ≤ D` convention is unchanged for
+non-price-paired uses. Timezone/session tests are mandatory in P3.2.
+
+**Currency/unit compatibility (v0.5 review-1, blocking):** every operand
+of a valuation metric must share one currency basis. The rule is
+deterministic and provenance-backed:
+
+```text
+price_currency      = market_prices.price_currency of the selected
+                      as-of row (persisted per row, §3.2)
+operand currency    = the SEC reporting currency of the actual
+                      selected fundamental operands at D
+valuation_currency  = price_currency, iff all selected operands share
+                      that same reporting currency AND
+                      price_currency is declared
+```
+
+Compatibility is evaluated from the **actual selected operands**, not a
+ticker-level assumption. On mismatch — or when `price_currency` is
+undeclared — the metric is NULL + `INCOMPATIBLE_CURRENCY`; there is
+**no FX conversion** in P3.1–P3.4 (a PIT dated-rate design would be a
+separately reviewed change). Non-USD-reporting tickers are simply
+ineligible for market-cap family metrics under a USD price feed.
+
+**Issuer-cap components (v0.5 review-8, blocking):** every class-price
+operand of `Σ(class_price × class_shares)` — not only the primary
+ticker's row — must carry a declared `price_currency` equal to the
+common `valuation_currency`; any undeclared or differing component
+currency → NULL + `INCOMPATIBLE_CURRENCY` for the issuer cap. The
+issuer-cap derivation persists per-component currency provenance
+(each class ticker + its `price_currency`).
+
 Per company per `analysis_date` — all PIT (price_asof × fundamentals_asof):
 
 | Metric | Formula | Price basis | Notes |
 |--------|---------|-------------|-------|
-| `market_cap` | `raw_close_asof × shares_outstanding_asof` | raw (historical basis) | §3.4/§4.0 — both sides same historical basis |
+| `market_cap` | single-class: `raw_close_asof × shares_outstanding_asof`; multi-class/ADR: `Σ class_price × class_shares` on one valuation session | raw (historical basis) | §3.4/§4.0 — issuer-level equity value; components share `price_asof_date` and `valuation_currency` or NULL; ADR term `= ADR_price × (underlying_shares / r)` |
 | `enterprise_value` | `market_cap + total_debt − cash` | — | STOCK terms, latest instant ≤ D |
 | `pe_ttm` | `market_cap / net_income_ttm` | — (basis-free) | NULL when NI ≤ 0; avoids per-share basis entirely |
 | `ev_ebitda` | `enterprise_value / ebitda_ttm` | — | NULL when EBITDA ≤ 0 |
@@ -624,6 +831,14 @@ Two distinct states, both persisted (SHOULD-FIX: no broad single flag):
 price_asof_date          DATE   -- the price_date actually used
 price_lag_days           INT    -- analysis_date − price_asof_date
 price_status             TEXT   -- OK | STALE | MISSING
+price_asof_source        TEXT   -- provider that supplied the as-of row
+price_asof_provider_version TEXT -- provider version at retrieval —
+                                  -- recomputation-provenance snapshot
+                                  -- (v0.5 review-1: provider switches
+                                  --   must not silently change history)
+price_currency           TEXT   -- currency of the as-of price
+valuation_currency       TEXT   -- resolved common currency or NULL
+                                  --   (§4.0 currency contract)
 
 valuation_metric_count   INT    -- metrics with a valid value
 valuation_metric_coverage DOUBLE-- available weight / configured weight (§5.2)
@@ -687,18 +902,18 @@ Direction is **config-declared per metric**, never inferred from names:
 ```yaml
 valuation:
   metrics:
-    pe_ttm:    { direction: lower_is_cheaper, weight: 1.0 }
-    ev_ebitda: { direction: lower_is_cheaper, weight: 1.0 }
-    ev_sales:  { direction: lower_is_cheaper, weight: 1.0 }
-    p_fcf:     { direction: lower_is_cheaper, weight: 1.0 }
-    fcf_yield: { direction: higher_is_cheaper, weight: 1.0 }
-    peg:       { direction: lower_is_cheaper, weight: 1.0 }
+    pe_ttm:    { direction: lower_is_cheaper, weight: 1.0, dimension: peer_group }
+    ev_ebitda: { direction: lower_is_cheaper, weight: 1.0, dimension: peer_group }
+    ev_sales:  { direction: lower_is_cheaper, weight: 1.0, dimension: peer_group }
+    p_fcf:     { direction: lower_is_cheaper, weight: 1.0, dimension: peer_group }
+    fcf_yield: { direction: higher_is_cheaper, weight: 1.0, dimension: peer_group }
+    peg:       { direction: lower_is_cheaper, weight: 1.0, dimension: peer_group }
 ```
 
 `lower_is_cheaper` → `cheap_percentile = 100 − raw_percentile`;
 `higher_is_cheaper` → `cheap_percentile = raw_percentile`. An undeclared
-metric direction fails config validation at startup — same ordered-partition
-philosophy as the P2.1 reliability bands.
+metric direction **or dimension** fails config validation at startup —
+same ordered-partition philosophy as the P2.1 reliability bands.
 
 ### 5.2 `valuation_score` — coverage/confidence contract (MUST-FIX 4)
 
@@ -711,6 +926,16 @@ valuation_metric_coverage = sum(weights of valid metrics)
                           / sum(all configured weights)
 valuation_score is NULL   when coverage < valuation.min_coverage (config)
 ```
+
+Each metric's `cheap_percentile` is computed on its **config-declared
+`dimension`** (`peer_group` or `industry` — **required, no default**;
+undeclared fails config validation per §5.1). There is **no implicit
+cross-dimension fallback**: when the declared dimension's
+`observation_n` is insufficient the percentile is NULL +
+`INSUFFICIENT_BENCHMARK`, never silently switched to the other
+dimension. `valuation_score` is therefore the weighted mean over the
+declared-dimension cheap-percentiles — two implementations cannot
+produce different scores from the same config.
 
 `valuation_score` is **not** multiplied by coverage — economic valuation
 and confidence stay separate (the P1 quality-vs-data-quality precedent).
@@ -727,7 +952,11 @@ RECONSTRUCTION_UNAVAILABLE close_basis = RECONSTRUCTED_RAW with
                            reconstruction_status = UNAVAILABLE
                            (close = NULL; §3.6.1) — never collapsed
                            into MISSING_PRICE
-MISSING_DENOMINATOR        required fundamental absent
+MISSING_DENOMINATOR        required fundamental absent (incl. no
+                           eligible same-class shares_outstanding)
+INCOMPATIBLE_CURRENCY      provider price currency ≠ filing reporting
+                           currency at D — no FX conversion exists
+                           (§4.0)
 NON_POSITIVE_DENOMINATOR   denominator ≤ 0 (domain N/A)
 INSUFFICIENT_BENCHMARK     metric observation_n below
                            valuation.min_benchmark_observations (§5.3) —
@@ -870,16 +1099,23 @@ yfinance or an equivalent documented-semantics provider).
   `total_return_adjusted_close` AND `split_adj_close` never valuation
   inputs (only same-historical-basis `raw_close`); negative
   denominators → NULL, never meaningless negatives or clamps.
-- AC6: `market_cap` uses `raw_close_asof × shares_outstanding_asof` —
-  both on the same historical basis; never weighted-average
-  `diluted_shares`; `dei:EntityCommonStockSharesOutstanding` coverage
-  verified at P3.2 R0.
+- AC6: `market_cap` = issuer-level equity value — single-class issuers
+  `raw_close_asof × shares_outstanding_asof` of that class;
+  multi-class/ADR issuers `Σ(class_price × class_shares)` on the common
+  `price_asof_date` per AC27/§4.0 — both on the same historical basis;
+  never weighted-average `diluted_shares`;
+  `dei:EntityCommonStockSharesOutstanding` coverage verified at P3.2 R0.
 - AC7: FLOW metrics are TTM-constructed from PIT-available periods;
   STOCK metrics use latest PIT instant observation — no generic
-  "latest fact" join across accounting types. `shares_outstanding_asof`
-  requires BOTH `instant_date ≤ D` AND filing `available_date ≤ D`, with
-  deterministic normalized-fact precedence for amended/duplicate facts;
-  availability is never inferred from `instant_date`.
+  "latest fact" join across accounting types. For price-paired uses
+  `shares_outstanding_asof` requires `instant_date ≤ price_asof_date`
+  AND filing availability public before
+  `price_session_close(price_asof_date)` (accepted_at ≤ session close
+  when timestamp-level evidence exists, else conservative
+  `available_date < price_asof_date`), with deterministic
+  normalized-fact precedence for amended/duplicate facts;
+  availability is never inferred from `instant_date`. (Non-price-paired
+  PIT uses keep the general `≤ D` convention.)
 - AC8: `methodology_version` stays `"P1.0"` through P3.1–P3.4 —
   **full-universe exact parity** of all existing P1/P2 ranking outputs
   (composite_score, percentiles, ranks, statuses, momentum, confidence)
@@ -932,6 +1168,50 @@ yfinance or an equivalent documented-semantics provider).
   revalidation with stage → validate → atomic publish; no `VALID` row
   retains a superseded factor-set or policy hash; `SPINOFF_DISTRIBUTION`
   never produces `VALID` until separately calibrated and approved.
+- AC21: `price_row_asof` reads only `config.active_price_provider`;
+  multi-source rows coexist for audit but never blend into valuation;
+  provider-switch history tested.
+- AC22: `shares_outstanding` is matched to the security class the ticker
+  prices (multi-class/ADR-aware); ambiguous → NULL +
+  `MISSING_DENOMINATOR`; P3.2 R0 reports class-matching coverage.
+- AC23: Valuation operands share one currency basis —
+  `market_prices.price_currency` persists the provider-declared row
+  currency; `valuation_currency` is derived from the actual selected
+  fundamental operands' reporting currency at D; mismatch or
+  undeclared → NULL + `INCOMPATIBLE_CURRENCY`; no FX conversion in
+  P3.1–P3.4.
+- AC24: Each metric's `cheap_percentile` uses its config-declared
+  `dimension` (required — no default); no implicit cross-dimension
+  fallback; `valuation_score` is deterministic given the config.
+- AC25: `price_asof_source` + `price_asof_provider_version` +
+  `price_currency` + `valuation_currency` persist in valuation
+  provenance — provider switches/upgrades cannot silently change
+  historical recomputation.
+- AC26: `shares_outstanding` rolls the selected fact forward onto the
+  **price's** basis through CONFIRMED share-unit events with ex_date in
+  `(instant_date, price_asof_date]`, using only the configured canonical
+  provider's event set; the share multiplier is definitional only for
+  `FORWARD_SPLIT`/`REVERSE_SPLIT` — other classes require a persisted,
+  provenance-backed `share_count_factor` (`share_factor_*` fields,
+  §3.6.6); unproven events/coverage → NULL + `MISSING_DENOMINATOR`;
+  share-factor corrections trigger valuation-side invalidation only;
+  stale-price (`price_asof_date < D`) PIT tests mandatory.
+- AC27: `market_cap` is issuer-level — multi-class issuers aggregate
+  economically relevant classes **on the same valuation session**
+  (primary `price_asof_date`); any class lacking a valid price for that
+  session → NULL + `MISSING_DENOMINATOR` (never a class cap reported as
+  issuer cap); ADRs convert via **effective-dated** ratio — applicable to
+  `price_asof_date`, known by that session close, corrections invalidate
+  dependent valuations — or NULL; ADR component formula frozen as
+  `ADR_price × (underlying_share_count / r)` (divide by `r`, never
+  multiply); ADR **substitutes** for its underlying class — one
+  representation per unique economic class, never both; every component
+  class price shares the declared `valuation_currency` or NULL +
+  `INCOMPATIBLE_CURRENCY`.
+- AC28: Price-paired fundamentals are eligible only if public before
+  `price_session_close(price_asof_date)` — SEC acceptance timestamp when
+  available, else conservative `available_date < price_asof_date`
+  prior-session rule; timezone/session tests mandatory.
 
 ## 12. Implementation-level notes for task-spec derivation
 
@@ -951,8 +1231,9 @@ yfinance or an equivalent documented-semantics provider).
   (empirical split-event check) applies only if a split-adjusted field
   is populated — it is not a P3.2 prerequisite.
 - **P3.2 spec must pin**: `shares_outstanding` XBRL mapping +
-  re-ingestion scope; the §4.0 dual-condition PIT contract
-  (`instant_date ≤ D` AND `available_date ≤ D`, deterministic precedence);
+  re-ingestion scope; the §4.0 price-session-anchored PIT contract
+  (`instant_date ≤ price_asof_date` AND filing public before
+  `price_session_close(price_asof_date)`, deterministic precedence);
   FLOW/STOCK TTM construction vs instant join; exact denominator column
   sources; the §5.2 missing-reason vocabulary; `ranking_results` column
   additions. **P3.2 R0 is a hard observation gate** — it must report:
@@ -961,10 +1242,30 @@ yfinance or an equivalent documented-semantics provider).
   sample/reasons; duplicate/amendment resolution counts. Materially poor
   coverage returns to architecture review — **never** silently substitute
   `diluted_shares`. **v0.5:** P3.2 is derived as spec **v7** — the
-  approved v6 contract is not silently mutated; v7 adds `close_basis` +
-  `reconstruction_status` inputs/provenance, `RECONSTRUCTION_UNAVAILABLE`
-  to the missing-reason vocabulary, and reconstruction-lineage
-  verification to the unblock checklist. Formula text unchanged.
+  approved v6 contract is not silently mutated; v7 explicitly adds:
+  `close_basis` + `reconstruction_status` inputs/provenance and
+  `RECONSTRUCTION_UNAVAILABLE` to the missing-reason vocabulary;
+  reconstruction-lineage verification in the unblock checklist; the
+  **security-class basis contract** (fact → ticker's traded class,
+  multi-class/ADR aware, ambiguous → NULL + `MISSING_DENOMINATOR`) with
+  R0 class-matching coverage reporting; the **currency-compatibility
+  contract** (`price_currency` persistence, `valuation_currency`
+  derivation from selected operands, `INCOMPATIBLE_CURRENCY` failure
+  semantics); the **share-basis roll-forward** through CONFIRMED
+  share-unit events in `(instant_date, price_asof_date]` on the
+  canonical provider's event set, with `share_count_factor` validation
+  beyond splits; **issuer-level market cap**
+  semantics for multi-class/ADR issuers (aggregate or fail NULL); and
+  **timestamp-level availability** for price-paired fundamentals
+  (acceptance timestamp or prior-session rule, session tests); the
+  **effective-dated ADR-ratio contract** (applicable to
+  `price_asof_date`, publicly known by that session close, corrections
+  invalidate dependent valuations); the **valuation-side invalidation
+  contract** (any shared corporate-action dependency change triggers
+  the affected market-cap-family closure, statuses/hashes never
+  conflated with reconstruction); and the **frozen `market_cap`
+  formula** — single-class product vs issuer-level `Σ(class_price ×
+  class_shares)` on one valuation session (AC6/AC27 consistent).
 - **P3.3 spec must pin**: which metrics get relatives, the config
   direction map + weights, `min_coverage` default, `{metric}_{dim}_
   observation_n` derivation + `min_benchmark_observations` default,
@@ -984,4 +1285,4 @@ yfinance or an equivalent documented-semantics provider).
 | v0.2 | 2026-09-15 | Review 1: 5 MUST-FIX + 3 SHOULD-FIX resolved — price/share basis contract, FLOW/STOCK PIT semantics, frozen cheap-percentile direction, coverage/confidence contract, VALUE_TRAP reliability gate; Q1–Q7 rulings applied; parity AC strengthened |
 | v0.3 | 2026-09-15 | Review 2: 3 MUST-FIX + 1 SHOULD-FIX resolved — market-cap same-historical-basis contract (raw_close × PIT shares), shares_outstanding dual-condition availability + precedence, metric-level observation_n sufficiency layer, basis-neutral price_row_asof |
 | v0.4 | 2026-09-15 | Review 3: methodology gate APPROVED; 3 required cleanups applied — split normalization removed as P3.2 prerequisite (raw_close-only valuation), VALUE_TRAP explicit observation_n gate, ACs renumbered AC1–AC15; P3.2 R0 hard observation gate added |
-| v0.5 | 2026-09-21 | Approved corporate-action reconstruction amendment integrated (proposal v11, review cycle closed — APPROVE): `close_basis`/`reconstruction_status` state matrix; bounded `(D,V]` factor reconstruction in-adapter; authoritative event classification + frozen class vocabulary; forensic factor representation + closed `factor_set_hash`/`reconstruction-policy-v1` payloads with golden vectors; immutable factor-set/policy stores + qualification history + `VALID` invariant; canonical active events + lifecycle tombstones + lineage-vs-hash identity separation; dependency-closure invalidation; `RECONSTRUCTION_UNAVAILABLE` missing reason; R0 expanded to stratified calibration/boundary/horizon/precision/error-visibility gate; ACs AC16–AC20 added; P3.2 derived as v7 |
+| v0.5 | 2026-09-21 | Approved corporate-action reconstruction amendment integrated (proposal v11, review cycle closed — APPROVE): `close_basis`/`reconstruction_status` state matrix; bounded `(D,V]` factor reconstruction in-adapter; authoritative event classification + frozen class vocabulary; forensic factor representation + closed `factor_set_hash`/`reconstruction-policy-v1` payloads with golden vectors; immutable factor-set/policy stores + qualification history + `VALID` invariant; canonical active events + lifecycle tombstones + lineage-vs-hash identity separation; dependency-closure invalidation; `RECONSTRUCTION_UNAVAILABLE` missing reason; R0 expanded to stratified calibration/boundary/horizon/precision/error-visibility gate; ACs AC16–AC20 added; P3.2 derived as v7; external chatgpt-review cycle (10 rounds) closed — APPROVED: deterministic price-source selection, class/currency/PIT price-session anchoring, share roll-forward + share_count_factor provenance, issuer-level market cap (single vs Σ classes, one representation per economic class, effective-dated ADR ratio, component currencies), separate valuation-side invalidation, AC21–AC28 |

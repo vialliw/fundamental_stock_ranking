@@ -1146,11 +1146,16 @@ v4 — APPROVED (commit b240ca3, 4 external review rounds)
      `P3_CA_reconstruction_proposal11_for_review.md` (v11):
      v10 (`53870e0`) received APPROVE WITH REQUIRED
      CLEANUPS at review-10; all cleanups applied exactly.
-     Canonical P3_ARCHITECTURE_SPEC.md v0.5 DRAFTED —
-     amendment integrated (§3.6 + AC16–AC20); pending
-     external review. Then P3.1 v5 + P3.2 v7 spec
-     cycles — implementation remains blocked until
-     those gates pass
+     Canonical P3_ARCHITECTURE_SPEC.md v0.5 APPROVED —
+     external chatgpt-review cycle CLOSED at round 10
+     (STATUS: APPROVED; rev/ artifacts v1–v10):
+     amendment integrated (§3.6 + AC16–AC20) plus
+     price-session PIT anchoring, class/currency/
+     ADR issuer-cap contract, share roll-forward +
+     share_count_factor provenance, valuation-side
+     invalidation, AC21–AC28. Next: P3.1 v5 + P3.2 v7
+     spec cycles — implementation remains blocked
+     until those gates pass
 
 P3.2 — PIT Valuation Metrics — Implementation Task Spec
 v6 — APPROVED (review-5 cleanups applied)
@@ -1610,7 +1615,9 @@ P3 corporate-action reconstruction amendment APPROVED
 (P3_CA_reconstruction_proposal11_for_review.md, v11 at
 45fd7bc — review cycle CLOSED). Canonical
 P3_ARCHITECTURE_SPEC.md v0.5 DRAFTED — amendment
-integrated (§3.6 + AC16–AC20); pending external review.
+integrated (§3.6 + AC16–AC20). External chatgpt-review
+cycle CLOSED at round 10 — STATUS: APPROVED
+(rev/ artifacts P3_ARCHITECTURE_SPEC_v1–v10 + advices).
 Then derive/review P3.1 v5 and P3.2 v7.
 
 P3.1 Market Data Ingestion task spec:
