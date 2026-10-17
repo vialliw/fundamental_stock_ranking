@@ -523,6 +523,11 @@ def _cmd_prices(args: argparse.Namespace) -> int:
         print("prices: config lacks a market_data: section")
         return 1
     md = app.market_data
+    if not logging.getLogger().handlers:
+        logging.basicConfig(
+            level=logging.INFO,
+            format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        )
 
     # CLI date validation pre-provider
     try:

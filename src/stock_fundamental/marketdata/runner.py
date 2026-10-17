@@ -118,10 +118,14 @@ def run_prices(
     factor_sets_new = 0
     ambiguous_tickers: list[str] = []
 
+    # yfinance `end` is exclusive — the caller-facing `end` is an
+    # inclusive window bound; map to end+1d for the provider call.
+    fetch_end = end + timedelta(days=1)
+
     tickers = list(tickers)
     for i, ticker in enumerate(tickers, 1):
         try:
-            result = provider.fetch_history(ticker, start, end)
+            result = provider.fetch_history(ticker, start, fetch_end)
         except ProviderSystemicError as exc:
             attempted += 1
             failed += 1
