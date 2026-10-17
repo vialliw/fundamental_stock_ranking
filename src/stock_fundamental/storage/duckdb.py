@@ -264,6 +264,211 @@ class DuckDBManager:
             """
         )
 
+        # ---- P3.1 market data schema (v5 reconstruction contract) ----
+        self._con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS market_prices (
+                ticker VARCHAR NOT NULL,
+                price_date DATE NOT NULL,
+                close DOUBLE,
+                normalized_close DOUBLE,
+                split_adj_close DOUBLE,
+                adj_close DOUBLE,
+                volume DOUBLE,
+                price_currency VARCHAR,
+                close_basis VARCHAR NOT NULL,
+                reconstruction_status VARCHAR,
+                price_status VARCHAR NOT NULL,
+                reconstruction_factor DOUBLE,
+                factor_event_count INTEGER,
+                normalization_cutoff DATE,
+                factor_set_hash VARCHAR,
+                reconstruction_version VARCHAR,
+                reconstruction_policy_version VARCHAR,
+                reconstruction_policy_hash VARCHAR,
+                source VARCHAR NOT NULL,
+                provider_version VARCHAR NOT NULL,
+                provider_symbol VARCHAR,
+                retrieved_at TIMESTAMP NOT NULL,
+                PRIMARY KEY (ticker, price_date, source)
+            )
+            """
+        )
+        # State-matrix constraint: UNAVAILABLE rows must carry close NULL.
+        try:
+            self._con.execute(
+                "ALTER TABLE market_prices ADD CONSTRAINT "
+                "mp_state_matrix CHECK ("
+                "  NOT (close_basis = 'RECONSTRUCTED_RAW' AND "
+                "       reconstruction_status = 'UNAVAILABLE' AND "
+                "       close IS NOT NULL))"
+            )
+        except Exception:
+            # DuckDB lacks ALTER ADD CONSTRAINT on some versions; the
+            # Python store boundary enforces the same invariant.
+            pass
+
+        self._con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS market_corporate_actions (
+                ticker VARCHAR NOT NULL,
+                source VARCHAR NOT NULL,
+                event_lineage_id VARCHAR NOT NULL,
+                ex_date DATE NOT NULL,
+                capital_adjustment_factor_raw TEXT NOT NULL,
+                capital_adjustment_factor_decimal DECIMAL(38,18),
+                capital_adjustment_factor DOUBLE,
+                factor_parse_status VARCHAR NOT NULL,
+                provider_event_type VARCHAR,
+                canonical_event_class VARCHAR NOT NULL,
+                classification_source VARCHAR,
+                classification_method VARCHAR NOT NULL,
+                classification_version VARCHAR NOT NULL,
+                classification_evidence_ref VARCHAR,
+                classification_status VARCHAR NOT NULL,
+                share_count_factor DECIMAL(38,18),
+                share_factor_source VARCHAR,
+                share_factor_method VARCHAR,
+                share_factor_version VARCHAR,
+                share_factor_evidence_ref VARCHAR,
+                share_factor_status VARCHAR,
+                event_identity_method VARCHAR NOT NULL,
+                event_identity_version VARCHAR NOT NULL,
+                source_event_id VARCHAR,
+                retrieved_at TIMESTAMP NOT NULL,
+                PRIMARY KEY (ticker, source, event_lineage_id)
+            )
+            """
+        )
+
+        self._con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS market_corporate_action_history (
+                history_action VARCHAR NOT NULL,
+                reason VARCHAR,
+                matching_outcome VARCHAR,
+                recorded_at TIMESTAMP NOT NULL,
+                ticker VARCHAR NOT NULL,
+                source VARCHAR NOT NULL,
+                event_lineage_id VARCHAR NOT NULL,
+                ex_date DATE,
+                capital_adjustment_factor_raw TEXT,
+                capital_adjustment_factor_decimal DECIMAL(38,18),
+                capital_adjustment_factor DOUBLE,
+                provider_event_type VARCHAR,
+                canonical_event_class VARCHAR,
+                classification_source VARCHAR,
+                classification_method VARCHAR,
+                classification_version VARCHAR,
+                classification_evidence_ref VARCHAR,
+                classification_status VARCHAR,
+                share_count_factor DECIMAL(38,18),
+                share_factor_source VARCHAR,
+                share_factor_method VARCHAR,
+                share_factor_version VARCHAR,
+                share_factor_evidence_ref VARCHAR,
+                share_factor_status VARCHAR,
+                event_identity_method VARCHAR,
+                event_identity_version VARCHAR,
+                source_event_id VARCHAR,
+                factor_parse_status VARCHAR,
+                retrieved_at TIMESTAMP
+            )
+            """
+        )
+
+        self._con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS market_factor_sets (
+                factor_set_hash VARCHAR PRIMARY KEY,
+                canonical_payload TEXT NOT NULL,
+                ticker VARCHAR NOT NULL,
+                source VARCHAR NOT NULL,
+                provider_version VARCHAR NOT NULL,
+                reconstruction_version VARCHAR NOT NULL,
+                normalization_cutoff DATE NOT NULL,
+                created_at TIMESTAMP NOT NULL
+            )
+            """
+        )
+
+        self._con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS market_reconstruction_policies (
+                reconstruction_policy_hash VARCHAR PRIMARY KEY,
+                reconstruction_policy_version VARCHAR NOT NULL,
+                canonical_payload TEXT NOT NULL,
+                created_at TIMESTAMP NOT NULL
+            )
+            """
+        )
+
+        self._con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS reconstruction_qualification_history (
+                factor_set_hash VARCHAR NOT NULL,
+                reconstruction_policy_hash VARCHAR NOT NULL,
+                validation_result VARCHAR NOT NULL CHECK
+                    (validation_result IN ('PASS','FAIL')),
+                validation_evidence_ref VARCHAR NOT NULL,
+                validated_at TIMESTAMP NOT NULL,
+                PRIMARY KEY (factor_set_hash, reconstruction_policy_hash)
+            )
+            """
+        )
+
+        self._con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS market_price_reconstruction_history (
+                ticker VARCHAR NOT NULL,
+                price_date DATE NOT NULL,
+                source VARCHAR NOT NULL,
+                provider_version VARCHAR NOT NULL,
+                reconstruction_version VARCHAR NOT NULL,
+                factor_set_hash VARCHAR,
+                reconstruction_policy_version VARCHAR,
+                reconstruction_policy_hash VARCHAR,
+                normalized_close DOUBLE,
+                reconstruction_factor DOUBLE,
+                factor_event_count INTEGER,
+                computed_close DOUBLE,
+                normalization_cutoff DATE,
+                validation_result VARCHAR NOT NULL,
+                failure_stage VARCHAR,
+                failure_reason VARCHAR,
+                validation_evidence_ref VARCHAR NOT NULL,
+                computed_at TIMESTAMP NOT NULL
+            )
+            """
+        )
+
+        self._con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS valuation_invalidation_events (
+                invalidation_id VARCHAR NOT NULL PRIMARY KEY,
+                ticker VARCHAR NOT NULL,
+                source VARCHAR NOT NULL,
+                dependency_change VARCHAR NOT NULL,
+                dependency_ref VARCHAR NOT NULL,
+                affected_price_date_start DATE NOT NULL,
+                affected_price_date_end DATE NOT NULL,
+                recorded_at TIMESTAMP NOT NULL
+            )
+            """
+        )
+
+        self._con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS valuation_invalidation_acks (
+                ack_id VARCHAR NOT NULL PRIMARY KEY,
+                invalidation_id VARCHAR NOT NULL,
+                consumer VARCHAR NOT NULL,
+                consumed_scope VARCHAR NOT NULL,
+                acknowledged_at TIMESTAMP NOT NULL
+            )
+            """
+        )
+
     def insert_company(
         self,
         ticker: str,

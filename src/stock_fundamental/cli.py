@@ -387,6 +387,29 @@ def _cmd_pipeline(args: argparse.Namespace) -> int:
         db.insert_raw_facts(raw_rows)
         db.insert_normalized_facts(norm_rows)
 
+    # 2.5 P3.1 market-data stage — after universe/ingest (tickers known),
+    # before metrics; isolated from SEC writes
+    if not getattr(args, "skip_prices", False) and app.market_data is not None:
+        from .marketdata.classify import EvidenceRegistry
+        from .marketdata.runner import run_prices
+
+        registry_path = (
+            Path(__file__).resolve().parents[2]
+            / "config" / "event_evidence.yaml"
+        )
+        registry = EvidenceRegistry.from_yaml(registry_path)
+        tickers_all = [
+            r[0] for r in db.execute(
+                "SELECT ticker FROM companies ORDER BY ticker"
+            ).fetchall()
+        ]
+        report = run_prices(
+            db=db, config=app.market_data, tickers=tickers_all,
+            start=date.today().replace(year=date.today().year - app.market_data.history_years),
+            end=date.today(), registry=registry,
+        )
+        logger.info("prices stage: %s/%s covered", report["covered"], report["universe"])
+
     # 3. metrics
     company_count = db.query_df("SELECT COUNT(*) AS n FROM companies").iloc[0]["n"]
     if int(company_count) == 0:
@@ -482,6 +505,80 @@ def _cmd_pipeline(args: argparse.Namespace) -> int:
         push_output(Path(app.storage.output_directory), app.storage.cloud)
 
     print(f"pipeline: completed for {analysis_date}")
+    return 0
+
+
+def _cmd_prices(args: argparse.Namespace) -> int:
+    """P3.1: fetch + reconstruct + persist market prices.
+
+    Fetch universe = companies table (R0.1). --ticker restricts to
+    explicit symbols. --start/--end bound the window; --end exclusive
+    on the provider side (mapped internally to end+1day).
+    """
+    from .marketdata.classify import EvidenceRegistry
+    from .marketdata.runner import run_prices
+
+    app = load_app_config()
+    if app.market_data is None:
+        print("prices: config lacks a market_data: section")
+        return 1
+    md = app.market_data
+
+    # CLI date validation pre-provider
+    try:
+        start = datetime.strptime(args.start, "%Y-%m-%d").date() if args.start else None
+        end = datetime.strptime(args.end, "%Y-%m-%d").date() if args.end else None
+    except ValueError:
+        print("prices: dates must be ISO YYYY-MM-DD")
+        return 1
+    today = date.today()
+    start = start or (today.replace(year=today.year - md.history_years))
+    end = end or today
+    if start > end:
+        print("prices: --start must not exceed --end")
+        return 1
+    if end > today:
+        print("prices: --end must not be in the future")
+        return 1
+
+    db = DuckDBManager(app.storage.database)
+    if args.ticker:
+        tickers = [t.strip().upper() for t in args.ticker]
+    else:
+        tickers = [
+            r[0] for r in db.execute(
+                "SELECT ticker FROM companies ORDER BY ticker"
+            ).fetchall()
+        ]
+    if args.max_tickers:
+        tickers = tickers[: args.max_tickers]
+
+    registry_path = (
+        Path(__file__).resolve().parents[2]
+        / "config" / "event_evidence.yaml"
+    )
+    registry = EvidenceRegistry.from_yaml(registry_path)
+
+    try:
+        report = run_prices(
+            db=db, config=md, tickers=tickers,
+            start=start, end=end, registry=registry,
+            revalidate_only=bool(getattr(args, "revalidate", False)),
+        )
+    except Exception as exc:
+        print(f"prices: aborted — {exc}")
+        db.close()
+        return 1
+    db.close()
+
+    print(f"prices: {report['covered']}/{report['universe']} tickers covered "
+          f"({report['coverage_pct']:.1f}%)")
+    print(f"  missing history: {len(report['missing_tickers'])}")
+    print(f"  reconstruction: {report['reconstruction']['valid']} VALID / "
+          f"{report['reconstruction']['unavailable']} UNAVAILABLE / "
+          f"{report['reconstruction']['raw']} RAW")
+    if report["reconstruction"]["unavailable_by_class"]:
+        print("  unavailable by class:", report["reconstruction"]["unavailable_by_class"])
     return 0
 
 
@@ -581,6 +678,7 @@ def build_parser() -> argparse.ArgumentParser:
     validate.add_argument("--date", type=str, default=None, help="Validation date as YYYY-MM-DD (default: latest)")
     pipeline = sub.add_parser("pipeline", help="Run validate->ingest->normalize->metrics->rank->validate->export")
     pipeline.add_argument("--skip-ingest", action="store_true", default=False, help="Skip SEC ingest and use existing DB/cache")
+    pipeline.add_argument("--skip-prices", action="store_true", default=False, help="Skip the market-data (P3.1) stage")
 
     ingest_bulk = sub.add_parser("ingest-bulk", help="Download and extract a bulk SEC financial statements ZIP")
     ingest_bulk.add_argument("--year", type=int, required=True)
@@ -594,6 +692,14 @@ def build_parser() -> argparse.ArgumentParser:
         default=False,
         help="Also run the rank flow (momentum + quadrant) and store ranking_results (P1.2)",
     )
+
+    prices = sub.add_parser("prices", help="Fetch market prices + reconstruct canonical closes (P3.1)")
+    prices.add_argument("--start", type=str, default=None, help="Window start YYYY-MM-DD")
+    prices.add_argument("--end", type=str, default=None, help="Window end YYYY-MM-DD (default: today)")
+    prices.add_argument("--ticker", type=str, nargs="+", default=None, help="Restrict to symbols")
+    prices.add_argument("--max-tickers", type=int, default=None, help="Cap the fetch universe")
+    prices.add_argument("--revalidate", action="store_true", default=False,
+                        help="Recompute factor sets/policy resolution for the window (idempotent)")
 
     return parser
 
@@ -621,6 +727,7 @@ def main(argv: list[str] | None = None) -> int:
         "validate": _cmd_validate,
         "pipeline": _cmd_pipeline,
         "historical": _cmd_historical,
+        "prices": _cmd_prices,
     }
     try:
         return handlers[args.command](args)

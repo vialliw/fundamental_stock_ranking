@@ -1,0 +1,607 @@
+from __future__ import annotations
+
+import logging
+from datetime import date, datetime, timedelta
+from typing import Any, Callable, Iterable
+
+import pandas as pd
+
+from . import canonical
+from .classify import EvidenceRegistry
+from .events import MarketEventStore
+from .provider import (
+    PriceProvider,
+    ProviderSystemicError,
+    TickerFetchError,
+    get_provider_class,
+)
+from .reconstruct import ReconstructionEngine
+from .store import MarketPriceStore
+
+logger = logging.getLogger(__name__)
+
+
+class ProviderOutageError(RuntimeError):
+    """Quantitative outage: consecutive-systemic probe or failure-rate
+    abort per the frozen contract."""
+
+
+def _price_status(last_date, asof: date, lag: int) -> str:
+    if last_date is None or pd.isna(last_date):
+        return "MISSING"
+    return "STALE" if (asof - pd_to_date(last_date)).days > lag else "OK"
+
+
+def run_prices(
+    *,
+    db,
+    config,                       # MarketDataConfig
+    tickers: Iterable[str],
+    start: date,
+    end: date,
+    registry: EvidenceRegistry,
+    clock: Callable[[], date] | None = None,
+    provider: PriceProvider | None = None,
+    revalidate_only: bool = False,
+) -> dict[str, Any]:
+    """Fetch + reconstruct + persist prices for the universe.
+
+    Implements the frozen outage contract (consecutive systemic abort,
+    attempted/failed counting, rate abort after outage_min_attempts)
+    and the reconstruction publication flow.
+    """
+    clock = clock or (lambda: date.today())
+    md = config
+    if provider is None:
+        cls = get_provider_class(md.provider)
+        provider = cls(
+            requests_per_second=md.rate_limit.requests_per_second,
+            max_retries=md.rate_limit.max_retries,
+            backoff_seconds=md.rate_limit.backoff_seconds,
+            timeout_s=md.provider_timeout_s,
+            clock=clock,
+        )
+    source = provider.name
+
+    # Build the reconstruction policy from config — the payload is
+    # constructed from config values alone (governed input).
+    policy_payload = canonical.policy_payload(
+        provider=source,
+        provider_version=provider.provider_version,
+        reconstruction_version=md.reconstruction.reconstruction_version,
+        qualified_classes=md.reconstruction.qualified_classes,
+        classes={
+            k: v.model_dump() for k, v in md.reconstruction.classes.items()
+        },
+        eligibility_rule_version=md.reconstruction.eligibility_rule_version,
+    )
+    policy_h, policy_bytes = canonical.policy_hash(policy_payload)
+    engine = ReconstructionEngine(
+        provider=source,
+        provider_version=provider.provider_version,
+        reconstruction_version=md.reconstruction.reconstruction_version,
+        policy_payload=policy_payload,
+        policy_hash=policy_h,
+        qualified_classes=set(md.reconstruction.qualified_classes),
+        eligibility_rule_version=md.reconstruction.eligibility_rule_version,
+    )
+
+    price_store = MarketPriceStore(db, active_source=source)
+    event_store = MarketEventStore(db, registry)
+
+    if revalidate_only:
+        return revalidate(
+            db=db, tickers=list(tickers), source=source,
+            engine=engine, policy_h=policy_h, policy_bytes=policy_bytes,
+            policy_payload=policy_payload,
+            event_store=event_store, price_store=price_store,
+        )
+
+    # Policy store is ensured once per run (idempotent hash-identity).
+    price_store.ensure_policy(
+        {
+            "reconstruction_policy_hash": policy_h,
+            "reconstruction_policy_version": policy_payload["schema_version"],
+            "canonical_payload": policy_bytes.decode("utf-8"),
+            "created_at": datetime.utcnow(),
+        }
+    )
+
+    attempted = 0
+    failed = 0
+    consecutive_systemic = 0
+    covered: list[str] = []
+    missing: list[str] = []
+    rejected_total: dict[str, int] = {}
+    recon_counts = {"VALID": 0, "UNAVAILABLE": 0, "RAW": 0}
+    unavailable_by_class: dict[str, int] = {}
+    factor_sets_new = 0
+    ambiguous_tickers: list[str] = []
+
+    tickers = list(tickers)
+    for i, ticker in enumerate(tickers, 1):
+        try:
+            result = provider.fetch_history(ticker, start, end)
+        except ProviderSystemicError as exc:
+            attempted += 1
+            failed += 1
+            consecutive_systemic += 1
+            logger.warning("systemic provider error for %s: %s", ticker, exc)
+            if consecutive_systemic >= md.outage_probe_n:
+                raise ProviderOutageError(
+                    f"{consecutive_systemic} consecutive systemic errors "
+                    f"(probe={md.outage_probe_n}) — aborting"
+                ) from exc
+            _check_rate_abort(md, attempted, failed)
+            continue
+        except TickerFetchError as exc:
+            attempted += 1
+            failed += 1
+            consecutive_systemic = 0
+            logger.warning("ticker fetch failed for %s: %s", ticker, exc)
+            _check_rate_abort(md, attempted, failed)
+            continue
+        attempted += 1
+        consecutive_systemic = 0
+
+        now = datetime.utcnow()
+        cutoff = result.normalization_cutoff
+
+        # 1. Event corpus intake (fail-closed) + stream-set diff
+        summary = event_store.ingest_stream(
+            ticker, source, result.events, now
+        )
+        if summary["ambiguous_correspondence"]:
+            ambiguous_tickers.append(ticker)
+        active_events = event_store.active_events(ticker, source)
+        # normalize event rows for the engine (ex_date as date)
+        for e in active_events:
+            if not isinstance(e["ex_date"], date):
+                e["ex_date"] = pd_to_date(e["ex_date"])
+
+        # 1b. Dependency-closure invalidation (§3.6.7/R8): every event
+        # change writes an immutable invalidation record with the frozen
+        # conservative bounds AND triggers revalidation of the dependent
+        # price rows (price leg: price_date < ex_date).
+        if summary["changes"]:
+            min_d, max_d = price_store.min_max_price_dates(ticker, source)
+            if max_d is not None:
+                for ch in summary["changes"]:
+                    earliest_pre = None
+                    for exd in ch["ex_dates"]:
+                        pre = db.query_df(
+                            "SELECT MIN(price_date) m FROM market_prices "
+                            "WHERE ticker=? AND source=? AND price_date < ?",
+                            [ticker, source, exd],
+                        ).iloc[0]["m"]
+                        if pre is not None and str(pre) != "NaT":
+                            pre_d = pd_to_date(pre)
+                            earliest_pre = (
+                                pre_d
+                                if earliest_pre is None or pre_d < earliest_pre
+                                else earliest_pre
+                            )
+                    inv_start = (
+                        earliest_pre
+                        if earliest_pre is not None
+                        else min(ch["ex_dates"])
+                    )
+                    inv_end = pd_to_date(max_d)
+                    change_map = {
+                        "added": "event_identity",
+                        "removed": "event_identity",
+                        "updated": "factor",
+                    }
+                    inv_id = (
+                        f"{ticker}|{source}|{ch['event_lineage_id']}|"
+                        f"{ch['kind']}|{now.isoformat()}"
+                    )
+                    price_store.record_invalidation(
+                        invalidation_id=inv_id,
+                        ticker=ticker, source=source,
+                        dependency_change=change_map.get(
+                            ch["kind"], "event_identity"
+                        ),
+                        dependency_ref=str(ch["event_lineage_id"]),
+                        start=inv_start, end=inv_end,
+                        recorded_at=now,
+                    )
+                # Revalidate dependent rows under the new event set:
+                # recompute reconstruction over the closure and republish.
+                affected = db.query_df(
+                    "SELECT * FROM market_prices WHERE ticker=? AND "
+                    "source=? ORDER BY price_date",
+                    [ticker, source],
+                ).to_dict("records")
+                for row in affected:
+                    d = pd_to_date(row["price_date"])
+                    outcome = engine.compute(
+                        ticker=ticker, price_date=d, source=source,
+                        normalized_close=float(row["normalized_close"]),
+                        events=active_events, cutoff=cutoff,
+                        stored_close=(
+                            float(row["close"]) if row["close"] is not None
+                            else None
+                        ),
+                    )
+                    new_status = (
+                        "VALID" if outcome.validation_result == "PASS"
+                        else "UNAVAILABLE"
+                    )
+                    price_store.append_reconstruction_history(
+                        {
+                            "ticker": ticker, "price_date": d,
+                            "source": source,
+                            "provider_version": outcome.provider_version,
+                            "reconstruction_version":
+                                outcome.reconstruction_version,
+                            "factor_set_hash": outcome.factor_set_hash,
+                            "reconstruction_policy_version":
+                                outcome.reconstruction_policy_version,
+                            "reconstruction_policy_hash":
+                                outcome.reconstruction_policy_hash,
+                            "normalized_close": outcome.normalized_close,
+                            "reconstruction_factor":
+                                outcome.reconstruction_factor,
+                            "factor_event_count":
+                                outcome.factor_event_count,
+                            "computed_close": outcome.computed_close,
+                            "normalization_cutoff": cutoff,
+                            "validation_result": outcome.validation_result,
+                            "failure_stage": outcome.failure_stage,
+                            "failure_reason": outcome.failure_reason,
+                            "validation_evidence_ref":
+                                outcome.validation_evidence_ref,
+                            "computed_at": now,
+                        }
+                    )
+                    if outcome.factor_set_hash:
+                        price_store.ensure_factor_set(
+                            {
+                                "factor_set_hash": outcome.factor_set_hash,
+                                "canonical_payload":
+                                    outcome.factor_set_payload.decode("utf-8"),
+                                "ticker": ticker, "source": source,
+                                "provider_version": outcome.provider_version,
+                                "reconstruction_version":
+                                    outcome.reconstruction_version,
+                                "normalization_cutoff": cutoff,
+                                "created_at": now,
+                            }
+                        )
+                        price_store.record_qualification(
+                            outcome.factor_set_hash, policy_h,
+                            outcome.validation_result,
+                            outcome.validation_evidence_ref, now,
+                        )
+                    db.execute(
+                        "UPDATE market_prices SET close=?, "
+                        "reconstruction_status=?, reconstruction_factor=?, "
+                        "factor_event_count=?, factor_set_hash=?, "
+                        "reconstruction_policy_hash=?, "
+                        "reconstruction_policy_version=?, "
+                        "normalization_cutoff=?, retrieved_at=? "
+                        "WHERE ticker=? AND price_date=? AND source=?",
+                        [
+                            outcome.computed_close if new_status == "VALID"
+                            else None,
+                            new_status,
+                            outcome.reconstruction_factor,
+                            outcome.factor_event_count,
+                            outcome.factor_set_hash,
+                            outcome.reconstruction_policy_hash,
+                            outcome.reconstruction_policy_version,
+                            cutoff, now,
+                            ticker, d, source,
+                        ],
+                    )
+
+        if result.bars.empty:
+            missing.append(ticker)
+            continue
+
+        # 2. Per-row reconstruction + persistence
+        rows: list[dict[str, Any]] = []
+        for _, bar in result.bars.iterrows():
+            d = bar["price_date"]
+            # completed-bars-only: exclude the current provider trading
+            # date unless provably final (conservative: exclude today)
+            if d >= clock():
+                continue
+            outcome = engine.compute(
+                ticker=ticker,
+                price_date=d,
+                source=source,
+                normalized_close=float(bar["normalized_close"]),
+                events=active_events,
+                cutoff=cutoff,
+            )
+            price_store.append_reconstruction_history(
+                {
+                    "ticker": ticker, "price_date": d, "source": source,
+                    "provider_version": outcome.provider_version,
+                    "reconstruction_version": outcome.reconstruction_version,
+                    "factor_set_hash": outcome.factor_set_hash,
+                    "reconstruction_policy_version":
+                        outcome.reconstruction_policy_version,
+                    "reconstruction_policy_hash":
+                        outcome.reconstruction_policy_hash,
+                    "normalized_close": outcome.normalized_close,
+                    "reconstruction_factor": outcome.reconstruction_factor,
+                    "factor_event_count": outcome.factor_event_count,
+                    "computed_close": outcome.computed_close,
+                    "normalization_cutoff": cutoff,
+                    "validation_result": outcome.validation_result,
+                    "failure_stage": outcome.failure_stage,
+                    "failure_reason": outcome.failure_reason,
+                    "validation_evidence_ref":
+                        outcome.validation_evidence_ref,
+                    "computed_at": now,
+                }
+            )
+            if outcome.factor_set_hash:
+                price_store.ensure_factor_set(
+                    {
+                        "factor_set_hash": outcome.factor_set_hash,
+                        "canonical_payload":
+                            outcome.factor_set_payload.decode("utf-8"),
+                        "ticker": ticker, "source": source,
+                        "provider_version": outcome.provider_version,
+                        "reconstruction_version":
+                            outcome.reconstruction_version,
+                        "normalization_cutoff": cutoff,
+                        "created_at": now,
+                    }
+                )
+                # Pair-level qualification is recorded for PASS *and*
+                # FAIL alike (immutable per (factor_set, policy)).
+                price_store.record_qualification(
+                    outcome.factor_set_hash, policy_h,
+                    outcome.validation_result,
+                    outcome.validation_evidence_ref, now,
+                )
+                status = "VALID" if price_store.has_pass_qualification(
+                    outcome.factor_set_hash, policy_h
+                ) else "UNAVAILABLE"
+            else:
+                status = "UNAVAILABLE"
+                for e in outcome.window_events:
+                    c = e.get("canonical_event_class", "UNKNOWN")
+                    unavailable_by_class[c] = (
+                        unavailable_by_class.get(c, 0) + 1
+                    )
+
+            # Ambiguous stream-set correspondence is fail-closed: no
+            # row for this ticker may publish VALID while lineage is
+            # unresolved (R6/R13m).
+            if summary["ambiguous_correspondence"] and status == "VALID":
+                status = "UNAVAILABLE"
+                unavailable_by_class["AMBIGUOUS_CORRESPONDENCE"] = (
+                    unavailable_by_class.get("AMBIGUOUS_CORRESPONDENCE", 0) + 1
+                )
+
+            if status == "VALID":
+                close_val = outcome.computed_close
+                recon_counts["VALID"] += 1
+            else:
+                close_val = None
+                recon_counts["UNAVAILABLE"] += 1
+
+            rows.append(
+                {
+                    "ticker": ticker,
+                    "price_date": d,
+                    "close": close_val,
+                    "normalized_close": float(bar["normalized_close"]),
+                    "split_adj_close": None,
+                    "adj_close": (
+                        float(bar["adj_close"])
+                        if bar.get("adj_close") is not None
+                        and bar["adj_close"] == bar["adj_close"]
+                        else None
+                    ),
+                    "volume": (
+                        float(bar["volume"])
+                        if bar.get("volume") is not None
+                        and bar["volume"] == bar["volume"]
+                        else None
+                    ),
+                    "price_currency": result.currency,
+                    "close_basis": "RECONSTRUCTED_RAW",
+                    "reconstruction_status": status,
+                    "price_status": "OK",
+                    "reconstruction_factor": outcome.reconstruction_factor,
+                    "factor_event_count": outcome.factor_event_count,
+                    "normalization_cutoff": cutoff,
+                    "factor_set_hash": outcome.factor_set_hash,
+                    "reconstruction_version":
+                        outcome.reconstruction_version,
+                    "reconstruction_policy_version":
+                        outcome.reconstruction_policy_version,
+                    "reconstruction_policy_hash":
+                        outcome.reconstruction_policy_hash,
+                    "source": source,
+                    "provider_version": outcome.provider_version,
+                    "provider_symbol": result.provider_symbol,
+                    "retrieved_at": now,
+                }
+            )
+
+        good, rejected = price_store.validate_rows(rows, start, end)
+        for k, v in rejected.items():
+            rejected_total[k] = rejected_total.get(k, 0) + v
+        # chunked upserts
+        for j in range(0, len(good), md.upsert_chunk_rows):
+            price_store.upsert_prices(good[j : j + md.upsert_chunk_rows])
+        covered.append(ticker)
+
+        if i % md.progress_every_tickers == 0:
+            logger.info("prices: %d/%d tickers processed", i, len(tickers))
+
+        _check_rate_abort(md, attempted, failed)
+
+    coverage = price_store.price_coverage(covered, end)
+    stale_n = 0
+    if not coverage.empty:
+        for _, r in coverage.iterrows():
+            if _price_status(r["last_date"], end, md.max_price_lag_days) == "STALE":
+                stale_n += 1
+
+    report = {
+        "universe": len(tickers),
+        "attempted": attempted,
+        "failed": failed,
+        "covered": len(covered),
+        "coverage_pct": (
+            100.0 * len(covered) / len(tickers) if tickers else 0.0
+        ),
+        "missing_tickers": missing,
+        "window": [start.isoformat(), end.isoformat()],
+        "stale": stale_n,
+        "rejected_rows": rejected_total,
+        "reconstruction": {
+            "valid": recon_counts["VALID"],
+            "unavailable": recon_counts["UNAVAILABLE"],
+            "raw": recon_counts["RAW"],
+            "unavailable_by_class": unavailable_by_class,
+            "ambiguous_correspondence_tickers": ambiguous_tickers,
+        },
+    }
+    return report
+
+
+def _check_rate_abort(md, attempted: int, failed: int) -> None:
+    if (
+        attempted >= md.outage_min_attempts
+        and attempted > 0
+        and failed / attempted > md.max_failure_rate
+    ):
+        raise ProviderOutageError(
+            f"failure rate {failed}/{attempted} > {md.max_failure_rate} "
+            f"after {attempted} attempts — aborting"
+        )
+
+
+def pd_to_date(v) -> date:
+    # datetime and pandas.Timestamp -> plain date
+    if isinstance(v, datetime):
+        return v.date()
+    if isinstance(v, date):
+        return v
+    return date.fromisoformat(str(v)[:10])
+
+
+def revalidate(
+    *,
+    db,
+    tickers: list[str],
+    source: str,
+    engine: ReconstructionEngine,
+    policy_h: str,
+    policy_bytes: bytes,
+    policy_payload: dict[str, Any],
+    event_store: MarketEventStore,
+    price_store: MarketPriceStore,
+) -> dict[str, Any]:
+    """Recompute reconstruction over stored rows under the CURRENT event
+    corpus + policy — the dependency-closure / --revalidate path (R8).
+
+    Recomputes each stored row's reconstruction; updates
+    ``reconstruction_status``/``close`` in place (identical values are a
+    no-op). Never fabricates hashes; every computation appends history.
+    """
+    now = datetime.utcnow()
+    counts = {"tickers": 0, "rows": 0, "valid": 0, "unavailable": 0}
+    for ticker in tickers:
+        rows = db.query_df(
+            "SELECT * FROM market_prices WHERE ticker=? AND source=? "
+            "ORDER BY price_date", [ticker, source],
+        ).to_dict("records")
+        if not rows:
+            continue
+        counts["tickers"] += 1
+        active = event_store.active_events(ticker, source)
+        for row in rows:
+            d = pd_to_date(row["price_date"])
+            if row.get("normalized_close") is None:
+                continue
+            cutoff = (
+                pd_to_date(row["normalization_cutoff"])
+                if row.get("normalization_cutoff") is not None
+                else d
+            )
+            outcome = engine.compute(
+                ticker=ticker, price_date=d, source=source,
+                normalized_close=float(row["normalized_close"]),
+                events=active, cutoff=cutoff,
+                stored_close=(
+                    float(row["close"]) if row["close"] is not None
+                    else None
+                ),
+            )
+            status = (
+                "VALID" if outcome.validation_result == "PASS"
+                else "UNAVAILABLE"
+            )
+            price_store.append_reconstruction_history(
+                {
+                    "ticker": ticker, "price_date": d, "source": source,
+                    "provider_version": outcome.provider_version,
+                    "reconstruction_version":
+                        outcome.reconstruction_version,
+                    "factor_set_hash": outcome.factor_set_hash,
+                    "reconstruction_policy_version":
+                        outcome.reconstruction_policy_version,
+                    "reconstruction_policy_hash":
+                        outcome.reconstruction_policy_hash,
+                    "normalized_close": outcome.normalized_close,
+                    "reconstruction_factor": outcome.reconstruction_factor,
+                    "factor_event_count": outcome.factor_event_count,
+                    "computed_close": outcome.computed_close,
+                    "normalization_cutoff": cutoff,
+                    "validation_result": outcome.validation_result,
+                    "failure_stage": outcome.failure_stage,
+                    "failure_reason": outcome.failure_reason,
+                    "validation_evidence_ref":
+                        outcome.validation_evidence_ref,
+                    "computed_at": now,
+                }
+            )
+            if outcome.factor_set_hash:
+                price_store.ensure_factor_set(
+                    {
+                        "factor_set_hash": outcome.factor_set_hash,
+                        "canonical_payload":
+                            outcome.factor_set_payload.decode("utf-8"),
+                        "ticker": ticker, "source": source,
+                        "provider_version": outcome.provider_version,
+                        "reconstruction_version":
+                            outcome.reconstruction_version,
+                        "normalization_cutoff": cutoff,
+                        "created_at": now,
+                    }
+                )
+                price_store.record_qualification(
+                    outcome.factor_set_hash, policy_h,
+                    outcome.validation_result,
+                    outcome.validation_evidence_ref, now,
+                )
+            db.execute(
+                "UPDATE market_prices SET close=?, "
+                "reconstruction_status=?, reconstruction_factor=?, "
+                "factor_event_count=?, factor_set_hash=?, "
+                "reconstruction_policy_hash=?, "
+                "reconstruction_policy_version=?, retrieved_at=? "
+                "WHERE ticker=? AND price_date=? AND source=?",
+                [
+                    outcome.computed_close if status == "VALID" else None,
+                    status, outcome.reconstruction_factor,
+                    outcome.factor_event_count, outcome.factor_set_hash,
+                    outcome.reconstruction_policy_hash,
+                    outcome.reconstruction_policy_version,
+                    now, ticker, d, source,
+                ],
+            )
+            counts["rows"] += 1
+            counts["valid" if status == "VALID" else "unavailable"] += 1
+    return {"revalidated": counts}

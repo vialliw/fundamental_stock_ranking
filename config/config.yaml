@@ -40,3 +40,35 @@ ranking:
     upper: 0.95
   missing_factor_policy: "neutral"
   normalization: "cross_sectional_percentile"
+
+market_data:
+  provider: "yfinance"
+  history_years: 12
+  max_price_lag_days: 7
+  provider_timeout_s: 10
+  upsert_chunk_rows: 1000
+  progress_every_tickers: 50
+  outage_probe_n: 5
+  outage_min_attempts: 20
+  max_failure_rate: 0.10
+  reconstruction:
+    reconstruction_version: "reconstruction-v1"
+    eligibility_rule_version: "eligibility-rule-v1"
+    qualified_classes:
+      - FORWARD_SPLIT
+      - REVERSE_SPLIT
+    classes:
+      FORWARD_SPLIT:
+        tolerance_abs: null
+        tolerance_rel: "0.0001"
+        calibration_version: "r0-cal-2026-09-30"
+        boundary_rule: "ex_date_gt_price_date"
+      REVERSE_SPLIT:
+        tolerance_abs: null
+        tolerance_rel: "0.0001"
+        calibration_version: "r0-cal-2026-09-30"
+        boundary_rule: "ex_date_gt_price_date"
+  rate_limit:
+    requests_per_second: 4
+    max_retries: 3
+    backoff_seconds: 2

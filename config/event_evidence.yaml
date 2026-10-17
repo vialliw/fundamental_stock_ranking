@@ -1,0 +1,101 @@
+# P3.1 external classification evidence registry.
+# An event is CONFIRMED only when an entry keyed by (ticker, ex_date,
+# factor) supplies the canonical class plus an authoritative evidence
+# reference (SEC filing / corporate announcement / contemporaneous press).
+# Events absent from this registry classify UNKNOWN / UNVERIFIED and
+# their dependent ranges are UNAVAILABLE — never magnitude-derived.
+#
+# factor is the canonical decimal string of the provider-emitted factor
+# (trailing zeros stripped), e.g. yfinance "4.0" -> "4".
+
+events:
+  - ticker: AAPL
+    ex_date: "2020-08-31"
+    factor: "4"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "AAPL 4-for-1 split announced 2020-07-30 (Q3 FY20 release + Form 8-K); split-adjusted trading began 2020-08-31; documented as-traded close 2020-08-28 = $499.23"
+  - ticker: AAPL
+    ex_date: "2014-06-09"
+    factor: "7"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "AAPL 7-for-1 split announced 2014-04-23 (Q2 FY14 release); effective 2014-06-09"
+  - ticker: NVDA
+    ex_date: "2021-07-20"
+    factor: "4"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "https://www.sec.gov/Archives/edgar/data/1045810/000104581021000056/pr-may2021.htm (NVDA board declared 4-for-1 split 2021-05-21); documented close 2021-07-19 = $751.19"
+  - ticker: NVDA
+    ex_date: "2024-06-10"
+    factor: "10"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "NVDA 10-for-1 split announced 2024-05-22 (Q1 FY25 release); split-adjusted trading began 2024-06-10; documented close 2024-06-07 = $1,208.88"
+  - ticker: TSLA
+    ex_date: "2020-08-31"
+    factor: "5"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "https://ir.tesla.com/_flysystem/s3/sec/000156459020039353/tsla-8k_20200811-gen_0.pdf (TSLA 8-K 2020-08-11, 5-for-1 split); documented close 2020-08-28 = $2,213.40"
+  - ticker: TSLA
+    ex_date: "2022-08-25"
+    factor: "3"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "TSLA 3-for-1 split approved 2022-08-04 annual meeting; effective 2022-08-25; documented close 2022-08-24 = $891.29"
+  - ticker: AMZN
+    ex_date: "2022-06-06"
+    factor: "20"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "AMZN 20-for-1 split announced 2022-03-09; split-adjusted trading began 2022-06-06; documented close 2022-06-03 = $2,447.00"
+  - ticker: GOOGL
+    ex_date: "2022-07-18"
+    factor: "20"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "https://www.sec.gov/Archives/edgar/data/1652044/000165204422000068/googexhibit991q22022.htm (Alphabet Q2'22 release notes 20-for-1 split on 2022-07-15 record/effective); documented close 2022-07-15 = $2,235.55"
+  - ticker: GOOG
+    ex_date: "2022-07-18"
+    factor: "20"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "Same Alphabet 20-for-1 split, Class C shares (GOOG)"
+  - ticker: GOOGL
+    ex_date: "2014-04-03"
+    factor: "1.998"
+    canonical_event_class: STOCK_DISTRIBUTION
+    evidence_ref: "Google 2014 Class C stock dividend (2-for-1 effected as 100% stock dividend creating Class C); not an ordinary forward split"
+  - ticker: GOOG
+    ex_date: "2014-03-27"
+    factor: "2.002"
+    canonical_event_class: STOCK_DISTRIBUTION
+    evidence_ref: "Google 2014 Class C stock dividend record/first-trade adjustment on Class C"
+  - ticker: GOOG
+    ex_date: "2015-04-27"
+    factor: "1.002746"
+    canonical_event_class: OTHER
+    evidence_ref: "Google 2015 Class C/Class A price-equalization true-up payment event"
+  - ticker: C
+    ex_date: "2011-05-09"
+    factor: "0.1"
+    canonical_event_class: REVERSE_SPLIT
+    evidence_ref: "Citigroup 1-for-10 reverse split effective 2011-05-09 (announced 2011-03-21); documented pre-split nominal close ~$4.52"
+  - ticker: GE
+    ex_date: "2021-08-02"
+    factor: "0.125"
+    canonical_event_class: REVERSE_SPLIT
+    evidence_ref: "GE 1-for-8 reverse split effective 2021-08-02 (announced 2021-03-10)"
+  - ticker: GE
+    ex_date: "2023-01-04"
+    factor: "1.281"
+    canonical_event_class: SPINOFF_DISTRIBUTION
+    evidence_ref: "GE HealthCare (GEHC) spin-off distribution 2023-01-04 (Form 10); price-basis factor, not a stock split"
+  - ticker: GE
+    ex_date: "2024-04-02"
+    factor: "1.253"
+    canonical_event_class: SPINOFF_DISTRIBUTION
+    evidence_ref: "GE Vernova (GEV) spin-off distribution 2024-04-02 (Form 10); price-basis factor, not a stock split"
+  - ticker: GE
+    ex_date: "2019-02-26"
+    factor: "1.04"
+    canonical_event_class: SPINOFF_DISTRIBUTION
+    evidence_ref: "GE Wabtec merger/spin exchange completing 2019-02-25; 1.04 provider factor"
+  - ticker: BRK-B
+    ex_date: "2010-01-22"
+    factor: "50"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "Berkshire Hathaway Class B 50-for-1 split effective 2010-01-22 (approved 2010-01-20, BNSF acquisition)"

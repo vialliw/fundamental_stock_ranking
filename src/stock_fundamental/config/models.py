@@ -72,12 +72,214 @@ class LLMPackConfig(BaseModel):
     include_all: bool = True
 
 
+# ---- P3.1 market data (reconstruction contract) -------------------------
+
+_EVENT_CLASS_VOCABULARY = frozenset(
+    {
+        "FORWARD_SPLIT", "REVERSE_SPLIT", "STOCK_DISTRIBUTION",
+        "SPINOFF_DISTRIBUTION", "OTHER", "UNKNOWN",
+    }
+)
+
+
+def _canonical_decimal_check(v: Any, field: str) -> Any:
+    if v is None:
+        return None
+    if not isinstance(v, str):
+        raise ValueError(f"{field} must be a canonical decimal string")
+    from decimal import Decimal, InvalidOperation
+
+    try:
+        d = Decimal(v)
+    except InvalidOperation:
+        raise ValueError(f"{field}: {v!r} is not a decimal")
+    if d.is_nan() or d.is_infinite() or d < 0:
+        raise ValueError(f"{field}: {v!r} must be a finite decimal >= 0")
+    if "e" in v.lower() or v != format(d.normalize(), "f"):
+        # canonical form only (no exponent, no trailing zeros)
+        raise ValueError(f"{field}: {v!r} is not canonical decimal form")
+    return v
+
+
+class ReconstructionClassConfig(BaseModel):
+    tolerance_abs: Any = None       # canonical decimal string or null
+    tolerance_rel: Any = None
+    calibration_version: str
+    boundary_rule: str
+
+    @field_validator("tolerance_abs", "tolerance_rel")
+    @classmethod
+    def _tol(cls, v):
+        return _canonical_decimal_check(v, "tolerance")
+
+    @field_validator("calibration_version")
+    @classmethod
+    def _cv(cls, v: str) -> str:
+        if not v or not v.strip():
+            raise ValueError("calibration_version must be non-empty")
+        return v
+
+    @field_validator("boundary_rule")
+    @classmethod
+    def _br(cls, v: str) -> str:
+        if v != "ex_date_gt_price_date":
+            raise ValueError(
+                "boundary_rule must be 'ex_date_gt_price_date' "
+                "(the (D,V] convention)"
+            )
+        return v
+
+
+class ReconstructionConfig(BaseModel):
+    reconstruction_version: str
+    eligibility_rule_version: str
+    qualified_classes: list[str]
+    classes: dict[str, ReconstructionClassConfig]
+
+    @field_validator("reconstruction_version", "eligibility_rule_version")
+    @classmethod
+    def _nonempty(cls, v: str) -> str:
+        if not v or not v.strip():
+            raise ValueError("reconstruction/eligibility rule version must be non-empty")
+        return v
+
+    @model_validator(mode="after")
+    def _whitelist_consistent(self) -> "ReconstructionConfig":
+        bad = [c for c in self.qualified_classes if c not in _EVENT_CLASS_VOCABULARY]
+        if bad:
+            raise ValueError(
+                f"qualified_classes {bad} not in event vocabulary"
+            )
+        for c in self.qualified_classes:
+            if c not in self.classes:
+                raise ValueError(
+                    f"qualified class {c} lacks a complete classes.{c} object"
+                )
+        return self
+
+
+class MarketDataRateLimitConfig(BaseModel):
+    requests_per_second: float
+    max_retries: int
+    backoff_seconds: float
+
+    @field_validator("requests_per_second")
+    @classmethod
+    def _rps(cls, v: float) -> float:
+        import math
+        if not math.isfinite(v) or v <= 0:
+            raise ValueError("rate_limit.requests_per_second must be a finite float > 0")
+        return v
+
+    @field_validator("max_retries")
+    @classmethod
+    def _mr(cls, v: int) -> int:
+        if v < 0:
+            raise ValueError("rate_limit.max_retries must be >= 0")
+        return v
+
+    @field_validator("backoff_seconds")
+    @classmethod
+    def _bo(cls, v: float) -> float:
+        import math
+        if not math.isfinite(v) or v < 0:
+            raise ValueError("rate_limit.backoff_seconds must be a finite float >= 0")
+        return v
+
+
+class MarketDataConfig(BaseModel):
+    provider: str
+    history_years: int
+    max_price_lag_days: int
+    provider_timeout_s: float
+    upsert_chunk_rows: int
+    progress_every_tickers: int
+    outage_probe_n: int
+    outage_min_attempts: int
+    max_failure_rate: float
+    rate_limit: MarketDataRateLimitConfig
+    reconstruction: ReconstructionConfig
+
+    @field_validator("provider")
+    @classmethod
+    def _provider_registered(cls, v: str) -> str:
+        from ..marketdata.provider import registered_provider_names
+
+        if v not in registered_provider_names():
+            raise ValueError(
+                f"market_data.provider {v!r} is not a registered "
+                f"provider (known: {registered_provider_names()})"
+            )
+        return v
+
+    @field_validator("history_years")
+    @classmethod
+    def _hy(cls, v: int) -> int:
+        if v <= 0:
+            raise ValueError("market_data.history_years must be an integer > 0")
+        return v
+
+    @field_validator("max_price_lag_days")
+    @classmethod
+    def _mpl(cls, v: int) -> int:
+        if v < 0:
+            raise ValueError("market_data.max_price_lag_days must be >= 0")
+        return v
+
+    @field_validator("provider_timeout_s")
+    @classmethod
+    def _pt(cls, v: float) -> float:
+        import math
+        if not math.isfinite(v) or v <= 0:
+            raise ValueError("market_data.provider_timeout_s must be a finite float > 0")
+        return v
+
+    @field_validator("upsert_chunk_rows")
+    @classmethod
+    def _ucr(cls, v: int) -> int:
+        if v < 1:
+            raise ValueError("market_data.upsert_chunk_rows must be >= 1")
+        return v
+
+    @field_validator("progress_every_tickers")
+    @classmethod
+    def _pet(cls, v: int) -> int:
+        if v < 1:
+            raise ValueError("market_data.progress_every_tickers must be >= 1")
+        return v
+
+    @field_validator("outage_probe_n")
+    @classmethod
+    def _opn(cls, v: int) -> int:
+        if v < 1:
+            raise ValueError("market_data.outage_probe_n must be >= 1")
+        return v
+
+    @field_validator("outage_min_attempts")
+    @classmethod
+    def _oma(cls, v: int) -> int:
+        if v < 1:
+            raise ValueError("market_data.outage_min_attempts must be >= 1")
+        return v
+
+    @field_validator("max_failure_rate")
+    @classmethod
+    def _mfr(cls, v: float) -> float:
+        import math
+        if not math.isfinite(v) or not (0.0 <= v < 1.0):
+            raise ValueError(
+                "market_data.max_failure_rate must satisfy 0.0 <= v < 1.0"
+            )
+        return v
+
+
 class AppConfig(BaseModel):
     sec: SECConfig
     storage: StorageConfig
     analysis: AnalysisConfig
     ranking: RankingBaseConfig
     llm_pack: LLMPackConfig = Field(default_factory=LLMPackConfig)
+    market_data: MarketDataConfig | None = None
 
 
 class UniverseConfig(BaseModel):
