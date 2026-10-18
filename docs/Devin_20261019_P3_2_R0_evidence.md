@@ -77,16 +77,18 @@ filed-tie and cannot derive Q4 when the 3-month row wins — this is the
 already-documented R0.3 seam finding requiring the valuation-specific
 builder):
 
-| Anchor | current_ttm_n | aligned_prior_n | Coverage | Gate ≥0.70 |
-|--------|---------------|-----------------|----------|------------|
-| 2026-08-29 | 1,021 | 992 | 0.9716 | PASS |
-| 2026-05-29 | 1,016 | 986 | 0.9705 | PASS |
-| 2026-02-28 | 1,004 | 977 | 0.9731 | PASS |
-| 2025-08-29 | 993 | 957 | 0.9637 | PASS |
-| 2025-05-29 | 991 | 955 | 0.9637 | PASS |
-| 2025-02-28 | 981 | 942 | 0.9602 | PASS |
-| 2024-08-29 | 965 | 921 | 0.9544 | PASS |
-| 2023-08-29 | 926 | 853 | 0.9212 | PASS |
+`peg_alignment_coverage = peg_aligned_prior_n / peg_current_ttm_n`:
+
+| Anchor | aligned_prior_n / current_ttm_n | Coverage | Gate ≥0.70 |
+|--------|-------------------------------|----------|------------|
+| 2026-08-29 | 992 / 1,021 | 0.9716 | PASS |
+| 2026-05-29 | 986 / 1,016 | 0.9705 | PASS |
+| 2026-02-28 | 977 / 1,004 | 0.9731 | PASS |
+| 2025-08-29 | 957 / 993 | 0.9637 | PASS |
+| 2025-05-29 | 955 / 991 | 0.9637 | PASS |
+| 2025-02-28 | 942 / 981 | 0.9602 | PASS |
+| 2024-08-29 | 921 / 965 | 0.9544 | PASS |
+| 2023-08-29 | 853 / 926 | 0.9212 | PASS |
 
 Diagnostics (aligned tickers, positive EPS): pos_cur 545–644,
 pos_prior 558–605, pos_growth 479–588 — diagnostic only.
