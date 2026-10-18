@@ -7,7 +7,7 @@ round 17, commit `8c71ad2`)
 **Implementation commit:** `7bd4193` (marketdata package + schema + CLI +
 config + tests); follow-ups `10a89b3` + pending (perf batching, tail-probe
 error mapping, revalidate NaN fix, pair-level eligibility)
-**Status:** COMPLETE — full-universe run verified; pending P3.1
+**Status:** COMPLETE — **ACCEPTED** (external review, Cathy; commit `6a57702` pinned as the accepted P3.1 implementation); full-universe run verified; previously pending P3.1
 acceptance review
 
 ---
