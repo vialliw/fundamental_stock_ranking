@@ -270,6 +270,29 @@ class MarketPriceStore:
         )
         return not df.empty
 
+    def append_reconstruction_history_batch(
+        self, rows: list[dict[str, Any]]
+    ) -> None:
+        """Batched variant — one INSERT for a ticker's rows (the full
+        universe run is otherwise dominated by per-row roundtrips)."""
+        if not rows:
+            return
+        df = pd.DataFrame(rows)
+        self.db._con.register("hist_df", df)
+        self.db._con.execute(
+            """INSERT INTO market_price_reconstruction_history
+               SELECT ticker, price_date, source, provider_version,
+                      reconstruction_version, factor_set_hash,
+                      reconstruction_policy_version,
+                      reconstruction_policy_hash, normalized_close,
+                      reconstruction_factor, factor_event_count,
+                      computed_close, normalization_cutoff,
+                      validation_result, failure_stage, failure_reason,
+                      validation_evidence_ref, computed_at
+               FROM hist_df"""
+        )
+        self.db._con.unregister("hist_df")
+
     def append_reconstruction_history(self, row: dict[str, Any]) -> None:
         self.db.execute(
             """INSERT INTO market_price_reconstruction_history

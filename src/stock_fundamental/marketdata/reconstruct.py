@@ -48,6 +48,12 @@ class ReconstructionOutcome:
     computed_close: float | None
     normalization_cutoff: date
     validation_result: str          # 'PASS' | 'FAIL'
+    # Pair-level eligibility for the (factor_set, policy) pair —
+    # identical to validation_result except that row-level inputs
+    # outside the payload (stored_close / normalized_close, i.e.
+    # ARITHMETIC_INCONSISTENT) do not demote it. The immutable
+    # qualification pair must be a pure function of hash inputs.
+    qualification_result: str       # 'PASS' | 'FAIL'
     failure_stage: str | None
     failure_reason: str | None
     validation_evidence_ref: str
@@ -196,6 +202,12 @@ class ReconstructionEngine:
         else:
             validation_result = "PASS"
 
+        qualification_result = (
+            "FAIL"
+            if reasons - {"ARITHMETIC_INCONSISTENT"}
+            else "PASS"
+        )
+
         return ReconstructionOutcome(
             ticker=ticker,
             price_date=price_date,
@@ -216,6 +228,7 @@ class ReconstructionEngine:
             computed_close=computed_close,
             normalization_cutoff=cutoff,
             validation_result=validation_result,
+            qualification_result=qualification_result,
             failure_stage=stage,
             failure_reason=(
                 ",".join(sorted(reasons)) if reasons else None

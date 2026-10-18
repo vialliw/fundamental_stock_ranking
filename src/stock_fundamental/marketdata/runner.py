@@ -117,6 +117,10 @@ def run_prices(
     unavailable_by_class: dict[str, int] = {}
     factor_sets_new = 0
     ambiguous_tickers: list[str] = []
+    # Per-run memoization for immutable-store existence checks —
+    # identical pairs/hashes repeat thousands of times per ticker.
+    seen_factor_sets: set[str] = set()
+    seen_qualifications: set[tuple[str, str]] = set()
 
     # yfinance `end` is exclusive — the caller-facing `end` is an
     # inclusive window bound; map to end+1d for the provider call.
@@ -224,7 +228,8 @@ def run_prices(
                         normalized_close=float(row["normalized_close"]),
                         events=active_events, cutoff=cutoff,
                         stored_close=(
-                            float(row["close"]) if row["close"] is not None
+                            float(row["close"])
+                            if pd.notna(row["close"])
                             else None
                         ),
                     )
@@ -275,7 +280,7 @@ def run_prices(
                         )
                         price_store.record_qualification(
                             outcome.factor_set_hash, policy_h,
-                            outcome.validation_result,
+                            outcome.qualification_result,
                             outcome.validation_evidence_ref, now,
                         )
                     db.execute(
@@ -304,8 +309,10 @@ def run_prices(
             missing.append(ticker)
             continue
 
-        # 2. Per-row reconstruction + persistence
+        # 2. Per-row reconstruction + persistence (batched per ticker —
+        # per-row roundtrips are the dominant cost at universe scale)
         rows: list[dict[str, Any]] = []
+        hist_rows: list[dict[str, Any]] = []
         for _, bar in result.bars.iterrows():
             d = bar["price_date"]
             # completed-bars-only: exclude the current provider trading
@@ -320,7 +327,7 @@ def run_prices(
                 events=active_events,
                 cutoff=cutoff,
             )
-            price_store.append_reconstruction_history(
+            hist_rows.append(
                 {
                     "ticker": ticker, "price_date": d, "source": source,
                     "provider_version": outcome.provider_version,
@@ -344,31 +351,40 @@ def run_prices(
                 }
             )
             if outcome.factor_set_hash:
-                price_store.ensure_factor_set(
-                    {
-                        "factor_set_hash": outcome.factor_set_hash,
-                        "canonical_payload":
-                            outcome.factor_set_payload.decode("utf-8"),
-                        "ticker": ticker, "source": source,
-                        "provider_version": outcome.provider_version,
-                        "reconstruction_version":
-                            outcome.reconstruction_version,
-                        "normalization_cutoff": cutoff,
-                        "created_at": now,
-                    }
+                if outcome.factor_set_hash not in seen_factor_sets:
+                    price_store.ensure_factor_set(
+                        {
+                            "factor_set_hash": outcome.factor_set_hash,
+                            "canonical_payload":
+                                outcome.factor_set_payload.decode("utf-8"),
+                            "ticker": ticker, "source": source,
+                            "provider_version": outcome.provider_version,
+                            "reconstruction_version":
+                                outcome.reconstruction_version,
+                            "normalization_cutoff": cutoff,
+                            "created_at": now,
+                        }
+                    )
+                    seen_factor_sets.add(outcome.factor_set_hash)
+                pair = (outcome.factor_set_hash, policy_h)
+                if pair not in seen_qualifications:
+                    # Pair-level qualification is recorded for PASS
+                    # *and* FAIL alike (immutable per (factor_set,
+                    # policy)); same-pair same-result is a no-op, a
+                    # conflict raises — the frozen invariant.
+                    price_store.record_qualification(
+                        outcome.factor_set_hash, policy_h,
+                        outcome.qualification_result,
+                        outcome.validation_evidence_ref, now,
+                    )
+                    seen_qualifications.add(pair)
+                status = (
+                    "VALID" if outcome.validation_result == "PASS"
+                    else "UNAVAILABLE"
                 )
-                # Pair-level qualification is recorded for PASS *and*
-                # FAIL alike (immutable per (factor_set, policy)).
-                price_store.record_qualification(
-                    outcome.factor_set_hash, policy_h,
-                    outcome.validation_result,
-                    outcome.validation_evidence_ref, now,
-                )
-                status = "VALID" if price_store.has_pass_qualification(
-                    outcome.factor_set_hash, policy_h
-                ) else "UNAVAILABLE"
             else:
                 status = "UNAVAILABLE"
+            if status == "UNAVAILABLE":
                 for e in outcome.window_events:
                     c = e.get("canonical_event_class", "UNKNOWN")
                     unavailable_by_class[c] = (
@@ -434,6 +450,7 @@ def run_prices(
         good, rejected = price_store.validate_rows(rows, start, end)
         for k, v in rejected.items():
             rejected_total[k] = rejected_total.get(k, 0) + v
+        price_store.append_reconstruction_history_batch(hist_rows)
         # chunked upserts
         for j in range(0, len(good), md.upsert_chunk_rows):
             price_store.upsert_prices(good[j : j + md.upsert_chunk_rows])

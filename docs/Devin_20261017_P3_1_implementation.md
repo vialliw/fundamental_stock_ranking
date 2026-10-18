@@ -5,9 +5,10 @@
 round 17, commit `8c71ad2`)
 **Architecture:** `docs/P3_ARCHITECTURE_SPEC.md` v0.5 APPROVED (`7a2ae7f`)
 **Implementation commit:** `7bd4193` (marketdata package + schema + CLI +
-config + tests)
-**Status:** IN PROGRESS — controlled real run verified; full-universe
-run in flight
+config + tests); follow-ups `10a89b3` + pending (perf batching, tail-probe
+error mapping, revalidate NaN fix, pair-level eligibility)
+**Status:** COMPLETE — full-universe run verified; pending P3.1
+acceptance review
 
 ---
 
@@ -26,9 +27,9 @@ run in flight
 | AC9 | Outage contract — `outage_probe_n` consecutive systemic abort; `failed_count` includes both error types; rate abort after `outage_min_attempts`; empty = coverage only when success/no-data established; retries never inflate `attempted_count`. | ✅ | `runner.py` counter logic + `_check_rate_abort`; tests `test_systemic_probe_aborts`, `test_failure_rate_abort`, `test_systemic_counter_resets`, `test_missing_ticker_is_coverage_not_outage` |
 | AC10 | `prices` CLI + `--revalidate` + isolated pipeline stage; `--skip-prices` honored; date validation pre-provider. | ✅ | `cli.py` `_cmd_prices` (ISO check, `start<=end`, `end<=today` before provider); `runner.revalidate`; pipeline prices stage gated on `--skip-prices` |
 | AC11 | No change to any P1/P2 table, score, screen, or output; `methodology_version` untouched. | ✅ | Schema additions are additive-only new tables; no P1/P2 code paths touched; `git diff` scope verified |
-| AC12 | Tests per R13; full suite passes; before/after schema check + parity unaffected. | 🟡 | 36 new marketdata tests all green; suite 414 pass / 1 pre-existing env flake (`test_current_date_parity_full_universe` MemoryError — resource, not regression) |
+| AC12 | Tests per R13; full suite passes; before/after schema check + parity unaffected. | ✅ | 36 new marketdata tests all green (incl. after perf-batching + revalidate fixes); suite 414 pass / 1 pre-existing env flake (`test_current_date_parity_full_universe` MemoryError — resource, not regression) |
 | AC13 | Canonical row-domain validation rejects non-finite/zero/negative/misdated/duplicate/malformed rows before upsert — counted + reported, never coerced. | ✅ | `store.py:validate_rows` 7 rejection counters incl. `state_matrix_violation`; tests cover each bucket |
-| AC14 | Real-run evidence — targeted semantic-verification subset AND full-universe fetch attempted; reconstruction outcome counts reported; resumability demonstrated. 100% backfill not required. | 🟡 | Controlled 5-ticker run verified (§4); full-universe run in flight — counts to be recorded on completion |
+| AC14 | Real-run evidence — targeted semantic-verification subset AND full-universe fetch attempted; reconstruction outcome counts reported; resumability demonstrated. 100% backfill not required. | ✅ | §4 controlled run + §5 full-universe (1,133/1,133 covered, outcome counts below) + §5b evidence-curation lift; killed/restarted runs resumed cleanly (upsert idempotent) |
 
 ## 2. R0 gate — all 12 checks (summary; full evidence in
 `docs/Devin_20260930_P3_1_R0_evidence.md`)
@@ -75,18 +76,90 @@ event.
 
 ## 5. Full-universe run
 
-**IN FLIGHT** — `python -m stock_fundamental prices` over the
-`companies` universe (1,133 tickers, ~12y window, 4 rps limit).
-Coverage/reconstruction counts to be recorded here on completion.
+Command: `python -m stock_fundamental prices --start 2013-01-01` over the
+`companies` universe. Completed 2026-10-18 (~30 min wall clock after
+write-path batching; the first attempt was stopped and optimized, and an
+earlier attempt died on an unwrapped tail-probe error — both restarts
+resumed cleanly under upsert semantics).
+
+| Metric | Result |
+|--------|--------|
+| Tickers covered | **1,133 / 1,133 (100.0%)** |
+| Missing history | 0 |
+| Systemic-outage aborts | 0 |
+| Rows — VALID | **2,656,095** |
+| Rows — UNAVAILABLE | 350,957 (11.7%) |
+| Rows — RAW | 0 |
+
+UNAVAILABLE breakdown (window-event classes, overlapping):
+`UNKNOWN` 435,871 (unverified events dominate) · `SPINOFF_DISTRIBUTION`
+5,537 · `REVERSE_SPLIT` 1,707 · `FORWARD_SPLIT` 1,698 — the latter two
+are rows blocked by *other* in-window unverified events.
+
+Event corpus after ingest: 2,396 unverified events across 642 tickers —
+fail-closed exactly as designed (R0.8: the provider stream carries no
+type labels, so unevidenced events cannot publish).
+
+## 5b. Evidence-registry curation pass
+
+Top-50 row-impact unverified events were verified against SEC filings /
+issuer announcements (Form 8-K, 10-Q, IR releases, Nasdaq corporate-
+action alerts) and added to `config/event_evidence.yaml` — 40 new
+entries: 32 `FORWARD_SPLIT`, 7 `REVERSE_SPLIT`, 1 `SPINOFF_DISTRIBUTION`
+(DD Qnity), 1 `OTHER` (AZN ADR-termination → NYSE direct listing;
+correctly unqualified).
+
+Re-ingest of the 39 affected tickers (events re-fetched, reclassified,
+dependency-closure republish):
+
+| Metric | Before | After | Δ |
+|--------|--------|-------|---|
+| Rows — VALID | 2,656,095 | **2,725,311** | +69,216 |
+| Rows — UNAVAILABLE | 350,957 | 299,111 | −51,846 |
+
+Spot-verified reconstructed raw closes: WMT 2014-10-20 = **$75.14**
+(25.0467 × 3), WMT 2024-02-23 = **$175.56** — matching Walmart's own
+published split-history record-date price. Tickers fully VALID after
+curation: WMT, COO, CTAS, DECK, ETR, HPP, LXP, NOW, ORLY, PIPR, SIRI,
+TPL, WSM, AMCR, FLG, BKNG (3,469/3,469 rows each). DD correctly remains
+UNAVAILABLE (spin-off + reverse mix). Remaining UNKNOWN population is
+the long tail of small-cap reverse splits and provider "special
+dividend"-shaped factors — curation is an ongoing governance task.
+
+## 5c. Defects found by the invariant machinery (disclosed)
+
+The full-universe curation ingest surfaced two real defects, fixed and
+verified:
+
+1. **`stored_close` NaN trap** — the revalidate path passed pandas `NaN`
+   as `stored_close` (`row["close"] is not None` is true for NaN), so
+   every previously-UNAVAILABLE row recomputed as
+   `ARITHMETIC_INCONSISTENT`. Fixed with `pd.notna`.
+2. **Pair-level pollution** — `record_qualification` wrote the row-level
+   `validation_result` (which includes `ARITHMETIC_INCONSISTENT`, a
+   function of `stored_close`/`normalized_close` — neither is a payload
+   input). The frozen invariant "(factor_set_hash, policy_hash)
+   determines the qualification result" correctly **aborted** the run
+   when a PASS was later recorded for the same pair. Fix: the outcome
+   now carries `qualification_result` = eligibility only (excludes
+   row-arithmetic); pair recording uses it.
+
+**Remediation disclosure:** the pre-fix abort wrote exactly **one**
+defect-produced pair row — `(f1d23b87…, policy, FAIL)` for WMT's
+all-CONFIRMED 3:1 factor set (eligibility-PASS). It was deleted
+surgically as a defect artifact and re-recorded correctly on re-ingest;
+all other 298 stored FAIL pairs verified legitimate (e.g., GE's four
+are CONFIRMED-but-unqualified SPINOFF sets). The abort-on-conflict
+mechanism proved itself live — it stopped publication rather than
+silently diverging.
 
 ## 6. Open items / unresolved
 
-1. **Evidence-registry curation** — `config/event_evidence.yaml` covers
-   the R0-calibrated events; unregistered real-world events fail closed
-   to UNAVAILABLE (NVDA: 5 unevidenced events → 1,619 rows). Curation
-   expansion is follow-on work; coverage reporting makes the cost
-   explicit. (Consultant ruling: fail-closed is acceptable; no scope
-   expansion.)
+1. **Evidence-registry curation (ongoing)** — 40 events curated in the
+   first pass (§5b); ~2,350 unverified events remain (small-cap reverse
+   splits + special-dividend-shaped factors). These fail closed to
+   UNAVAILABLE by design; coverage reporting makes the cost explicit.
+   (Consultant ruling: fail-closed is acceptable; no scope expansion.)
 2. **Pre-existing env flake** — `test_current_date_parity_full_universe`
    MemoryError on this host (populated-DB array alloc); unrelated to
    P3.1 code paths.

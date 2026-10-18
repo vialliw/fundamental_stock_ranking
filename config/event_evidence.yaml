@@ -99,3 +99,230 @@ events:
     factor: "50"
     canonical_event_class: FORWARD_SPLIT
     evidence_ref: "Berkshire Hathaway Class B 50-for-1 split effective 2010-01-22 (approved 2010-01-20, BNSF acquisition)"
+  # --- 2026-10-18 curation pass: top row-impact events verified against
+  #     SEC filings / issuer announcements (full-universe run evidence) ---
+  - ticker: CMG
+    ex_date: "2024-06-26"
+    factor: "50"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "https://www.sec.gov/Archives/edgar/data/1058090/000105809024000024/cmg-20240606.htm (Chipotle 8-K 2024-06-07, 50-for-1 split; post-split trading 2024-06-26)"
+  - ticker: AVGO
+    ex_date: "2024-07-15"
+    factor: "10"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "https://www.sec.gov/Archives/edgar/data/1730168/000114036124033072/ny20032136x6_8k.htm (Broadcom 8-K 2024-07-12, 10-for-1; split-adjusted trading 2024-07-15)"
+  - ticker: WMT
+    ex_date: "2024-02-26"
+    factor: "3"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "https://www.sec.gov/Archives/edgar/data/104169/000010416924000033/wmt-20240223.htm (Walmart 8-K, 3-for-1; split-adjusted trading 2024-02-26)"
+  - ticker: MSTR
+    ex_date: "2024-08-08"
+    factor: "10"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "https://www.sec.gov/Archives/edgar/data/1050446/000119312524177515/d858108d8k.htm (MicroStrategy 8-K 2024-07-11, 10-for-1 via stock dividend; split-adjusted trading 2024-08-08)"
+  - ticker: SMCI
+    ex_date: "2024-10-01"
+    factor: "10"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "https://www.sec.gov/Archives/edgar/data/1375365/000137536524000034/smci-20240926.htm (Super Micro 8-K; 10-for-1 effective 2024-09-30, split-adjusted trading 2024-10-01)"
+  - ticker: LRCX
+    ex_date: "2024-10-03"
+    factor: "10"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "https://www.sec.gov/Archives/edgar/data/707549/000070754924000123/lrcx-20241002.htm (Lam Research 8-K 2024-10-02, 10-for-1; split-adjusted trading 2024-10-03)"
+  - ticker: ANET
+    ex_date: "2024-12-04"
+    factor: "4"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "https://www.sec.gov/Archives/edgar/data/1596532/000159653224000402/anet-20241203.htm (Arista 8-K 2024-12-03, 4-for-1; split-adjusted trading 2024-12-04)"
+  - ticker: PANW
+    ex_date: "2024-12-16"
+    factor: "2"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "https://www.sec.gov/Archives/edgar/data/1327567/000132756724000036/panw-20241120.htm (Palo Alto Networks 8-K 2024-11-20, 2-for-1; split-adjusted trading 2024-12-16)"
+  - ticker: ETR
+    ex_date: "2024-12-13"
+    factor: "2"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "https://www.sec.gov/Archives/edgar/data/65984/000006598424000123/etr-20241212.htm (Entergy 8-K, 2-for-1; split-adjusted trading 2024-12-13)"
+  - ticker: TSCO
+    ex_date: "2024-12-20"
+    factor: "5"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "https://www.sec.gov/Archives/edgar/data/916365/000091636524000114/tsco-20241205.htm (Tractor Supply 8-K 2024-12-05, 5-for-1; split-adjusted trading 2024-12-20)"
+  - ticker: DECK
+    ex_date: "2024-09-17"
+    factor: "6"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "https://ir.deckers.com/news-events/press-releases/detail/236/ (Deckers 2024-09-13 press release, 6-for-1; post-split trading 2024-09-17)"
+  - ticker: CTAS
+    ex_date: "2024-09-12"
+    factor: "4"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "https://www.sec.gov/Archives/edgar/data/723254/000072325424000040/ctas-20240911.htm (Cintas 8-K 2024-09-12, 4-for-1 effective 2024-09-11; post-split trading 2024-09-12)"
+  - ticker: WSM
+    ex_date: "2024-07-09"
+    factor: "2"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "https://ir.williams-sonomainc.com/investor-information/news-releases/news-release-details/2024/Williams-Sonoma-Inc.-Announces-Two-for-One-Stock-Split/ (2-for-1 via stock dividend; split-adjusted trading 2024-07-09)"
+  - ticker: WRB
+    ex_date: "2024-07-11"
+    factor: "1.5"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "https://www.sec.gov/Archives/edgar/data/11544/000001154424000024/wrb-20240630.htm (W.R. Berkley 10-Q; 3-for-2 stock split effected 2024-07-10, ex-date 2024-07-11)"
+  - ticker: ODFL
+    ex_date: "2024-03-28"
+    factor: "2"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "https://ir.odfl.com/news-events/press-releases/detail/301/old-dominion-freight-line-declares-two-for-one-stock-split (ODFL 2-for-1, distributed 2024-03-27; ex-date 2024-03-28)"
+  - ticker: COO
+    ex_date: "2024-02-20"
+    factor: "4"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "https://investor.coopercos.com/news-releases/news-release-details/coopercompanies-4-1-stock-split-effective-friday-216 (CooperCompanies 4-for-1 effective 2024-02-16; split-adjusted trading 2024-02-20)"
+  - ticker: ORLY
+    ex_date: "2025-06-10"
+    factor: "15"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "https://corporate.oreillyauto.com/2025/03/13/oreilly-automotive-inc-board-of-directors-approves-15-for-1-stock-split/ (O'Reilly 15-for-1; distributed 2025-06-09, post-split trading 2025-06-10)"
+  - ticker: COKE
+    ex_date: "2025-05-27"
+    factor: "10"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "https://www.sec.gov/Archives/edgar/data/317540/000031754025000062/coke-20250513.htm (Coca-Cola Consolidated 8-K 2025-05-16, 10-for-1; split-adjusted trading 2025-05-27)"
+  - ticker: FAST
+    ex_date: "2025-05-22"
+    factor: "2"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "https://www.sec.gov/Archives/edgar/data/815556/000081555625000085/fast-20250423.htm (Fastenal 8-K 2025-04-23, 2-for-1; split-adjusted trading 2025-05-22)"
+  - ticker: RLI
+    ex_date: "2025-01-16"
+    factor: "2"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "https://www.sec.gov/Archives/edgar/data/84246/000008424624000028/tmb-20241120x8k.htm (RLI 8-K, 2-for-1 effective 2025-01-15; split-adjusted trading 2025-01-16)"
+  - ticker: NOW
+    ex_date: "2025-12-18"
+    factor: "5"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "https://investor.servicenow.com/news/news-details/2025/ServiceNow-Shareholders-Approve-5-for-1-Stock-Split/default.aspx (ServiceNow 5-for-1 approved 2025-12-05; split-adjusted trading 2025-12-18)"
+  - ticker: REX
+    ex_date: "2025-09-16"
+    factor: "2"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "https://www.sec.gov/Archives/edgar/data/744187/000093041325003566/R8.htm (REX American 8-K/10-Q, 2-for-1 via 100% stock dividend payable 2025-09-15; ex-date 2025-09-16)"
+  - ticker: SNEX
+    ex_date: "2025-03-24"
+    factor: "1.5"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "https://ir.stonex.com/news-releases/news-release-details/stonex-group-inc-reports-fiscal-2026-first-quarter-financial (StoneX 10-Q note: 3-for-2 stock dividend effected 2025-03-21; ex-date 2025-03-24)"
+  - ticker: SNEX
+    ex_date: "2026-03-23"
+    factor: "1.5"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "https://www.sec.gov/Archives/edgar/data/913760/000091376026000015/intl-20260204.htm (StoneX 8-K 2026-02-04, 3-for-2 split; split-adjusted trading 2026-03-23)"
+  - ticker: SNEX
+    ex_date: "2026-07-20"
+    factor: "1.5"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "https://www.sec.gov/Archives/edgar/data/913760/000091376026000034/pressrelease-may2026_stock.htm (StoneX press release 2026-05-26, 3-for-2 split; split-adjusted trading 2026-07-20)"
+  - ticker: TPL
+    ex_date: "2024-03-27"
+    factor: "3"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "https://www.texaspacific.com/investors/news-events/press-releases/detail/155/ (Texas Pacific Land 3-for-1 via stock dividend; split-adjusted trading 2024-03-27)"
+  - ticker: TPL
+    ex_date: "2025-12-23"
+    factor: "3"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "https://www.sec.gov/Archives/edgar/data/1811074/000110465925117726/tm2532596d1_8k.htm (TPL 8-K 2025-12-02, 3-for-1 effective 2025-12-22; split-adjusted trading 2025-12-23)"
+  - ticker: KLAC
+    ex_date: "2026-06-12"
+    factor: "10"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "https://www.sec.gov/Archives/edgar/data/319201/000119312526212093/d116682d8k.htm (KLA 8-K 2026-05-07, 10-for-1; split-adjusted trading 2026-06-12)"
+  - ticker: BKNG
+    ex_date: "2026-04-06"
+    factor: "25"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "https://www.sec.gov/Archives/edgar/data/1075531/000107553126000025/bkng-20260331.htm (Booking Holdings 8-K, 25-for-1 effective 2026-04-02; split-adjusted trading 2026-04-06)"
+  - ticker: MNST
+    ex_date: "2026-08-11"
+    factor: "2"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "https://investors.monsterbevcorp.com/news-releases/news-release-details/monster-beverage-declares-two-one-stock-split (Monster 8-K 2026-07-08, 2-for-1 via 100% stock dividend; split-adjusted trading 2026-08-11)"
+  - ticker: APH
+    ex_date: "2024-06-12"
+    factor: "2"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "https://investors.amphenol.com/news-and-events/news-details/2024/Amphenol-Corporation-Announces-Two-for-One-Stock-Split/ + IR split history table (APH 2-for-1; distributed 2024-06-11, ex-date 2024-06-12)"
+  - ticker: APH
+    ex_date: "2026-09-03"
+    factor: "2"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "https://www.sec.gov/Archives/edgar/data/820313/000110465926105485/tm2624775d1_8k.htm (Amphenol 8-K, 2-for-1 distributed 2026-09-02; ex-date 2026-09-03)"
+  - ticker: APH
+    ex_date: "2021-03-05"
+    factor: "2"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "https://investors.amphenol.com/stock-information/dividend-and-stock-split-history/ (APH IR split history: 2-for-1 ex-date 2021-03-05, Form 8937 on file)"
+  - ticker: PIPR
+    ex_date: "2026-03-24"
+    factor: "4"
+    canonical_event_class: FORWARD_SPLIT
+    evidence_ref: "https://www.sec.gov/Archives/edgar/data/1230245/000110465926033351/tm268988d1_8k.htm (Piper Sandler 8-K 2026-03-23, 4-for-1; split-adjusted trading 2026-03-24)"
+  - ticker: SIRI
+    ex_date: "2024-09-10"
+    factor: "0.1"
+    canonical_event_class: REVERSE_SPLIT
+    evidence_ref: "https://investor.siriusxm.com/news-events/press-releases/detail/2105/ (Liberty Media split-off/merger 2024-09-09: each old SIRI share converted to 0.1 New Sirius share; price-continuity equivalent of 1-for-10 reverse; trading as SIRI 2024-09-10)"
+  - ticker: UNG
+    ex_date: "2024-01-24"
+    factor: "0.25"
+    canonical_event_class: REVERSE_SPLIT
+    evidence_ref: "https://www.sec.gov/Archives/edgar/data/1376227/000117120024000010/i24014_ung-8k.htm (US Natural Gas Fund 8-K, 1-for-4 reverse share split; post-split trading 2024-01-24)"
+  - ticker: CIM
+    ex_date: "2024-05-22"
+    factor: "0.3333333333333333"
+    canonical_event_class: REVERSE_SPLIT
+    evidence_ref: "https://www.sec.gov/Archives/edgar/data/1409493/000120677424000580/cim4337621_8k.htm (Chimera 8-K, 1-for-3 reverse split effective 2024-05-21; split-adjusted trading 2024-05-22)"
+  - ticker: FLG
+    ex_date: "2024-07-12"
+    factor: "0.3333333333333333"
+    canonical_event_class: REVERSE_SPLIT
+    evidence_ref: "https://ir.flagstar.com/news-and-events/news-releases/press-release-details/2024/NEW-YORK-COMMUNITY-BANCORP-INC.-ANNOUNCES-EFFECTIVENESS-OF-ONE-FOR-THREE-REVERSE-STOCK-SPLIT/ (NYCB/Flagstar 1-for-3 reverse effective 2024-07-11; split-adjusted trading 2024-07-12)"
+  - ticker: RCON
+    ex_date: "2026-08-18"
+    factor: "0.005"
+    canonical_event_class: REVERSE_SPLIT
+    evidence_ref: "https://www.sec.gov/Archives/edgar/data/1442620/000110465926096022/tm2622482d1_6k.htm (Recon Technology 6-K, 1-for-200 share consolidation; split-adjusted trading 2026-08-18; Nasdaq ECA 2026-574)"
+  - ticker: HPP
+    ex_date: "2025-12-02"
+    factor: "0.14285714285714285"
+    canonical_event_class: REVERSE_SPLIT
+    evidence_ref: "https://www.sec.gov/Archives/edgar/data/1482512/000148251225000157/exhibit31-hppxarticlesofam.htm (Hudson Pacific 8-K, 1-for-7 reverse effective 2025-12-01; split-adjusted trading 2025-12-02)"
+  - ticker: AMCR
+    ex_date: "2026-01-15"
+    factor: "0.2"
+    canonical_event_class: REVERSE_SPLIT
+    evidence_ref: "https://www.sec.gov/Archives/edgar/data/1748790/000110465926004081/tm262755d1_8k.htm (Amcor 8-K, 1-for-5 reverse effective 2026-01-14; split-adjusted trading 2026-01-15)"
+  - ticker: LXP
+    ex_date: "2025-11-11"
+    factor: "0.2"
+    canonical_event_class: REVERSE_SPLIT
+    evidence_ref: "https://www.sec.gov/Archives/edgar/data/910108/000091010825000074/0000910108-25-000074.txt (LXP Industrial Trust 8-K, 1-for-5 reverse effective 2025-11-10; split-adjusted trading 2025-11-11)"
+  - ticker: DD
+    ex_date: "2026-06-24"
+    factor: "0.3333333333333333"
+    canonical_event_class: REVERSE_SPLIT
+    evidence_ref: "https://www.sec.gov/Archives/edgar/data/1666700/000166670026000046/dd-20260623.htm (DuPont 8-K 2026-06-24, 1-for-3 reverse split; split-adjusted trading 2026-06-24)"
+  - ticker: DD
+    ex_date: "2025-11-03"
+    factor: "2.39"
+    canonical_event_class: SPINOFF_DISTRIBUTION
+    evidence_ref: "https://www.sec.gov/Archives/edgar/data/2058873/000119312525261603/d65598dex991.htm (DuPont completed Qnity Electronics separation 2025-11-01, 1 Qnity share per 2 DD shares, regular-way trading 2025-11-03; price-basis factor, not a stock split — UNQUALIFIED per policy)"
+  - ticker: AZN
+    ex_date: "2026-02-02"
+    factor: "0.5"
+    canonical_event_class: OTHER
+    evidence_ref: "https://www.astrazeneca.com/media-centre/press-releases/2026/astrazeneca-begins-trading-on-NYSE.html + JPMorgan DR termination notice 2025-11-03 (AstraZeneca ADR programme terminated, 2 ADS : 1 ordinary; NYSE direct listing of ordinary shares from 2026-02-02 — instrument-structure conversion, not a stock split)"

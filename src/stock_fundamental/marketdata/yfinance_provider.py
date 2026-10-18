@@ -219,13 +219,23 @@ class YFinanceProvider:
             cutoff = max_bar
         else:
             self._limiter.acquire()
-            tail = t.history(period="5d", interval="1d",
-                             auto_adjust=False, timeout=self.timeout)
-            cutoff = (
-                max(d.date() for d in pd.to_datetime(tail.index))
-                if tail is not None and not tail.empty
-                else today
-            )
+            try:
+                tail = t.history(period="5d", interval="1d",
+                                 auto_adjust=False, timeout=self.timeout)
+            except Exception as exc:  # noqa: BLE001
+                mapped = self._classify_error(exc, ticker)
+                if isinstance(mapped, TickerFetchError):
+                    # Delisted/quiet ticker: latest emitted session IS the
+                    # last bar in the fetched window — that is V.
+                    cutoff = max_bar
+                else:
+                    raise mapped from exc
+            else:
+                cutoff = (
+                    max(d.date() for d in pd.to_datetime(tail.index))
+                    if tail is not None and not tail.empty
+                    else max_bar
+                )
         return PriceFetchResult(
             bars=bars,
             events=events,
