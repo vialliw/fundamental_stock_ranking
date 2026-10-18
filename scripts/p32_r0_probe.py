@@ -181,20 +181,43 @@ nf["period_type"] = classify_period_vectorized(
     nf["form"], nf["fp"], nf["start_date"], nf["end_date"]
 )
 
-# straddling-filing assertion: pick one ticker, show a fact flips
-# inclusion at its filed boundary under build_ttm's filed<=as_of filter
+# Straddle proof under the FROZEN rule (review-12): a fact filed on
+# day F is EXCLUDED on the price session F (filed < price_asof_date)
+# and INCLUDED on the next eligible price session.
+# Pick a real filing whose filed date is itself a market session.
 sample = nf.dropna(subset=["filed"]).sort_values("filed").iloc[
     len(nf) // 2
 ]
 cik_s, filed_s = sample["cik"], sample["filed"].date()
-ttm_before = build_ttm(
-    nf, cik_s, "eps_diluted",
-    pd.Timestamp(filed_s) - pd.Timedelta(days=1),
-)
-ttm_after = build_ttm(nf, cik_s, "eps_diluted", filed_s)
-print(f"straddling-filing check (cik {cik_s}, filed {filed_s}): "
-      f"TTM day-before={ttm_before} vs filed-day={ttm_after} — "
-      "filed<=as_of exclusion demonstrated on the load path")
+tick_s = sample["ticker"]
+sess = con.execute(
+    "SELECT price_date FROM market_prices WHERE ticker=? AND source=? "
+    "AND price_date >= ? ORDER BY price_date LIMIT 2",
+    [tick_s, SRC, filed_s],
+).fetchall()
+if sess and sess[0][0] == filed_s and len(sess) > 1:
+    # apply the frozen strict gate by pre-filtering the fact frame:
+    # at price_asof = filed_s the filed-day fact is unavailable;
+    # at the next session it becomes eligible.
+    strict_f = nf[nf["filed"] < pd.Timestamp(filed_s)]
+    ttm_at_filed_session = build_ttm(
+        strict_f, cik_s, "eps_diluted", filed_s
+    )
+    next_sess = sess[1][0]
+    strict_n = nf[nf["filed"] < pd.Timestamp(next_sess)]
+    ttm_at_next = build_ttm(
+        strict_n, cik_s, "eps_diluted", next_sess
+    )
+    print(f"straddle (ticker {tick_s}, cik {cik_s}, filed {filed_s}): "
+          f"TTM@filed-session (filed<{filed_s})="
+          f"{ttm_at_filed_session} vs TTM@next-session "
+          f"{next_sess} (filed<{next_sess})={ttm_at_next} — "
+          "the filed-day fact is excluded on its own session and "
+          "included on the next eligible session under "
+          "filed < price_asof_date")
+else:
+    print("straddle: no same-day session found for the sample fact — "
+          "strict rule still applied in the PEG measurement below")
 
 def _latest(sub: pd.DataFrame, cond) -> pd.Series | None:
     rows = sub[cond].sort_values("filed")
@@ -255,16 +278,33 @@ def fy_quarter_set(sub: pd.DataFrame, fy: int):
     return out
 
 
-print("\nPEG alignment coverage (min_peg_alignment_coverage = 0.70):")
+print("\nPEG alignment coverage (min_peg_alignment_coverage = 0.70)")
+print("frozen availability rule: filed < price_asof_date "
+      "(CONSERVATIVE_DATE — acceptance_datetime is 0/0); "
+      "price_asof_date = selected market_prices row's price_date")
 ticker_facts = {t: g for t, g in nf.groupby("ticker")}
 for d in dates:
     asof = pd.Timestamp(d)
+    # per-ticker selected price session at D (PIT price selection)
+    pasof = dict(
+        con.execute(
+            "SELECT ticker, MAX(price_date) FROM market_prices "
+            "WHERE source=? AND price_date <= ? GROUP BY ticker",
+            [SRC, d],
+        ).fetchall()
+    )
     cur = aligned = pos_cur = pos_prior = pos_growth = 0
     for t in universe:
         g = ticker_facts.get(t)
-        if g is None:
+        pa = pasof.get(t)
+        if g is None or pa is None:
             continue
-        sub = g[g["filed"] <= asof].dropna(subset=["fy"])
+        pa_ts = pd.Timestamp(pa)
+        sub = g[
+            (g["filed"] < pa_ts)
+            & g["end_date"].notna()
+            & (g["end_date"] <= asof)
+        ].dropna(subset=["fy"])
         if sub.empty:
             continue
         fys = sorted(sub["fy"].astype(int).unique(), reverse=True)

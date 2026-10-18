@@ -55,11 +55,20 @@ present-but-ineligible cases).
 
 ## R0.2 TTM feasibility + PEG alignment gate — **PASS**
 
-**Straddling-filing assertion (verified on the load path):** cik
-`0000861459`, `eps_diluted` fact `filed 2021-02-25` — `build_ttm` at
-`filed−1d` yields value −1.23 (TTM ending 2019-09-30, filed
-2019-10-25); at `filed` yields −2.94 (TTM ending 2020-09-30). The
-`filed <= as_of` exclusion provably gates inclusion.
+**Frozen availability rule applied (review correction):**
+`filed < price_asof_date` (strict — a filing dated on the selected
+price session is unavailable for that session), where
+`price_asof_date` = the selected `market_prices` row's `price_date`
+(`MAX(price_date) <= D` per ticker, source `yfinance`). FLOW facts
+additionally require `end_date <= D`. This is the
+CONSERVATIVE_DATE branch — `acceptance_datetime` is 0/0.
+
+**Straddle proof (frozen rule):** ticker GVA (cik `0000861459`),
+`eps_diluted` fact `filed 2021-02-25` (itself a market session):
+`filed < 2021-02-25` → TTM = −1.23 (the filing excluded on its own
+session); `filed < 2021-02-26` (next session) → TTM = −2.94 (the
+filing included). Excluded on the filing-date session, included on
+the next eligible session — as required.
 
 **PEG alignment** (per-fp slot selection, quarterly preferred,
 YTD-derived, `annual − ytd_q3` for Q4 — the R2 quarter rule; the
@@ -70,17 +79,17 @@ builder):
 
 | Anchor | current_ttm_n | aligned_prior_n | Coverage | Gate ≥0.70 |
 |--------|---------------|-----------------|----------|------------|
-| 2026-08-29 | 1,027 | 998 | 0.9718 | PASS |
-| 2026-05-29 | 1,026 | 996 | 0.9708 | PASS |
-| 2026-02-28 | 1,020 | 990 | 0.9706 | PASS |
-| 2025-08-29 | 1,004 | 968 | 0.9641 | PASS |
-| 2025-05-29 | 1,003 | 967 | 0.9641 | PASS |
-| 2025-02-28 | 995 | 954 | 0.9588 | PASS |
-| 2024-08-29 | 977 | 931 | 0.9529 | PASS |
-| 2023-08-29 | 938 | 862 | 0.9190 | PASS |
+| 2026-08-29 | 1,021 | 992 | 0.9716 | PASS |
+| 2026-05-29 | 1,016 | 986 | 0.9705 | PASS |
+| 2026-02-28 | 1,004 | 977 | 0.9731 | PASS |
+| 2025-08-29 | 993 | 957 | 0.9637 | PASS |
+| 2025-05-29 | 991 | 955 | 0.9637 | PASS |
+| 2025-02-28 | 981 | 942 | 0.9602 | PASS |
+| 2024-08-29 | 965 | 921 | 0.9544 | PASS |
+| 2023-08-29 | 926 | 853 | 0.9212 | PASS |
 
-Diagnostics (aligned tickers, positive EPS): pos_cur 546–646,
-pos_prior 561–608, pos_growth 483–594 — diagnostic only.
+Diagnostics (aligned tickers, positive EPS): pos_cur 545–644,
+pos_prior 558–605, pos_growth 479–588 — diagnostic only.
 
 ## R0.3 Seam verification — verified
 
@@ -145,10 +154,10 @@ consistent with ADR/foreign issuers in the universe.
 |------|--------|
 | R0.1 coverage ≥90%/≥85% | **PASS** |
 | R0.1 class-matching report | complete (6 CIKs / 7 conflicts / 83 ADR-proxy / map=0) |
-| R0.2 PEG alignment ≥0.70 | **PASS** (0.919–0.972) |
+| R0.2 PEG alignment ≥0.70 | **PASS** (0.9212–0.9731, strict availability) |
 | R0.3 seam | verified; TIMESTAMP branch latent (0/0) |
 | R0.4 price-currency subgate | **PASS** (per-row USD, all rows) |
 
-**All hard gates PASS → P3.2 implementation eligible under the approved
+**All hard gates PASS under the strict `filed < price_asof_date` rule → P3.2 implementation eligible under the approved
 rev-12 (v7) spec at P3.1 commit `6a57702`, pending reviewer
 confirmation of this R0 report.**
