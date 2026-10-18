@@ -519,6 +519,47 @@ class TestStore:
             st.record_qualification("fs", "ph", "FAIL", "ev",
                                     datetime(2020, 1, 3))
 
+    def test_qualification_is_eligibility_only(self):
+        """Pair-level qualification must exclude row-arithmetic —
+        stored_close/normalized_close are not factor-set payload inputs,
+        so an ARITHMETIC_INCONSISTENT row cannot write a FAIL pair that
+        would conflict with the set's eligibility-PASS."""
+        eng = _engine()
+        out = eng.compute(
+            ticker="T", price_date=date(2020, 8, 28), source="fakeprov",
+            normalized_close=50.0, events=[_ev(date(2020, 9, 1), "2")],
+            cutoff=date(2020, 9, 2), stored_close=99.9999,
+        )
+        assert out.validation_result == "FAIL"
+        assert "ARITHMETIC_INCONSISTENT" in out.failure_reason
+        assert out.qualification_result == "PASS"
+
+    def test_immutable_stores_no_mutation_path(self):
+        """The production write path must contain no DELETE/UPDATE
+        against the INSERT-ONLY stores (factor sets, policies,
+        qualification history). Source-scan — the frozen contract."""
+        import re
+        from pathlib import Path
+
+        pkg = (
+            Path(__file__).resolve().parents[2]
+            / "src" / "stock_fundamental"
+        )
+        immutable = (
+            "market_factor_sets",
+            "market_reconstruction_policies",
+            "reconstruction_qualification_history",
+        )
+        pat = re.compile(
+            r"(DELETE\s+FROM|UPDATE)\s+(?P<t>\w+)", re.IGNORECASE
+        )
+        offenders = []
+        for f in pkg.rglob("*.py"):
+            for m in pat.finditer(f.read_text(encoding="utf-8")):
+                if m.group("t").lower() in immutable:
+                    offenders.append(f"{f.name}: {m.group(0)}")
+        assert offenders == []
+
 
 # ---------------------------------------------------------------- events
 

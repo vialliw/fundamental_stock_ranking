@@ -576,6 +576,14 @@ def _cmd_prices(args: argparse.Namespace) -> int:
         return 1
     db.close()
 
+    if "revalidated" in report:
+        rc = report["revalidated"]
+        print(f"prices --revalidate: {rc['tickers']} tickers / "
+              f"{rc['rows']} rows recomputed")
+        print(f"  reconstruction: {rc['valid']} VALID / "
+              f"{rc['unavailable']} UNAVAILABLE")
+        return 0
+
     print(f"prices: {report['covered']}/{report['universe']} tickers covered "
           f"({report['coverage_pct']:.1f}%)")
     print(f"  missing history: {len(report['missing_tickers'])}")

@@ -530,10 +530,25 @@ def revalidate(
     Recomputes each stored row's reconstruction; updates
     ``reconstruction_status``/``close`` in place (identical values are a
     no-op). Never fabricates hashes; every computation appends history.
+    Pair-level qualification records the eligibility result only —
+    row-arithmetic consistency is not a factor-set/pair input.
     """
+    # Policy store is ensured once — revalidate must be self-contained
+    # so it can repopulate a rebuilt derivation state.
     now = datetime.utcnow()
+    price_store.ensure_policy(
+        {
+            "reconstruction_policy_hash": policy_h,
+            "reconstruction_policy_version":
+                policy_payload["schema_version"],
+            "canonical_payload": policy_bytes.decode("utf-8"),
+            "created_at": now,
+        }
+    )
     counts = {"tickers": 0, "rows": 0, "valid": 0, "unavailable": 0}
-    for ticker in tickers:
+    seen_factor_sets: set[str] = set()
+    seen_qualifications: set[tuple[str, str]] = set()
+    for i, ticker in enumerate(tickers, 1):
         rows = db.query_df(
             "SELECT * FROM market_prices WHERE ticker=? AND source=? "
             "ORDER BY price_date", [ticker, source],
@@ -542,13 +557,18 @@ def revalidate(
             continue
         counts["tickers"] += 1
         active = event_store.active_events(ticker, source)
+        for e in active:
+            if not isinstance(e["ex_date"], date):
+                e["ex_date"] = pd_to_date(e["ex_date"])
+        hist_rows: list[dict[str, Any]] = []
+        upd_rows: list[dict[str, Any]] = []
         for row in rows:
             d = pd_to_date(row["price_date"])
-            if row.get("normalized_close") is None:
+            if not pd.notna(row.get("normalized_close")):
                 continue
             cutoff = (
                 pd_to_date(row["normalization_cutoff"])
-                if row.get("normalization_cutoff") is not None
+                if pd.notna(row.get("normalization_cutoff"))
                 else d
             )
             outcome = engine.compute(
@@ -556,7 +576,8 @@ def revalidate(
                 normalized_close=float(row["normalized_close"]),
                 events=active, cutoff=cutoff,
                 stored_close=(
-                    float(row["close"]) if row["close"] is not None
+                    float(row["close"])
+                    if pd.notna(row["close"])
                     else None
                 ),
             )
@@ -564,7 +585,7 @@ def revalidate(
                 "VALID" if outcome.validation_result == "PASS"
                 else "UNAVAILABLE"
             )
-            price_store.append_reconstruction_history(
+            hist_rows.append(
                 {
                     "ticker": ticker, "price_date": d, "source": source,
                     "provider_version": outcome.provider_version,
@@ -589,40 +610,76 @@ def revalidate(
                 }
             )
             if outcome.factor_set_hash:
-                price_store.ensure_factor_set(
-                    {
-                        "factor_set_hash": outcome.factor_set_hash,
-                        "canonical_payload":
-                            outcome.factor_set_payload.decode("utf-8"),
-                        "ticker": ticker, "source": source,
-                        "provider_version": outcome.provider_version,
-                        "reconstruction_version":
-                            outcome.reconstruction_version,
-                        "normalization_cutoff": cutoff,
-                        "created_at": now,
-                    }
-                )
-                price_store.record_qualification(
-                    outcome.factor_set_hash, policy_h,
-                    outcome.validation_result,
-                    outcome.validation_evidence_ref, now,
-                )
-            db.execute(
-                "UPDATE market_prices SET close=?, "
-                "reconstruction_status=?, reconstruction_factor=?, "
-                "factor_event_count=?, factor_set_hash=?, "
-                "reconstruction_policy_hash=?, "
-                "reconstruction_policy_version=?, retrieved_at=? "
-                "WHERE ticker=? AND price_date=? AND source=?",
-                [
-                    outcome.computed_close if status == "VALID" else None,
-                    status, outcome.reconstruction_factor,
-                    outcome.factor_event_count, outcome.factor_set_hash,
-                    outcome.reconstruction_policy_hash,
-                    outcome.reconstruction_policy_version,
-                    now, ticker, d, source,
-                ],
+                if outcome.factor_set_hash not in seen_factor_sets:
+                    price_store.ensure_factor_set(
+                        {
+                            "factor_set_hash": outcome.factor_set_hash,
+                            "canonical_payload":
+                                outcome.factor_set_payload.decode("utf-8"),
+                            "ticker": ticker, "source": source,
+                            "provider_version": outcome.provider_version,
+                            "reconstruction_version":
+                                outcome.reconstruction_version,
+                            "normalization_cutoff": cutoff,
+                            "created_at": now,
+                        }
+                    )
+                    seen_factor_sets.add(outcome.factor_set_hash)
+                pair = (outcome.factor_set_hash, policy_h)
+                if pair not in seen_qualifications:
+                    price_store.record_qualification(
+                        outcome.factor_set_hash, policy_h,
+                        outcome.qualification_result,
+                        outcome.validation_evidence_ref, now,
+                    )
+                    seen_qualifications.add(pair)
+            upd_rows.append(
+                {
+                    "ticker": ticker, "price_date": d, "source": source,
+                    "close": (
+                        outcome.computed_close
+                        if status == "VALID" else None
+                    ),
+                    "reconstruction_status": status,
+                    "reconstruction_factor": outcome.reconstruction_factor,
+                    "factor_event_count": outcome.factor_event_count,
+                    "factor_set_hash": outcome.factor_set_hash,
+                    "reconstruction_policy_hash":
+                        outcome.reconstruction_policy_hash,
+                    "reconstruction_policy_version":
+                        outcome.reconstruction_policy_version,
+                    "retrieved_at": now,
+                }
             )
             counts["rows"] += 1
             counts["valid" if status == "VALID" else "unavailable"] += 1
+        price_store.append_reconstruction_history_batch(hist_rows)
+        if upd_rows:
+            # Single set-based update per ticker — per-row UPDATEs are
+            # the dominant cost at universe scale.
+            upd_df = pd.DataFrame(upd_rows)
+            upd_df["price_date"] = pd.to_datetime(
+                upd_df["price_date"]
+            ).dt.date
+            db._con.register("upd_df", upd_df)
+            try:
+                db._con.execute(
+                    "UPDATE market_prices m SET "
+                    "close=s.close, reconstruction_status="
+                    "s.reconstruction_status, reconstruction_factor="
+                    "s.reconstruction_factor, factor_event_count="
+                    "s.factor_event_count, factor_set_hash="
+                    "s.factor_set_hash, reconstruction_policy_hash="
+                    "s.reconstruction_policy_hash, "
+                    "reconstruction_policy_version="
+                    "s.reconstruction_policy_version, retrieved_at="
+                    "s.retrieved_at "
+                    "FROM upd_df s WHERE m.ticker=s.ticker AND "
+                    "m.price_date=s.price_date AND m.source=s.source"
+                )
+            finally:
+                db._con.unregister("upd_df")
+        if i % 100 == 0:
+            logger.info("revalidate: %d/%d tickers processed", i,
+                        len(tickers))
     return {"revalidated": counts}

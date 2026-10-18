@@ -144,14 +144,66 @@ verified:
    now carries `qualification_result` = eligibility only (excludes
    row-arithmetic); pair recording uses it.
 
-**Remediation disclosure:** the pre-fix abort wrote exactly **one**
-defect-produced pair row — `(f1d23b87…, policy, FAIL)` for WMT's
-all-CONFIRMED 3:1 factor set (eligibility-PASS). It was deleted
-surgically as a defect artifact and re-recorded correctly on re-ingest;
-all other 298 stored FAIL pairs verified legitimate (e.g., GE's four
-are CONFIRMED-but-unqualified SPINOFF sets). The abort-on-conflict
-mechanism proved itself live — it stopped publication rather than
-silently diverging.
+**Remediation disclosure (superseded — see §5d):** the pre-fix abort
+wrote exactly **one** defect-produced pair row — `(f1d23b87…, policy,
+FAIL)` for WMT's all-CONFIRMED 3:1 factor set (eligibility-PASS). It
+was initially deleted surgically as a defect artifact and re-recorded
+correctly on re-ingest; all other 298 stored FAIL pairs verified
+legitimate (e.g., GE's four are CONFIRMED-but-unqualified SPINOFF
+sets). The abort-on-conflict mechanism proved itself live — it stopped
+publication rather than silently diverging.
+
+## 5d. Acceptance-review remediation — derivation-state rebuild (R1)
+
+External review (Cathy, `REV-expert-cathy-g1`) ruled the surgical
+DELETE itself a violation of the frozen INSERT-ONLY contract for
+`reconstruction_qualification_history` — the only blocking finding;
+verdict **NEEDS_REVISION**. Closed via the reviewer's preferred
+Option A: the affected DB state was treated as pre-acceptance
+development state and the immutable derivation state was **rebuilt
+at the fixed commit with no DELETE/UPDATE inside the production
+write path**:
+
+1. The four derivation tables (`market_factor_sets`,
+   `market_reconstruction_policies`,
+   `reconstruction_qualification_history`,
+   `market_price_reconstruction_history`) were recreated empty; the
+   canonical inputs (`market_prices` provider rows, the
+   `market_corporate_actions` corpus + tombstone history, the evidence
+   registry, the policy) were left untouched as provenance-valid
+   cached inputs. `valuation_invalidation_events`/`acks` were retained
+   as append-only dependency-change provenance.
+2. `revalidate()` was repaired (the two §5c defects were still present
+   in the dormant `--revalidate` path: `NaN` `stored_close` trap and
+   row-level `validation_result` written to pair-level qualification —
+   both now fixed; `qualification_result` records eligibility only).
+   Writes batched per ticker (history `INSERT … SELECT`, `UPDATE …
+   FROM` on `market_prices`): full-universe revalidation ~5 min.
+3. The universe was re-derived through `prices --revalidate` — every
+   row's reconstruction recomputed from cached inputs and republished.
+4. New regression tests pin the contract: the production source tree
+   contains no DELETE/UPDATE against the three INSERT-ONLY stores
+   (source-scan test), same-pair/different-result still raises
+   (`test_qualification_pair_immutability`), and pair-level
+   qualification is proven eligibility-only
+   (`test_qualification_is_eligibility_only`).
+
+**Post-rebuild verification:**
+
+- `market_prices`: **2,725,311 VALID / 299,111 UNAVAILABLE** — bit-exact
+  reproduction of the pre-rebuild counts.
+- The erroneous WMT pair does not arise: `(f1d23b87…, policy)` is
+  recorded **PASS** exactly once.
+- Zero VALID rows under a FAIL pair; zero VALID rows lacking a PASS
+  pair — the hash-chain invariant holds across the universe.
+- 264 FAIL pairs, all legitimate on inspection (sets containing
+  UNVERIFIED events or CONFIRMED-but-unqualified classes such as
+  SPINOFF_DISTRIBUTION/OTHER; CONFIRMED splits inside FAIL sets share
+  their (D,V] window with a failing event).
+- Oracle closes unchanged: WMT 2014-10-20 = $75.14, WMT 2024-02-23 =
+  $175.56, AAPL 2020-08-28 = $499.23.
+- Pre-rebuild file backup retained at
+  `data/fundamentals.pre_rebuild.duckdb`.
 
 ## 6. Open items / unresolved
 
