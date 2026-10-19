@@ -72,3 +72,9 @@ market_data:
     requests_per_second: 4
     max_retries: 3
     backoff_seconds: 2
+
+valuation:
+  enabled: true
+  price_source: "yfinance"
+  issuer_classes_path: "config/issuer_classes.yaml"
+  exchange_calendar: "XNYS"

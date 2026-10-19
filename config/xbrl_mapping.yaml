@@ -174,3 +174,10 @@ metrics:
     fallback_keywords:
       - EBITDA
       - EarningsBeforeInterestTaxesDepreciation
+
+  shares_outstanding:
+    concepts:
+      - dei:EntityCommonStockSharesOutstanding
+      - us-gaap:CommonStockSharesOutstanding
+    fallback_keywords: []
+    normalization_mode: dedicated_all_explicit

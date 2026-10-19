@@ -469,6 +469,203 @@ class DuckDBManager:
             """
         )
 
+        # ---- P3.2 valuation payload on ranking_results (v7, 57 cols) ----
+        for ddl in (
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "valuation_evaluated BOOLEAN",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "price_asof_date DATE",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "shares_outstanding_instant_date DATE",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "shares_outstanding_filed DATE",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "cash_instant_date DATE",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS cash_filed DATE",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "total_debt_instant_date DATE",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "total_debt_filed DATE",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "price_retrieved_at TIMESTAMP",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "price_lag_days INTEGER",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "share_roll_event_count INTEGER",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "raw_close_asof DOUBLE",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "shares_outstanding_asof DOUBLE",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "shares_on_price_basis DOUBLE",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "share_roll_factor DOUBLE",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS cash_asof DOUBLE",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "total_debt_asof DOUBLE",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS revenue_ttm DOUBLE",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "net_income_ttm DOUBLE",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS ebitda_ttm DOUBLE",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS fcf_ttm DOUBLE",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "diluted_eps_ttm_current DOUBLE",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "diluted_eps_ttm_prior DOUBLE",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "eps_growth_ttm_pct DOUBLE",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS market_cap DOUBLE",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "enterprise_value DOUBLE",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS pe_ttm DOUBLE",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS ev_ebitda DOUBLE",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS ev_sales DOUBLE",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS p_fcf DOUBLE",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS fcf_yield DOUBLE",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS peg DOUBLE",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS price_status TEXT",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS price_source TEXT",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "price_source_version TEXT",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "price_provider_symbol TEXT",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "price_currency TEXT",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "price_currency_basis TEXT",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "price_close_basis TEXT",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "price_reconstruction_status TEXT",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "price_factor_set_hash TEXT",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "price_reconstruction_policy_hash TEXT",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "price_availability_rule TEXT",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "valuation_currency TEXT",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "market_cap_currency TEXT",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "market_cap_components TEXT",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "shares_outstanding_concept TEXT",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "shares_outstanding_accn TEXT",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "shares_outstanding_unit TEXT",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS cash_concept TEXT",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS cash_accn TEXT",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS cash_unit TEXT",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "total_debt_concept TEXT",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "total_debt_accn TEXT",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "total_debt_unit TEXT",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "valuation_ttm_provenance TEXT",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "valuation_missing_reasons TEXT",
+        ):
+            self._con.execute(ddl)
+
+        # ---- P3.2 governance + dependency-channel tables (v7 R8) ----
+        self._con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS issuer_classes (
+                issuer_key VARCHAR NOT NULL,
+                ticker VARCHAR NOT NULL,
+                economic_class_id VARCHAR NOT NULL,
+                instrument_role VARCHAR NOT NULL,
+                provenance_ref VARCHAR NOT NULL,
+                map_version INTEGER NOT NULL,
+                PRIMARY KEY (issuer_key, ticker, map_version)
+            )
+            """
+        )
+        self._con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS adr_ratio_history (
+                issuer_key VARCHAR NOT NULL,
+                adr_ticker VARCHAR NOT NULL,
+                effective_date DATE NOT NULL,
+                revision_seq INTEGER NOT NULL,
+                ratio DECIMAL(38,18) NOT NULL,
+                public_at TIMESTAMP,
+                public_by_date DATE NOT NULL,
+                provenance_ref VARCHAR NOT NULL,
+                map_version INTEGER NOT NULL,
+                PRIMARY KEY (issuer_key, adr_ticker, effective_date,
+                             revision_seq, map_version)
+            )
+            """
+        )
+        self._con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS issuer_class_fact_bindings (
+                issuer_key VARCHAR NOT NULL,
+                economic_class_id VARCHAR NOT NULL,
+                map_version INTEGER NOT NULL,
+                fact_identity_hash VARCHAR NOT NULL,
+                cik VARCHAR,
+                ticker VARCHAR,
+                taxonomy VARCHAR,
+                concept VARCHAR,
+                accn VARCHAR,
+                filed DATE,
+                form VARCHAR,
+                fy INTEGER,
+                fp VARCHAR,
+                frame VARCHAR,
+                start_date DATE,
+                end_date DATE,
+                instant_date DATE,
+                unit VARCHAR,
+                value DOUBLE,
+                provenance_ref VARCHAR NOT NULL,
+                PRIMARY KEY (issuer_key, economic_class_id, map_version,
+                             fact_identity_hash)
+            )
+            """
+        )
+        self._con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS governance_snapshots (
+                map_version INTEGER PRIMARY KEY,
+                manifest_hash VARCHAR NOT NULL,
+                diff_hash VARCHAR NOT NULL,
+                emitted_at TIMESTAMP NOT NULL,
+                provenance_ref VARCHAR NOT NULL
+            )
+            """
+        )
+        self._con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS valuation_dependency_events (
+                event_id VARCHAR PRIMARY KEY,
+                event_type VARCHAR NOT NULL,
+                issuer_key VARCHAR NOT NULL,
+                map_version INTEGER NOT NULL,
+                affected_scope TEXT NOT NULL,
+                emitted_at TIMESTAMP NOT NULL,
+                provenance_ref VARCHAR NOT NULL
+            )
+            """
+        )
+        self._con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS valuation_dependency_acks (
+                event_id VARCHAR NOT NULL,
+                consumer VARCHAR NOT NULL,
+                consumed_at TIMESTAMP NOT NULL,
+                consumed_scope TEXT NOT NULL,
+                PRIMARY KEY (event_id, consumer)
+            )
+            """
+        )
+
     def insert_company(
         self,
         ticker: str,

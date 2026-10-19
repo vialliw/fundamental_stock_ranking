@@ -1,0 +1,258 @@
+# issuer_classes.yaml — curated security-class map (P3.2 R8a)
+#
+# Governance-owned mapping; never inferred from CIK grouping alone.
+# The loader assigns map_version; every entry carries provenance.
+#
+# adjudication notes (R0.1 population):
+# - true multi-class issuers: Zillow (ZG/Z), News Corp (NWSA/NWS),
+#   Fox (FOXA/FOX), Central Garden & Pet (CENTA/CENT) — mapped below.
+# - MSTR/STRC share CIK 1050446 but STRC is a perpetual preferred
+#   instrument, not an economic common class — both left unmapped
+#   (each resolves as its own single-class issuer).
+# - CANE/CORN/SOYB/WEAT share CIK 1471824 as Teucrium ETF siblings —
+#   unrelated issuers; left unmapped (each its own issuer).
+# - verified ADR listings are mapped with effective-dated ratios below.
+# - verified direct ordinary listings (no ADR): ASML, NXPI, STM, CRH
+#   (post-2023 direct listing), AZN (post-2026-02 direct listing),
+#   SHOP, BB, B, BAM, SSRM, NOA, EFXT, HIVE (Canadian 40-F direct
+#   listings), CHKP, NVMI, RDWR, ALLT, ZOOZ, IREN, CLS, FLNG, GLNG,
+#   ASC, GRRR, ARQQ, NESR, BLSH, NBIS, NU, GRAB, TEAM, HTLM, BWMX —
+#   left unmapped; the single-class default applies and each is
+#   reported in the adjudication fall-through list.
+# - unverified instrument type (insufficient ratio evidence at curation
+#   time): ABLV, LSE, NAAS, NPT, OMSE, PTLE, STAK, RCON — left
+#   unmapped and flagged; if any trades as an ADS with ratio > 1 the
+#   single-class cap would be inflated; queued for governance curation.
+issuers:
+  - issuer_key: "CIK0001617640"
+    provenance_ref: "Zillow Group 10-K (CIK 1617640): Class A common (ZG) and Class C capital stock (Z)"
+    classes:
+      - economic_class_id: "ZILLOW-CLASS-A"
+        instrument_role: "ORDINARY"
+        tickers: ["ZG"]
+      - economic_class_id: "ZILLOW-CLASS-C"
+        instrument_role: "ORDINARY"
+        tickers: ["Z"]
+
+  - issuer_key: "CIK0001564708"
+    provenance_ref: "News Corp 10-K (CIK 1564708): Class A common (NWSA) and Class B common (NWS)"
+    classes:
+      - economic_class_id: "NEWS-CLASS-A"
+        instrument_role: "ORDINARY"
+        tickers: ["NWSA"]
+      - economic_class_id: "NEWS-CLASS-B"
+        instrument_role: "ORDINARY"
+        tickers: ["NWS"]
+
+  - issuer_key: "CIK0001754301"
+    provenance_ref: "Fox Corporation 10-K (CIK 1754301): Class A common (FOXA) and Class B common (FOX)"
+    classes:
+      - economic_class_id: "FOX-CLASS-A"
+        instrument_role: "ORDINARY"
+        tickers: ["FOXA"]
+      - economic_class_id: "FOX-CLASS-B"
+        instrument_role: "ORDINARY"
+        tickers: ["FOX"]
+
+  - issuer_key: "CIK0000887733"
+    provenance_ref: "Central Garden & Pet 10-K (CIK 887733): Class A non-voting (CENTA) and Class B voting (CENT) common"
+    classes:
+      - economic_class_id: "CENTRAL-CLASS-A"
+        instrument_role: "ORDINARY"
+        tickers: ["CENTA"]
+      - economic_class_id: "CENTRAL-CLASS-B"
+        instrument_role: "ORDINARY"
+        tickers: ["CENT"]
+
+  # ---- verified ADR listings (underlying share counts are dei/us-gaap
+  # ---- reported; ratio divides the underlying count) ----
+  - issuer_key: "CIK0001046179"
+    provenance_ref: "TSMC 20-F: 'American Depositary Shares, each representing five (5) Common Shares' (SEC accn 0001193125-25-083423)"
+    classes:
+      - economic_class_id: "TSMC-ADS"
+        instrument_role: "ADR"
+        tickers: ["TSM"]
+        adr_ratios:
+          - effective_date: "2003-01-01"
+            public_by_date: "2003-01-01"
+            ratio: 5
+            provenance_ref: "TSMC annual 20-F covers (2023/2024/2025): 1 ADS = 5 common shares"
+
+  - issuer_key: "CIK0000811809"
+    provenance_ref: "BHP shareholder FAQ + 6-K: 'ADSs each represent two fully paid ordinary shares' (Citibank depositary)"
+    classes:
+      - economic_class_id: "BHP-ADS"
+        instrument_role: "ADR"
+        tickers: ["BHP"]
+        adr_ratios:
+          - effective_date: "2003-01-01"
+            public_by_date: "2003-01-01"
+            ratio: 2
+            provenance_ref: "BHP investor FAQ (bhp.com): 1 ADS = 2 ordinary shares"
+
+  - issuer_key: "CIK0001549802"
+    provenance_ref: "JD.com 20-F/8-A (SEC accn 0001104659-14-037120): 'American depositary shares, each representing two Class A ordinary shares'"
+    classes:
+      - economic_class_id: "JD-ADS"
+        instrument_role: "ADR"
+        tickers: ["JD"]
+        adr_ratios:
+          - effective_date: "2014-05-22"
+            public_by_date: "2014-01-30"
+            ratio: 2
+            provenance_ref: "JD.com F-1/8-A registration + annual 20-F: 1 ADS = 2 Class A ordinary shares"
+
+  - issuer_key: "CIK0001737806"
+    provenance_ref: "PDD Holdings 20-F ex-2.6 (SEC accn 0001410578-25-000951): 'ADSs, each representing four Class A ordinary shares'"
+    classes:
+      - economic_class_id: "PDD-ADS"
+        instrument_role: "ADR"
+        tickers: ["PDD"]
+        adr_ratios:
+          - effective_date: "2018-07-26"
+            public_by_date: "2018-07-16"
+            ratio: 4
+            provenance_ref: "PDD Holdings 20-F + F-6/424B5: 1 ADS = 4 Class A ordinary shares"
+
+  - issuer_key: "CIK0001815846"
+    provenance_ref: "MINISO 20-F (SEC accn 0001104659-26-048172): 'American depositary shares each representing four ordinary shares'"
+    classes:
+      - economic_class_id: "MINISO-ADS"
+        instrument_role: "ADR"
+        tickers: ["MNSO"]
+        adr_ratios:
+          - effective_date: "2020-10-15"
+            public_by_date: "2020-09-29"
+            ratio: 4
+            provenance_ref: "MINISO annual 20-F covers (2023/2024/2025): 1 ADS = 4 ordinary shares"
+
+  - issuer_key: "CIK0001122411"
+    provenance_ref: "ASE Technology 20-F (SEC accn 0001193125-26-135585): 'ADSs, each representing two Common Shares'"
+    classes:
+      - economic_class_id: "ASE-ADS"
+        instrument_role: "ADR"
+        tickers: ["ASX"]
+        adr_ratios:
+          - effective_date: "2018-04-30"
+            public_by_date: "2018-02-26"
+            ratio: 2
+            provenance_ref: "ASE Technology annual 20-F covers: 1 ADS = 2 common shares"
+
+  - issuer_key: "CIK0000029646"
+    provenance_ref: "Tenaris 20-F/F-6: 'American Depositary Shares each representing two ordinary shares' (NYSE: TS)"
+    classes:
+      - economic_class_id: "TENARIS-ADS"
+        instrument_role: "ADR"
+        tickers: ["TS"]
+        adr_ratios:
+          - effective_date: "2002-12-01"
+            public_by_date: "2002-12-01"
+            ratio: 2
+            provenance_ref: "Tenaris deposit agreement/20-F: 1 ADS = 2 ordinary shares"
+
+  - issuer_key: "CIK0001838413"
+    provenance_ref: "Full Truck Alliance 20-F (SEC accn 0001193125-26-153778): 'ADSs, each representing 20 Class A ordinary shares'"
+    classes:
+      - economic_class_id: "FTA-ADS"
+        instrument_role: "ADR"
+        tickers: ["YMM"]
+        adr_ratios:
+          - effective_date: "2021-06-22"
+            public_by_date: "2021-06-01"
+            ratio: 20
+            provenance_ref: "Full Truck Alliance annual 20-F covers: 1 ADS = 20 Class A ordinary shares"
+
+  - issuer_key: "CIK0001510593"
+    provenance_ref: "Xunlei 20-F (SEC accn 0001104659-26-050304): 'ADSs, each representing five common shares'"
+    classes:
+      - economic_class_id: "XUNLEI-ADS"
+        instrument_role: "ADR"
+        tickers: ["XNET"]
+        adr_ratios:
+          - effective_date: "2020-01-01"
+            public_by_date: "2020-01-01"
+            ratio: 5
+            provenance_ref: "Xunlei annual 20-F covers (2023/2024/2025): 1 ADS = 5 common shares"
+
+  - issuer_key: "CIK0001110646"
+    provenance_ref: "NetEase 20-F + IR release 2020-11-19: ADS ratio changed 25:1 -> 5:1 effective 2020-10-01"
+    classes:
+      - economic_class_id: "NETEASE-ADS"
+        instrument_role: "ADR"
+        tickers: ["NTES"]
+        adr_ratios:
+          - effective_date: "2000-06-30"
+            public_by_date: "2000-06-15"
+            ratio: 25
+            provenance_ref: "NetEase 20-F (FY2020): ADS = 25 ordinary shares before ratio change"
+          - effective_date: "2020-10-01"
+            public_by_date: "2020-10-01"
+            ratio: 5
+            provenance_ref: "NetEase Q3-2020 results (ir.netease.com): 'Effective October 1, 2020 ... one ADS for every five ordinary shares'; dei:EntityListingDepositoryReceiptRatio tagged 25 @2020-09-30 / 5 @2020-10-01"
+
+  # ---- verified ADS with 1:1 ratios ----
+  - issuer_key: "CIK0001123799"
+    provenance_ref: "Infosys 20-F: 'American Depositary Shares each representing one equity share'"
+    classes:
+      - economic_class_id: "INFY-ADS"
+        instrument_role: "ADR"
+        tickers: ["INFY"]
+        adr_ratios:
+          - effective_date: "1999-03-11"
+            public_by_date: "1999-02-01"
+            ratio: 1
+            provenance_ref: "Infosys 20-F/ADS program: 1 ADS = 1 equity share"
+
+  - issuer_key: "CIK0001000184"
+    provenance_ref: "SAP 20-F: 'American Depositary Shares each representing one ordinary share'"
+    classes:
+      - economic_class_id: "SAP-ADS"
+        instrument_role: "ADR"
+        tickers: ["SAP"]
+        adr_ratios:
+          - effective_date: "1998-08-03"
+            public_by_date: "1998-07-01"
+            ratio: 1
+            provenance_ref: "SAP 20-F/ADS program: 1 ADS = 1 ordinary share"
+
+  - issuer_key: "CIK0000924613"
+    provenance_ref: "Nokia 20-F: 'American Depositary Shares each representing one share'"
+    classes:
+      - economic_class_id: "NOKIA-ADS"
+        instrument_role: "ADR"
+        tickers: ["NOK"]
+        adr_ratios:
+          - effective_date: "2000-01-01"
+            public_by_date: "2000-01-01"
+            ratio: 1
+            provenance_ref: "Nokia 20-F/ADS program: 1 ADS = 1 share"
+
+  - issuer_key: "CIK0000931669"
+    provenance_ref: "Rio Tinto plc 20-F: 'American Depositary Shares each representing one ordinary share'"
+    classes:
+      - economic_class_id: "RIO-ADS"
+        instrument_role: "ADR"
+        tickers: ["RIO"]
+        adr_ratios:
+          - effective_date: "2000-01-01"
+            public_by_date: "2000-01-01"
+            ratio: 1
+            provenance_ref: "Rio Tinto 20-F/ADS program: 1 ADS = 1 ordinary share"
+
+  - issuer_key: "CIK0001973239"
+    provenance_ref: "Arm Holdings F-1/20-F: 'American Depositary Shares each representing one ordinary share'"
+    classes:
+      - economic_class_id: "ARM-ADS"
+        instrument_role: "ADR"
+        tickers: ["ARM"]
+        adr_ratios:
+          - effective_date: "2023-09-14"
+            public_by_date: "2023-08-21"
+            ratio: 1
+            provenance_ref: "Arm Holdings F-1/20-F: 1 ADS = 1 ordinary share"
+
+# curated fact bindings (R8a): dimension-flattened share-fact ambiguity
+# resolution. Empty at initial curation — the measured conflict cells
+# (MATW, BRO, KHC, SHOO, RGTI, CUBI, ADUS) fail closed to
+# MISSING_DENOMINATOR pending per-fact class evidence.
+fact_bindings: []

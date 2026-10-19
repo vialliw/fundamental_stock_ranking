@@ -273,6 +273,43 @@ class MarketDataConfig(BaseModel):
         return v
 
 
+class ValuationConfig(BaseModel):
+    enabled: bool = True
+    price_source: str
+    issuer_classes_path: str
+    exchange_calendar: str = "XNYS"
+
+    @field_validator("price_source")
+    @classmethod
+    def _price_source(cls, v: str) -> str:
+        if not v or not v.strip():
+            raise ValueError("valuation.price_source must be non-empty")
+        return v
+
+    @field_validator("issuer_classes_path")
+    @classmethod
+    def _issuer_classes_path(cls, v: str) -> str:
+        if not v or not v.strip():
+            raise ValueError("valuation.issuer_classes_path must be non-empty")
+        return v
+
+    @field_validator("exchange_calendar")
+    @classmethod
+    def _calendar_resolvable(cls, v: str) -> str:
+        if not v or not v.strip():
+            raise ValueError("valuation.exchange_calendar must be non-empty")
+        try:
+            import exchange_calendars as xc
+
+            xc.get_calendar(v)
+        except Exception as exc:  # noqa: BLE001 - config gate must name the key
+            raise ValueError(
+                f"valuation.exchange_calendar {v!r} does not resolve to a "
+                f"working exchange calendar: {exc}"
+            ) from exc
+        return v
+
+
 class AppConfig(BaseModel):
     sec: SECConfig
     storage: StorageConfig
@@ -280,6 +317,7 @@ class AppConfig(BaseModel):
     ranking: RankingBaseConfig
     llm_pack: LLMPackConfig = Field(default_factory=LLMPackConfig)
     market_data: MarketDataConfig | None = None
+    valuation: ValuationConfig | None = None
 
 
 class UniverseConfig(BaseModel):
@@ -584,7 +622,24 @@ class ScreensConfig(BaseModel):
 class XBRLConceptConfig(BaseModel):
     concepts: list[str] = Field(..., min_length=1)
     fallback_keywords: list[str] = Field(default_factory=list)
+    normalization_mode: Literal["first_match", "dedicated_all_explicit"] = "first_match"
+
+    @model_validator(mode="after")
+    def _dedicated_mode_contract(self) -> "XBRLConceptConfig":
+        if self.normalization_mode == "dedicated_all_explicit" and self.fallback_keywords:
+            raise ValueError(
+                "normalization_mode='dedicated_all_explicit' requires "
+                "fallback_keywords to be empty"
+            )
+        return self
 
 
 class XBRLMapping(BaseModel):
     metrics: dict[str, XBRLConceptConfig]
+
+    def dedicated_metric_names(self) -> list[str]:
+        return [
+            name
+            for name, cfg in self.metrics.items()
+            if cfg.normalization_mode == "dedicated_all_explicit"
+        ]

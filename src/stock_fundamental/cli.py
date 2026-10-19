@@ -6,6 +6,7 @@ import sys
 from datetime import date, datetime
 from math import ceil
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 
@@ -77,6 +78,78 @@ def _cmd_ingest(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_dedicated_normalizers(db: Any, store: Any, companies: pd.DataFrame, xbrl: Any) -> int:
+    """R1: dispatch each dedicated-mode metric's normalizer exactly
+    once per invocation, after raw-fact loading."""
+    from .valuation.normalize import normalize_shares_outstanding
+
+    total = 0
+    for metric_name, cfg in xbrl.metrics.items():
+        if cfg.normalization_mode != "dedicated_all_explicit":
+            continue
+        if metric_name == "shares_outstanding":
+            total += normalize_shares_outstanding(db, store, companies, cfg)
+        else:
+            raise ValueError(
+                f"normalization_mode='dedicated_all_explicit' has no "
+                f"dedicated routine for metric {metric_name!r}"
+            )
+    return total
+
+
+def _valuation_merge(db: Any, results: pd.DataFrame, analysis_date: Any, app: Any, skip_valuation: bool) -> pd.DataFrame:
+    """R5: valuation payload merged immediately before store_ranking.
+    Skip mode performs no market_prices check and no fact/price queries;
+    it still emits explicit FALSE markers + NULL payload."""
+    from .valuation.engine import (
+        add_valuation,
+        coerce_for_storage,
+        compute_valuation,
+        skipped_valuation_frame,
+    )
+
+    enabled = (
+        not skip_valuation
+        and app.valuation is not None
+        and app.valuation.enabled
+    )
+    if not enabled:
+        return coerce_for_storage(
+            add_valuation(results, skipped_valuation_frame(results["ticker"]))
+        )
+
+    from .config.loader import DEFAULT_CONFIG_DIR
+    from .valuation.consumer import InvalidationConsumer
+    from .valuation.governance import GovernanceLoader, parse_issuer_classes_yaml
+
+    vcfg = app.valuation
+    map_path = Path(vcfg.issuer_classes_path)
+    if not map_path.is_absolute():
+        map_path = DEFAULT_CONFIG_DIR.parent / map_path
+    # atomic map-version activation for changed content (no-op when
+    # identical), then drain both invalidation channels before computing
+    GovernanceLoader(db).load(
+        parse_issuer_classes_yaml(map_path), provenance_ref=str(map_path)
+    )
+    max_lag = (
+        app.market_data.max_price_lag_days if app.market_data is not None else 7
+    )
+    InvalidationConsumer(
+        db,
+        vcfg.price_source,
+        max_price_lag_days=max_lag,
+        exchange_calendar=vcfg.exchange_calendar,
+    ).consume()
+    vdf = compute_valuation(
+        db,
+        analysis_date,
+        vcfg.price_source,
+        max_price_lag_days=max_lag,
+        exchange_calendar=vcfg.exchange_calendar,
+    )
+    return coerce_for_storage(add_valuation(results, vdf))
+
+
 def _cmd_normalize(args: argparse.Namespace) -> int:
     app = load_app_config()
     xbrl = load_xbrl_mapping()
@@ -97,6 +170,7 @@ def _cmd_normalize(args: argparse.Namespace) -> int:
         db.insert_normalized_facts(norm_rows)
         total_raw += len(raw_rows)
         total_norm += len(norm_rows)
+    total_norm += _run_dedicated_normalizers(db, store, companies, xbrl)
     db.close()
     print(f"Normalized {len(companies)} companies, {total_raw} raw facts, {total_norm} mapped facts")
     return 0
@@ -146,6 +220,9 @@ def _cmd_rank(args: argparse.Namespace) -> int:
     )
     results = add_momentum(results, historical_df, ranking_cfg, analysis_date)
     results = add_quadrant_columns(results, ranking_cfg)
+    results = _valuation_merge(
+        db, results, analysis_date, app, getattr(args, "skip_valuation", False)
+    )
     store_ranking(db, results, analysis_date)
 
     # 5. validate: duplicate securities and benchmarks must be resolved
@@ -386,6 +463,7 @@ def _cmd_pipeline(args: argparse.Namespace) -> int:
         norm_rows = [r for r in normalize_mapped_facts(cik, ticker, companyfacts, xbrl) if _within_lookback(r)]
         db.insert_raw_facts(raw_rows)
         db.insert_normalized_facts(norm_rows)
+    _run_dedicated_normalizers(db, store, companies, xbrl)
 
     # 2.5 P3.1 market-data stage — after universe/ingest (tickers known),
     # before metrics; isolated from SEC writes
@@ -441,6 +519,9 @@ def _cmd_pipeline(args: argparse.Namespace) -> int:
     )
     results = add_momentum(results, historical_df, ranking_cfg, analysis_date)
     results = add_quadrant_columns(results, ranking_cfg)
+    results = _valuation_merge(
+        db, results, analysis_date, app, getattr(args, "skip_valuation", False)
+    )
     store_ranking(db, results, analysis_date)
 
     # 4.5 validate: duplicate securities and classification must be resolved
@@ -649,6 +730,10 @@ def _cmd_historical(args: argparse.Namespace) -> int:
         results = score_universe(metrics, ranking_cfg, analysis_date)
         results = add_momentum(results, historical, ranking_cfg, analysis_date)
         results = add_quadrant_columns(results, ranking_cfg)
+        results = _valuation_merge(
+            db, results, analysis_date, app,
+            getattr(args, "skip_valuation", False),
+        )
         store_ranking(db, results, analysis_date)
         print(
             f"historical: momentum computed for {len(results)} tickers; "
@@ -675,6 +760,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     rank = sub.add_parser("rank", help="Calculate ranking")
     rank.add_argument("--date", type=str, default=None, help="Historical ranking as YYYY-MM-DD")
+    rank.add_argument("--skip-valuation", action="store_true", default=False,
+                      help="Skip the valuation stage; store explicit FALSE markers (P3.2)")
 
     export = sub.add_parser("export", help="Export ranking for a date")
     export.add_argument("--date", type=str, default=None, help="Export historical ranking as YYYY-MM-DD (default: latest)")
@@ -692,6 +779,7 @@ def build_parser() -> argparse.ArgumentParser:
     pipeline = sub.add_parser("pipeline", help="Run validate->ingest->normalize->metrics->rank->validate->export")
     pipeline.add_argument("--skip-ingest", action="store_true", default=False, help="Skip SEC ingest and use existing DB/cache")
     pipeline.add_argument("--skip-prices", action="store_true", default=False, help="Skip the market-data (P3.1) stage")
+    pipeline.add_argument("--skip-valuation", action="store_true", default=False, help="Skip the valuation stage; store explicit FALSE markers (P3.2)")
 
     ingest_bulk = sub.add_parser("ingest-bulk", help="Download and extract a bulk SEC financial statements ZIP")
     ingest_bulk.add_argument("--year", type=int, required=True)
@@ -705,6 +793,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=False,
         help="Also run the rank flow (momentum + quadrant) and store ranking_results (P1.2)",
     )
+    historical.add_argument("--skip-valuation", action="store_true", default=False,
+                            help="Skip the valuation stage; store explicit FALSE markers (P3.2)")
 
     prices = sub.add_parser("prices", help="Fetch market prices + reconstruct canonical closes (P3.1)")
     prices.add_argument("--start", type=str, default=None, help="Window start YYYY-MM-DD")

@@ -29,7 +29,17 @@ def load_app_config(path: Path | None = None) -> AppConfig:
     if path is None:
         path = Path(os.environ.get("STOCK_FUNDAMENTAL_CONFIG", DEFAULT_CONFIG_DIR / "config.yaml"))
     data = _load_yaml(path)
-    return AppConfig.model_validate(data)
+    app = AppConfig.model_validate(data)
+    if app.valuation is not None:
+        # the issuer map must exist, parse, and pass integrity checks at
+        # config load (R4); relative paths resolve against the repo root
+        from ..valuation.governance import parse_issuer_classes_yaml
+
+        p = Path(app.valuation.issuer_classes_path)
+        if not p.is_absolute():
+            p = DEFAULT_CONFIG_DIR.parent / p
+        parse_issuer_classes_yaml(p)
+    return app
 
 
 def load_universe_config(path: Path | None = None) -> UniverseConfig:

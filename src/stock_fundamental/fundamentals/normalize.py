@@ -183,6 +183,10 @@ def normalize_mapped_facts(
     facts_root = companyfacts.get("facts", {})
 
     for metric_name, concept_cfg in xbrl_mapping.metrics.items():
+        if concept_cfg.normalization_mode != "first_match":
+            # Dedicated-mode metrics are emitted only by their own
+            # normalization routine (P3.2 R1 dispatch contract).
+            continue
         selected = False
 
         # 1. Try the explicit concept list in order
