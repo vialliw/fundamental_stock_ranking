@@ -31,6 +31,7 @@ from .ttm import (
     ValuationComputationError,
     ValuationInputError,
     build_canonical_quarters,
+    issuer_fye_dates,
     ttm_window,
 )
 
@@ -142,6 +143,8 @@ def _isna(v: Any) -> bool:
 def _d(v: Any) -> date | None:
     if _isna(v):
         return None
+    if isinstance(v, datetime):
+        return v.date()  # pandas Timestamp and datetime both carry time
     if isinstance(v, date):
         return v
     try:
@@ -822,8 +825,14 @@ def compute_valuation(
         denominators: dict[str, float | None] = {}
         den_reasons: dict[str, str] = {}
         if price_ok:
+            issuer_fyes = issuer_fye_dates(
+                [f for lst in flow_facts.values() for f in lst] + eps_facts
+            )
+
             def _simple_ttm(metric: str) -> tuple[float | None, list | None, Any]:
-                qs = build_canonical_quarters(metric, flow_facts.get(metric, []))
+                qs = build_canonical_quarters(
+                    metric, flow_facts.get(metric, []), fyes=issuer_fyes
+                )
                 window = ttm_window(qs)
                 if window is None:
                     return None, None, qs
@@ -855,8 +864,8 @@ def compute_valuation(
                 (("operating_income", "depreciation_amortization"), "ebitda_ttm"),
                 (("operating_cash_flow", "capital_expenditure"), "fcf_ttm"),
             ):
-                qa = build_canonical_quarters(pair[0], flow_facts.get(pair[0], []))
-                qb = build_canonical_quarters(pair[1], flow_facts.get(pair[1], []))
+                qa = build_canonical_quarters(pair[0], flow_facts.get(pair[0], []), fyes=issuer_fyes)
+                qb = build_canonical_quarters(pair[1], flow_facts.get(pair[1], []), fyes=issuer_fyes)
                 wa, wb = ttm_window(qa), ttm_window(qb)
                 comp_prov: dict[str, Any] = {}
                 if wa is not None:
@@ -897,7 +906,7 @@ def compute_valuation(
                     }
 
             # EPS current/prior for PEG
-            eps_q = build_canonical_quarters("diluted_eps", eps_facts)
+            eps_q = build_canonical_quarters("diluted_eps", eps_facts, fyes=issuer_fyes)
             eps_window = ttm_window(eps_q)
             eps_cur = eps_prior = None
             if eps_window is not None:
@@ -1056,8 +1065,8 @@ def compute_valuation(
         rec["ticker"] = ticker
         rows.append(rec)
 
-    df = pd.DataFrame(rows)
-    return df[["ticker"] + list(PAYLOAD_COLUMNS)]
+    df = pd.DataFrame(rows, columns=["ticker"] + list(PAYLOAD_COLUMNS))
+    return df
 
 
 # ---------------------------------------------------------------- merge
@@ -1110,7 +1119,7 @@ def skipped_valuation_frame(tickers: Iterable[str]) -> pd.DataFrame:
         rec["valuation_evaluated"] = False
         rec["ticker"] = t
         rows.append(rec)
-    return pd.DataFrame(rows)[["ticker"] + list(PAYLOAD_COLUMNS)]
+    return pd.DataFrame(rows, columns=["ticker"] + list(PAYLOAD_COLUMNS))
 
 
 # payload dtypes for durable storage: pandas NaN must persist as SQL

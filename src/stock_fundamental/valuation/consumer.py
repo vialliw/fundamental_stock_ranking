@@ -533,15 +533,13 @@ class InvalidationConsumer:
                         "map_version": ev["map_version"],
                     }
                 )
-                ack_id = hashlib.sha256(
-                    canonical_json([ev["event_id"], CONSUMER_NAME]).encode()
-                ).hexdigest()
                 con.execute(
-                    "INSERT INTO valuation_dependency_acks (ack_id, "
-                    "event_id, consumer, consumed_scope, acknowledged_at) "
-                    "VALUES (?,?,?,?,?)",
-                    [ack_id, ev["event_id"], CONSUMER_NAME, consumed_scope,
-                     datetime.now(timezone.utc).replace(tzinfo=None)],
+                    "INSERT INTO valuation_dependency_acks (event_id, "
+                    "consumer, consumed_at, consumed_scope) "
+                    "VALUES (?,?,?,?)",
+                    [ev["event_id"], CONSUMER_NAME,
+                     datetime.now(timezone.utc).replace(tzinfo=None),
+                     consumed_scope],
                 )
                 con.execute("COMMIT")
             except Exception:

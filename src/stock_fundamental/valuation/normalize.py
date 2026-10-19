@@ -131,3 +131,51 @@ def normalize_shares_outstanding(
             rows = [r for r in rows if keep_row(r)]
         all_rows.extend(rows)
     return persist_shares_outstanding(db, all_rows)
+
+
+def collect_shares_outstanding_rows_db(
+    db: Any,
+    concept_cfg: XBRLConceptConfig,
+    metric_name: str = SHARES_METRIC_NAME,
+) -> list[dict[str, Any]]:
+    """Collect every raw_facts row for ALL configured concepts (the
+    canonical raw store — identical facts to the companyfacts source,
+    available regardless of companyfacts_mode)."""
+    frames = []
+    for candidate in concept_cfg.concepts:
+        taxonomy, concept = _split_concept(candidate)
+        df = db.query_df(
+            "SELECT cik, ticker, taxonomy, concept, unit, value, "
+            "start_date, end_date, instant_date, fy, fp, form, filed, "
+            "frame, accn FROM raw_facts WHERE taxonomy = ? AND concept = ?",
+            [taxonomy, concept],
+        )
+        if df.empty:
+            continue
+        df = df.assign(
+            metric_name=metric_name,
+            concept=f"{taxonomy}:{concept}",
+        )
+        frames.append(df)
+    if not frames:
+        return []
+    rows = pd.concat(frames, ignore_index=True).to_dict("records")
+    seen: set[tuple] = set()
+    deduped: list[dict[str, Any]] = []
+    for r in rows:
+        key = tuple(r.get(k) for k in _IDENTITY_COLS)
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(r)
+    return deduped
+
+
+def normalize_shares_outstanding_db(
+    db: Any,
+    concept_cfg: XBRLConceptConfig,
+) -> int:
+    """raw_facts-sourced dedicated normalization (production path —
+    runs after insert_raw_facts, under any companyfacts_mode)."""
+    rows = collect_shares_outstanding_rows_db(db, concept_cfg)
+    return persist_shares_outstanding(db, rows)

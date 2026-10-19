@@ -80,15 +80,16 @@ def _cmd_ingest(args: argparse.Namespace) -> int:
 
 def _run_dedicated_normalizers(db: Any, store: Any, companies: pd.DataFrame, xbrl: Any) -> int:
     """R1: dispatch each dedicated-mode metric's normalizer exactly
-    once per invocation, after raw-fact loading."""
-    from .valuation.normalize import normalize_shares_outstanding
+    once per invocation, after raw-fact loading (raw_facts is the
+    canonical source — works under any companyfacts_mode)."""
+    from .valuation.normalize import normalize_shares_outstanding_db
 
     total = 0
     for metric_name, cfg in xbrl.metrics.items():
         if cfg.normalization_mode != "dedicated_all_explicit":
             continue
         if metric_name == "shares_outstanding":
-            total += normalize_shares_outstanding(db, store, companies, cfg)
+            total += normalize_shares_outstanding_db(db, cfg)
         else:
             raise ValueError(
                 f"normalization_mode='dedicated_all_explicit' has no "
