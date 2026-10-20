@@ -1177,6 +1177,20 @@ class TestMerge:
         merged = add_valuation(ranking, val)
         assert len(merged) == 1
 
+    def test_scattered_index_preserved(self):
+        # upstream scoring sorts by score but keeps the metrics index —
+        # merge must preserve values positionally and restore the index
+        ranking = pd.DataFrame(
+            {"ticker": ["AAA", "BBB", "CCC"], "cik": ["1", "2", "3"],
+             "score": [3.0, 1.0, 2.0]},
+            index=[1115, 602, 42],
+        )
+        val = skipped_valuation_frame(ranking["ticker"])
+        merged = add_valuation(ranking, val)
+        assert merged.index.tolist() == [1115, 602, 42]
+        assert merged["cik"].tolist() == ["1", "2", "3"]
+        assert merged["score"].tolist() == [3.0, 1.0, 2.0]
+
 
 # ------------------------------------------------------------- skip mode
 

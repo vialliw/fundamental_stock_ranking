@@ -1105,7 +1105,12 @@ def add_valuation(ranking_df: pd.DataFrame, valuation_df: pd.DataFrame) -> pd.Da
         valuation_df, on="ticker", how="left", validate="one_to_one", sort=False
     )
     for col in ranking_df.columns:
-        if not merged[col].equals(preserved[col]):
+        # merge resets to a RangeIndex; the contract is value-order
+        # preservation, so compare values positionally (a scattered
+        # upstream index is restored verbatim below)
+        a = preserved[col].reset_index(drop=True)
+        b = merged[col].reset_index(drop=True)
+        if not b.equals(a):
             raise ValueError(f"merge mutated existing column {col!r}")
     merged.index = ranking_df.index
     return merged
