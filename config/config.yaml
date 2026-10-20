@@ -77,4 +77,5 @@ valuation:
   enabled: true
   price_source: "yfinance"
   issuer_classes_path: "config/issuer_classes.yaml"
+  fact_adjudications_path: "config/fact_adjudications.yaml"
   exchange_calendar: "XNYS"

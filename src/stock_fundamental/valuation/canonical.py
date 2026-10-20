@@ -91,20 +91,40 @@ def _na_to_none(value: Any) -> Any:
     return value
 
 
+_FACT_DATE_FIELDS = frozenset(
+    {"filed", "start_date", "end_date", "instant_date"}
+)
+
+
 def fact_identity(fact: dict[str, Any]) -> dict[str, Any]:
     """Canonical identity dict over the frozen field order. taxonomy is
     derived from a prefixed concept ("dei:X") when not supplied so the
     hash is stable between raw and normalized fact shapes."""
+    import pandas as _pd
+
     out = {k: _na_to_none(fact.get(k)) for k in FACT_IDENTITY_FIELDS}
     if out["taxonomy"] is None:
         concept = out.get("concept")
         if isinstance(concept, str) and ":" in concept:
             out["taxonomy"] = concept.split(":", 1)[0]
-    # numeric value canonically integral-normalized (100.0 == 100 across
-    # pandas/SQL round-trips)
-    v = out.get("value")
-    if isinstance(v, float) and v.is_integer():
-        out["value"] = int(v)
+    # date fields canonically plain-date (Timestamp/datetime/str all
+    # collapse to YYYY-MM-DD)
+    for k in _FACT_DATE_FIELDS:
+        v = out.get(k)
+        if v is None:
+            continue
+        if isinstance(v, datetime):
+            out[k] = v.date()
+        elif not isinstance(v, date):
+            try:
+                out[k] = _pd.to_datetime(v).date()
+            except Exception:
+                pass
+    # numerics canonically integral-normalized (100.0 == 100, 2025.0 ==
+    # 2025 across pandas/SQL round-trips)
+    for k, v in out.items():
+        if isinstance(v, float) and v.is_integer():
+            out[k] = int(v)
     return out
 
 

@@ -277,6 +277,7 @@ class ValuationConfig(BaseModel):
     enabled: bool = True
     price_source: str
     issuer_classes_path: str
+    fact_adjudications_path: str = "config/fact_adjudications.yaml"
     exchange_calendar: str = "XNYS"
 
     @field_validator("price_source")

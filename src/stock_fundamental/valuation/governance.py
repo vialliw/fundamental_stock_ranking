@@ -37,11 +37,42 @@ DIFF_SCHEME = "governance-diff-v1"
 EVENT_ISSUER_CLASS_MAP_CHANGE = "ISSUER_CLASS_MAP_CHANGE"
 EVENT_FACT_BINDING_CHANGE = "FACT_BINDING_CHANGE"
 EVENT_ADR_RATIO_CHANGE = "ADR_RATIO_CHANGE"
+EVENT_FACT_ADJUDICATION_CHANGE = "FACT_ADJUDICATION_CHANGE"
 EVENT_TYPES = frozenset(
-    {EVENT_ISSUER_CLASS_MAP_CHANGE, EVENT_FACT_BINDING_CHANGE, EVENT_ADR_RATIO_CHANGE}
+    {
+        EVENT_ISSUER_CLASS_MAP_CHANGE,
+        EVENT_FACT_BINDING_CHANGE,
+        EVENT_ADR_RATIO_CHANGE,
+        EVENT_FACT_ADJUDICATION_CHANGE,
+    }
 )
 
 VALID_ROLES = frozenset({"ORDINARY", "ADR"})
+
+# fact_adjudications controlled vocabulary (frozen at review):
+# EXCLUDE — documentary evidence that the fact is superseded, wrong-
+# scoped, or otherwise not a valid valuation constituent; "disagrees
+# with another value" is never a reason.
+# ROLE_OVERRIDE — keep the fact for audit but remove it from the
+# ordinary four-quarter grid; source fy/fp/end_date identity is never
+# rewritten — the canonical role is stored separately.
+ADJ_ACTION_EXCLUDE = "EXCLUDE"
+ADJ_ACTION_ROLE_OVERRIDE = "ROLE_OVERRIDE"
+ADJ_ACTIONS = frozenset({ADJ_ACTION_EXCLUDE, ADJ_ACTION_ROLE_OVERRIDE})
+ADJ_ROLE_OVERRIDES = frozenset({"TRANSITION", "CARVEOUT"})
+ADJ_REASON_CODES = {
+    ADJ_ACTION_EXCLUDE: frozenset(
+        {
+            "SUPERSEDED_BY_AMENDMENT",
+            "WRONG_ENTITY_SCOPE",
+            "NON_COMPARABLE_PERIOD",
+            "INVALID_VALUATION_CONSTITUENT",
+        }
+    ),
+    ADJ_ACTION_ROLE_OVERRIDE: frozenset(
+        {"TRANSITION_STUB", "CARVEOUT_SCOPE", "PREDECESSOR_PERIOD"}
+    ),
+}
 
 
 class GovernanceError(ValueError):
@@ -78,6 +109,19 @@ class BindingEntry:
     economic_class_id: str
     fact_identity_hash: str
     fact: dict[str, Any]
+    provenance_ref: str
+
+
+@dataclass
+class AdjudicationEntry:
+    fact: dict[str, Any]
+    fact_identity_hash: str
+    revision_seq: int
+    action: str
+    role_override: str | None
+    reason_code: str
+    public_at: datetime | None
+    public_by_date: date
     provenance_ref: str
 
 
@@ -217,6 +261,82 @@ def parse_issuer_classes_yaml(path: Any) -> MapContent:
     return content
 
 
+def parse_fact_adjudications_yaml(path: Any) -> list[AdjudicationEntry]:
+    """Parse + validate the curated adjudication file. The file is
+    optional curation — a missing path yields no adjudications."""
+    import pathlib
+
+    path = pathlib.Path(path)
+    if not path.exists():
+        return []
+    try:
+        doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except Exception as exc:
+        raise GovernanceError(
+            f"fact_adjudications_path {path} does not parse: {exc}"
+        ) from exc
+    entries: list[AdjudicationEntry] = []
+    for i, a in enumerate(doc.get("adjudications") or []):
+        ctx = f"adjudications[{i}]"
+        fact = dict(a.get("fact") or {})
+        action = str(a.get("action") or "").strip()
+        role = a.get("role_override")
+        role = str(role).strip() if role is not None else None
+        reason = str(a.get("reason_code") or "").strip()
+        ref = str(a.get("provenance_ref") or "").strip()
+        if not fact or not ref:
+            raise GovernanceError(
+                f"{ctx}: requires fact + provenance_ref (documentary "
+                "evidence is mandatory)"
+            )
+        if action not in ADJ_ACTIONS:
+            raise GovernanceError(
+                f"{ctx}: action must be one of {sorted(ADJ_ACTIONS)}"
+            )
+        if reason not in ADJ_REASON_CODES.get(action, frozenset()):
+            raise GovernanceError(
+                f"{ctx}: reason_code {reason!r} not in "
+                f"{sorted(ADJ_REASON_CODES[action])} for {action} — "
+                "'disagrees with another value' is never a reason"
+            )
+        if action == ADJ_ACTION_ROLE_OVERRIDE:
+            if role not in ADJ_ROLE_OVERRIDES:
+                raise GovernanceError(
+                    f"{ctx}: role_override required and must be in "
+                    f"{sorted(ADJ_ROLE_OVERRIDES)}"
+                )
+        elif role is not None:
+            raise GovernanceError(
+                f"{ctx}: role_override only allowed with ROLE_OVERRIDE"
+            )
+        try:
+            seq = int(a.get("revision_seq"))
+        except Exception as exc:
+            raise GovernanceError(f"{ctx}: revision_seq required") from exc
+        if seq < 1:
+            raise GovernanceError(f"{ctx}: revision_seq must be >= 1")
+        entries.append(
+            AdjudicationEntry(
+                fact=fact,
+                fact_identity_hash=fact_identity_hash(fact),
+                revision_seq=seq,
+                action=action,
+                role_override=role,
+                reason_code=reason,
+                public_at=(
+                    datetime.fromisoformat(str(a["public_at"]))
+                    if a.get("public_at") is not None
+                    else None
+                ),
+                public_by_date=_parse_date(
+                    a.get("public_by_date"), f"{ctx} public_by_date"
+                ),
+                provenance_ref=ref,
+            )
+        )
+    return entries
+
+
 # ------------------------------------------------------- row identifiers
 
 
@@ -241,6 +361,12 @@ def ratio_row_id(entry: dict[str, Any]) -> list[Any]:
         entry["revision_seq"],
         entry["map_version"],
     ]
+
+
+def adjudication_row_id(entry: dict[str, Any]) -> list[Any]:
+    """Complete row identifier — outside the snapshot domain, so
+    2 members (never projected into snapshot-diff equality)."""
+    return [entry["fact_identity_hash"], entry["revision_seq"]]
 
 
 def _manifest_hash(classes: list[dict], bindings: list[dict]) -> str:
@@ -621,6 +747,151 @@ class GovernanceLoader:
             "ratios_new": len(ratio_rows),
         }
 
+    def load_adjudications(
+        self, entries: list[AdjudicationEntry], provenance_ref: str
+    ) -> dict[str, Any]:
+        """Append-only adjudication load (outside the snapshot domain):
+        new (fact_identity_hash, revision_seq) rows + one
+        FACT_ADJUDICATION_CHANGE event per new row in ONE transaction.
+        Corrections must carry a revision_seq above the stored maximum
+        for the fact; existing keys are reaffirmations and skip."""
+        if not entries:
+            return {"changed": False, "inserted": 0}
+        existing = self.db.query_df(
+            "SELECT fact_identity_hash, MAX(revision_seq) AS max_seq "
+            "FROM fact_adjudications GROUP BY fact_identity_hash"
+        ).to_dict("records")
+        max_seq = {
+            r["fact_identity_hash"]: int(r["max_seq"]) for r in existing
+        }
+        existing_keys = {
+            (r["fact_identity_hash"], int(r["revision_seq"]))
+            for r in self.db.query_df(
+                "SELECT fact_identity_hash, revision_seq FROM "
+                "fact_adjudications"
+            ).to_dict("records")
+        }
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        new_rows: list[dict[str, Any]] = []
+        for e in entries:
+            key = (e.fact_identity_hash, e.revision_seq)
+            if key in existing_keys:
+                continue
+            if e.revision_seq <= max_seq.get(e.fact_identity_hash, 0):
+                raise GovernanceError(
+                    f"adjudication for {e.fact_identity_hash[:12]}…: "
+                    f"revision_seq {e.revision_seq} does not exceed "
+                    f"stored max {max_seq[e.fact_identity_hash]} — "
+                    "corrections append higher revisions, never rewrite"
+                )
+            new_rows.append(
+                {
+                    "fact_identity_hash": e.fact_identity_hash,
+                    "revision_seq": e.revision_seq,
+                    "action": e.action,
+                    "role_override": e.role_override,
+                    "reason_code": e.reason_code,
+                    **{
+                        k: e.fact.get(k)
+                        for k in (
+                            "cik", "ticker", "taxonomy", "concept", "accn",
+                            "filed", "form", "fy", "fp", "frame",
+                            "start_date", "end_date", "instant_date",
+                            "unit", "value",
+                        )
+                    },
+                    "public_at": e.public_at,
+                    "public_by_date": e.public_by_date,
+                    "provenance_ref": e.provenance_ref,
+                }
+            )
+        if not new_rows:
+            return {"changed": False, "inserted": 0}
+        version = self.current_version()
+        events = []
+        for r in new_rows:
+            scope = {
+                "tickers": [str(r["ticker"])] if r.get("ticker") else [],
+                "analysis_date_start": None,
+                "analysis_date_end": None,
+                "covers": [canonical_json(adjudication_row_id(r))],
+                "removes": [],
+            }
+            event_id = hashlib.sha256(
+                canonical_json(
+                    [
+                        EVENT_FACT_ADJUDICATION_CHANGE,
+                        str(r["ticker"]),
+                        version,
+                        scope,
+                    ]
+                ).encode()
+            ).hexdigest()
+            events.append(
+                {
+                    "event_id": event_id,
+                    "event_type": EVENT_FACT_ADJUDICATION_CHANGE,
+                    "issuer_key": str(r["ticker"]),
+                    "map_version": version,
+                    "affected_scope": canonical_json(scope),
+                    "emitted_at": now,
+                    "provenance_ref": provenance_ref,
+                }
+            )
+        legal = {canonical_json(adjudication_row_id(r)) for r in new_rows}
+        prior_covers: set[str] = set()
+        for ev in self.db.query_df(
+            "SELECT affected_scope FROM valuation_dependency_events"
+        ).to_dict("records"):
+            prior_covers.update(
+                parse_canonical_json(ev["affected_scope"]).get("covers")
+                or []
+            )
+        for ev in events:
+            for cid in parse_canonical_json(ev["affected_scope"])["covers"]:
+                if cid not in legal:
+                    raise GovernanceError(
+                        f"dangling adjudication covers id {cid!r}"
+                    )
+                if cid in prior_covers:
+                    raise GovernanceError(
+                        f"duplicate covers identifier {cid!r}"
+                    )
+        con = self.db._con
+        con.execute("BEGIN TRANSACTION")
+        try:
+            for r in new_rows:
+                con.execute(
+                    "INSERT INTO fact_adjudications (fact_identity_hash, "
+                    "revision_seq, action, role_override, reason_code, "
+                    "cik, ticker, taxonomy, concept, accn, filed, form, "
+                    "fy, fp, frame, start_date, end_date, instant_date, "
+                    "unit, value, public_at, public_by_date, "
+                    "provenance_ref) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    [r["fact_identity_hash"], r["revision_seq"], r["action"],
+                     r["role_override"], r["reason_code"], r["cik"],
+                     r["ticker"], r["taxonomy"], r["concept"], r["accn"],
+                     r["filed"], r["form"], r["fy"], r["fp"], r["frame"],
+                     r["start_date"], r["end_date"], r["instant_date"],
+                     r["unit"], r["value"], r["public_at"],
+                     r["public_by_date"], r["provenance_ref"]],
+                )
+            for ev in events:
+                con.execute(
+                    "INSERT INTO valuation_dependency_events (event_id, "
+                    "event_type, issuer_key, map_version, affected_scope, "
+                    "emitted_at, provenance_ref) VALUES (?,?,?,?,?,?,?)",
+                    [ev["event_id"], ev["event_type"], ev["issuer_key"],
+                     ev["map_version"], ev["affected_scope"], ev["emitted_at"],
+                     ev["provenance_ref"]],
+                )
+            con.execute("COMMIT")
+        except Exception:
+            con.execute("ROLLBACK")
+            raise
+        return {"changed": True, "inserted": len(new_rows)}
+
     def _validate_events(
         self,
         events: list[dict[str, Any]],
@@ -993,3 +1264,60 @@ def select_adr_ratio(
     best_rev = max(int(r["revision_seq"]) for r in tier)
     tier = [r for r in tier if int(r["revision_seq"]) == best_rev]
     return max(tier, key=lambda r: int(r["map_version"]))
+
+
+def all_adjudications(db: Any) -> dict[str, list[dict[str, Any]]]:
+    """fact_identity_hash -> adjudication rows (all revisions)."""
+    df = db.query_df(
+        "SELECT * FROM fact_adjudications ORDER BY fact_identity_hash, "
+        "revision_seq"
+    )
+    out: dict[str, list[dict[str, Any]]] = {}
+    for r in df.to_dict("records"):
+        out.setdefault(r["fact_identity_hash"], []).append(r)
+    return out
+
+
+def applicable_adjudication(
+    rows: list[dict[str, Any]] | None,
+    price_asof_date: date,
+    session_close: datetime | None,
+) -> dict[str, Any] | None:
+    """PIT adjudication selection: the highest revision_seq whose
+    publicity evidence precedes the session close — public_at <=
+    session_close when timestamp evidence exists, else strict
+    public_by_date < price_asof_date. A later decision never rewrites
+    earlier history."""
+    if not rows:
+        return None
+    candidates = []
+    for r in rows:
+        public_at = r.get("public_at")
+        pbd = r.get("public_by_date")
+        if pbd is not None and not (type(pbd) is date):
+            pbd = pd.to_datetime(pbd).date()
+        if public_at is not None and not pd.isna(public_at):
+            if session_close is None:
+                continue
+            try:
+                pa = pd.to_datetime(public_at)
+                if pa.tzinfo is None:
+                    pa = pa.tz_localize("UTC")
+                else:
+                    pa = pa.tz_convert("UTC")
+                sc = session_close
+                if sc.tzinfo is None:
+                    sc = sc.replace(tzinfo=timezone.utc)
+                if pa.to_pydatetime() > sc:
+                    continue
+            except Exception:
+                continue
+        elif pbd is not None:
+            if not (pbd < price_asof_date):
+                continue
+        else:
+            continue
+        candidates.append(r)
+    if not candidates:
+        return None
+    return max(candidates, key=lambda r: int(r["revision_seq"]))

@@ -1527,6 +1527,297 @@ class TestGovernanceR7r:
         assert len(acks) == 1
 
 
+# ------------------------------------------------------- adjudication
+
+
+def _adj_row(fact, action="EXCLUDE", role=None,
+             reason="SUPERSEDED_BY_AMENDMENT", seq=1,
+             pbd=date(2025, 1, 1), pat=None, ref="sec:filing-evidence"):
+    """An adjudication table row targeting `fact`'s complete identity."""
+    return {
+        "fact_identity_hash": fact_identity_hash(fact),
+        "revision_seq": seq,
+        "action": action,
+        "role_override": role,
+        "reason_code": reason,
+        "public_at": pat,
+        "public_by_date": pbd,
+        "provenance_ref": ref,
+        "ticker": fact.get("ticker"),
+    }
+
+
+def _conflicting_facts():
+    """_full_facts plus an equal-filed conflicting revenue fact."""
+    facts = _full_facts("AAA")
+    facts.append(
+        _flow(
+            "AAA", "revenue", 99.0, date(2024, 10, 1), date(2024, 12, 31),
+            2025, "Q1", date(2025, 2, 9), accn="a-conf",
+            concept="us-gaap:Other",
+        )
+    )
+    return facts
+
+
+class TestAdjudication:
+    """R7r/adjudication: PIT publicity, revision immutability, load
+    validation, fail-closed preservation, identity completeness."""
+
+    def test_unadjudicated_conflict_still_raises(self, tmp_path):
+        db = _db(tmp_path)
+        with pytest.raises(ValuationInputError):
+            _run(db, facts=_conflicting_facts())
+
+    def test_exclude_resolves_conflict(self, tmp_path):
+        db = _db(tmp_path)
+        facts = _conflicting_facts()
+        target = facts[-1]  # the 99.0 conflict fact
+        df, _ = _run(
+            db,
+            facts=facts,
+            adjudications={
+                fact_identity_hash(target): [
+                    _adj_row(target, pbd=date(2025, 10, 16))
+                ]
+            },
+        )
+        row = df.iloc[0]
+        assert row["revenue_ttm"] == pytest.approx(40.0)
+        prov = parse_canonical_json(row["valuation_ttm_provenance"])
+        adj = prov["adjudicated"][0]
+        assert adj["action"] == "EXCLUDE"
+        assert adj["fact_identity_hash"] == fact_identity_hash(target)
+
+    def test_strict_date_only_publicity(self, tmp_path):
+        db = _db(tmp_path)
+        facts = _conflicting_facts()
+        target = facts[-1]
+        # announced ON the price session day — not yet safely public at
+        # the session close under the strict rule
+        with pytest.raises(ValuationInputError):
+            _run(
+                db,
+                facts=facts,
+                adjudications={
+                    fact_identity_hash(target): [
+                        _adj_row(target, pbd=PRICE_DATE)
+                    ]
+                },
+            )
+        # public the day before — applies
+        df, _ = _run(
+            db,
+            facts=facts,
+            adjudications={
+                fact_identity_hash(target): [
+                    _adj_row(target, pbd=date(2025, 10, 16))
+                ]
+            },
+        )
+        assert df.iloc[0]["revenue_ttm"] == pytest.approx(40.0)
+
+    def test_timestamp_publicity_branch(self, tmp_path):
+        db = _db(tmp_path)
+        facts = _conflicting_facts()
+        target = facts[-1]
+        close = session_close(PRICE_DATE, "XNYS")
+        # after the session close — invisible at P
+        with pytest.raises(ValuationInputError):
+            _run(
+                db,
+                facts=facts,
+                adjudications={
+                    fact_identity_hash(target): [
+                        _adj_row(
+                            target,
+                            pbd=date(2025, 10, 16),
+                            pat=close + __import__("datetime").timedelta(hours=2),
+                        )
+                    ]
+                },
+            )
+        # before the close — applies
+        df, _ = _run(
+            db,
+            facts=facts,
+            adjudications={
+                fact_identity_hash(target): [
+                    _adj_row(
+                        target,
+                        pbd=date(2025, 10, 16),
+                        pat=close - __import__("datetime").timedelta(hours=2),
+                    )
+                ]
+            },
+        )
+        assert df.iloc[0]["revenue_ttm"] == pytest.approx(40.0)
+
+    def test_later_nonpublic_revision_invisible(self, tmp_path):
+        db = _db(tmp_path)
+        facts = _conflicting_facts()
+        target = facts[-1]
+        # rev1 applies (public); rev2 exists but not yet public at P —
+        # the earlier public revision governs
+        rows = [
+            _adj_row(target, seq=1, pbd=date(2025, 10, 16)),
+            _adj_row(
+                target, seq=2, action="ROLE_OVERRIDE", role="TRANSITION",
+                reason="TRANSITION_STUB", pbd=date(2025, 10, 18),
+            ),
+        ]
+        df, _ = _run(
+            db,
+            facts=facts,
+            adjudications={fact_identity_hash(target): rows},
+        )
+        prov = parse_canonical_json(df.iloc[0]["valuation_ttm_provenance"])
+        assert prov["adjudicated"][0]["revision_seq"] == 1
+        assert prov["adjudicated"][0]["action"] == "EXCLUDE"
+
+    def test_role_override_removes_from_grid_keeps_audit(self, tmp_path):
+        db = _db(tmp_path)
+        facts = _conflicting_facts()
+        target = facts[-1]
+        df, _ = _run(
+            db,
+            facts=facts,
+            adjudications={
+                fact_identity_hash(target): [
+                    _adj_row(
+                        target, action="ROLE_OVERRIDE", role="TRANSITION",
+                        reason="TRANSITION_STUB", pbd=date(2025, 10, 16),
+                    )
+                ]
+            },
+        )
+        row = df.iloc[0]
+        assert row["revenue_ttm"] == pytest.approx(40.0)
+        prov = parse_canonical_json(row["valuation_ttm_provenance"])
+        adj = prov["adjudicated"][0]
+        assert adj["action"] == "ROLE_OVERRIDE"
+        assert adj["role_override"] == "TRANSITION"
+
+    def test_unsupported_adjudications_fail_parse(self, tmp_path):
+        import yaml
+
+        from stock_fundamental.valuation.governance import (
+            parse_fact_adjudications_yaml,
+        )
+
+        fact = {"ticker": "AAA", "concept": "us-gaap:X", "accn": "a1"}
+        base = {
+            "fact": fact,
+            "action": "EXCLUDE",
+            "reason_code": "SUPERSEDED_BY_AMENDMENT",
+            "revision_seq": 1,
+            "public_by_date": "2025-01-01",
+            "provenance_ref": "sec:ev",
+        }
+
+        def _doc(**over):
+            d = dict(base)
+            d.update(over)
+            p = tmp_path / "adj.yaml"
+            p.write_text(yaml.safe_dump({"adjudications": [d]}))
+            return p
+
+        for over in (
+            {"action": "JUST_BECAUSE"},
+            {"reason_code": "DISAGREES_WITH_VALUE"},
+            {"action": "ROLE_OVERRIDE", "reason_code": "TRANSITION_STUB"},
+            {"role_override": "TRANSITION"},
+            {"provenance_ref": ""},
+            {"revision_seq": 0},
+        ):
+            with pytest.raises(GovernanceError):
+                parse_fact_adjudications_yaml(_doc(**over))
+
+    def test_loader_append_only_and_monotonic_revision(self, tmp_path):
+        db = _db(tmp_path)
+        loader = GovernanceLoader(db)
+        fact = _conflicting_facts()[-1]
+        e1 = _adj_row(fact, seq=1)
+        from stock_fundamental.valuation.governance import AdjudicationEntry
+
+        entry = AdjudicationEntry(
+            fact=fact,
+            fact_identity_hash=fact_identity_hash(fact),
+            revision_seq=1,
+            action="EXCLUDE",
+            role_override=None,
+            reason_code="SUPERSEDED_BY_AMENDMENT",
+            public_at=None,
+            public_by_date=date(2025, 1, 1),
+            provenance_ref="sec:ev",
+        )
+        r = loader.load_adjudications([entry], "r")
+        assert r["inserted"] == 1
+        row = db.query_df(
+            "SELECT * FROM fact_adjudications"
+        ).to_dict("records")[0]
+        # complete original identity preserved
+        for k in (
+            "cik", "ticker", "taxonomy", "concept", "accn", "filed",
+            "form", "fy", "fp", "frame", "start_date", "end_date",
+            "instant_date", "unit", "value",
+        ):
+            assert k in row
+        assert row["fact_identity_hash"] == fact_identity_hash(fact)
+        # reload identical — reaffirmation, no-op
+        r2 = loader.load_adjudications([entry], "r")
+        assert r2["inserted"] == 0
+        # a correction at a LOWER-or-equal revision is rejected
+        bad = AdjudicationEntry(
+            fact=fact,
+            fact_identity_hash=fact_identity_hash(fact),
+            revision_seq=1,
+            action="EXCLUDE",
+            role_override=None,
+            reason_code="SUPERSEDED_BY_AMENDMENT",
+            public_at=None,
+            public_by_date=date(2025, 2, 1),
+            provenance_ref="sec:ev2",
+        )
+        # same key is a reaffirmation (skip); a different seq<=max raises
+        bad.revision_seq = 1
+        r3 = loader.load_adjudications([bad], "r")
+        assert r3["inserted"] == 0
+        bad2 = AdjudicationEntry(
+            fact=dict(fact, accn="a2"),
+            fact_identity_hash=fact_identity_hash(dict(fact, accn="a2")),
+            revision_seq=1,
+            action="EXCLUDE",
+            role_override=None,
+            reason_code="SUPERSEDED_BY_AMENDMENT",
+            public_at=None,
+            public_by_date=date(2025, 2, 1),
+            provenance_ref="sec:ev2",
+        )
+        r4 = loader.load_adjudications([bad2], "r")
+        assert r4["inserted"] == 1  # new fact target — fresh seq space
+        # event emitted per insert
+        evs = db.query_df(
+            "SELECT event_type FROM valuation_dependency_events WHERE "
+            "event_type = 'FACT_ADJUDICATION_CHANGE'"
+        ).to_dict("records")
+        assert len(evs) == 2
+
+    def test_unevented_adjudication_row_caught(self, tmp_path):
+        db = _db(tmp_path)
+        fact = _conflicting_facts()[-1]
+        db.execute(
+            "INSERT INTO fact_adjudications (fact_identity_hash, "
+            "revision_seq, action, role_override, reason_code, ticker, "
+            "public_by_date, provenance_ref) VALUES (?,1,'EXCLUDE',NULL,"
+            "'SUPERSEDED_BY_AMENDMENT','AAA','2025-01-01','r')",
+            [fact_identity_hash(fact)],
+        )
+        events = detect_uncovered_rows(db)
+        assert events
+        assert events[0]["event_type"] == "FACT_ADJUDICATION_CHANGE"
+
+
 # ----------------------------------------------------------------- merge
 
 

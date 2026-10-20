@@ -22,6 +22,9 @@ from . import reasons as R
 from .calendar import session_close
 from .canonical import canonical_json, fact_identity_hash
 from .governance import (
+    ADJ_ACTION_EXCLUDE,
+    all_adjudications,
+    applicable_adjudication,
     applicable_adr_ratio,
     current_bindings,
     current_class_map,
@@ -321,6 +324,7 @@ def compute_valuation(
     class_map: dict[str, dict[str, Any]] | None = None,
     issuers: dict[str, list[dict[str, Any]]] | None = None,
     bindings: list[dict[str, Any]] | None = None,
+    adjudications: Any | None = None,
     tickers: Iterable[str] | None = None,
 ) -> pd.DataFrame:
     """Absolute valuation for every companies ticker at analysis_date."""
@@ -419,6 +423,20 @@ def compute_valuation(
     bindings_by_hash = {
         b["fact_identity_hash"]: b["economic_class_id"] for b in (bindings or [])
     }
+
+    # curated fact adjudications keyed by fact_identity_hash — PIT-
+    # applied per price_asof session downstream
+    if adjudications is None:
+        try:
+            adj_by_hash = all_adjudications(db)
+        except Exception:
+            adj_by_hash = {}
+    elif isinstance(adjudications, dict):
+        adj_by_hash = adjudications
+    else:
+        adj_by_hash = {}
+        for a in adjudications:
+            adj_by_hash.setdefault(a["fact_identity_hash"], []).append(a)
 
     # facts grouped per ticker
     facts = facts.copy()
@@ -645,6 +663,39 @@ def compute_valuation(
                         )
                     )
 
+            # curated fact adjudications — PIT-gated dispositions.
+            # EXCLUDE removes the fact from the metric pool entirely;
+            # ROLE_OVERRIDE keeps the fact for audit but marks it for
+            # exclusion from the four-quarter grid (source fy/fp/end
+            # identity never rewritten). Unadjudicated equal-precedence
+            # conflicts still raise.
+            adjudicated: list[dict[str, Any]] = []
+            if adj_by_hash:
+
+                def _apply_adj(pool: list[dict]) -> list[dict]:
+                    kept = []
+                    for f in pool:
+                        adj = applicable_adjudication(
+                            adj_by_hash.get(fact_identity_hash(f)),
+                            price_asof,
+                            close_ts,
+                        )
+                        if adj is None:
+                            kept.append(f)
+                            continue
+                        if adj["action"] == ADJ_ACTION_EXCLUDE:
+                            adjudicated.append({"fact": f, "adjudication": adj})
+                            continue
+                        f2 = dict(f)
+                        f2["_adjudicated_role"] = adj["role_override"]
+                        adjudicated.append({"fact": f2, "adjudication": adj})
+                        kept.append(f2)
+                    return kept
+
+                for m in list(flow_facts):
+                    flow_facts[m] = _apply_adj(flow_facts[m])
+                eps_facts = _apply_adj(eps_facts)
+
             rec["price_availability_rule"] = (
                 "TIMESTAMP" if used_timestamp else "CONSERVATIVE_DATE"
             )
@@ -826,7 +877,13 @@ def compute_valuation(
         den_reasons: dict[str, str] = {}
         if price_ok:
             issuer_fyes = issuer_fye_dates(
-                [f for lst in flow_facts.values() for f in lst] + eps_facts
+                [
+                    f
+                    for lst in flow_facts.values()
+                    for f in lst
+                    if not f.get("_adjudicated_role")
+                ]
+                + [f for f in eps_facts if not f.get("_adjudicated_role")]
             )
 
             def _simple_ttm(metric: str) -> tuple[float | None, list | None, Any]:
@@ -1057,6 +1114,18 @@ def compute_valuation(
                     if not _finite(out):
                         raise ValuationComputationError("peg non-finite")
                     rec["peg"] = out
+
+        if price_ok and adjudicated:
+            ttm_prov["adjudicated"] = [
+                {
+                    "fact_identity_hash": fact_identity_hash(a["fact"]),
+                    "action": a["adjudication"]["action"],
+                    "role_override": a["adjudication"].get("role_override"),
+                    "reason_code": a["adjudication"]["reason_code"],
+                    "revision_seq": int(a["adjudication"]["revision_seq"]),
+                }
+                for a in adjudicated
+            ]
 
         rec["valuation_missing_reasons"] = R.reasons_payload(reasons)
         rec["valuation_ttm_provenance"] = (

@@ -1,0 +1,339 @@
+# Curated fact adjudications (P3.2 governance channel — outside the
+# issuer_classes snapshot domain, INSERT-ONLY like adr_ratio_history).
+#
+# Each entry targets a complete fact-identity-v1 tuple. Actions:
+#   EXCLUDE        — documentary evidence the fact is superseded,
+#                    wrong-scoped, or not a valid valuation constituent
+#   ROLE_OVERRIDE  — keep for audit, remove from the four-quarter grid
+#                    (role_override: TRANSITION | CARVEOUT); source
+#                    fy/fp/end_date identity is never rewritten
+#
+# Publicity is PIT: public_at <= price_session_close when timestamp
+# evidence exists, else strict public_by_date < price_asof_date.
+# Corrections append a higher revision_seq — never UPDATE/DELETE.
+#
+# reason_code per action:
+#   EXCLUDE: SUPERSEDED_BY_AMENDMENT | WRONG_ENTITY_SCOPE |
+#            NON_COMPARABLE_PERIOD | INVALID_VALUATION_CONSTITUENT
+#   ROLE_OVERRIDE: TRANSITION_STUB | CARVEOUT_SCOPE | PREDECESSOR_PERIOD
+adjudications:
+
+  # ---- cross-filing cells: amendment supersedes the stale comparative
+
+  - fact: &f_grbk
+      cik: "0001373670"
+      ticker: "GRBK"
+      taxonomy: "us-gaap"
+      concept: "us-gaap:Revenues"
+      accn: "0001628280-26-033612"
+      filed: "2026-05-11"
+      form: "10-Q"
+      fy: 2024
+      fp: "Q1"
+      frame: "CY2025Q1"
+      start_date: "2025-01-01"
+      end_date: "2025-03-31"
+      instant_date: null
+      unit: "USD"
+      value: 489320000
+    action: EXCLUDE
+    reason_code: SUPERSEDED_BY_AMENDMENT
+    revision_seq: 1
+    public_by_date: "2026-05-11"
+    provenance_ref: "sec:0001628280-26-033478 10-K/A Amendment No.2 (2026-05-11) restates FY2025/2024/2023 consolidated statements (residential-units revenue error reclass — reported revenue decreased); restated Q1-2025 revenue 484453000 supersedes the Q1-2026 10-Q comparative 489320000"
+
+  - fact:
+      cik: "0000079879"
+      ticker: "PPG"
+      taxonomy: "us-gaap"
+      concept: "us-gaap:OperatingIncomeLoss"
+      accn: "0000079879-18-000040"
+      filed: "2018-06-28"
+      form: "10-Q"
+      fy: 2018
+      fp: "Q1"
+      frame: "CY2017Q1"
+      start_date: "2017-01-01"
+      end_date: "2017-03-31"
+      instant_date: null
+      unit: "USD"
+      value: 561000000
+    action: EXCLUDE
+    reason_code: SUPERSEDED_BY_AMENDMENT
+    revision_seq: 1
+    public_by_date: "2018-06-28"
+    provenance_ref: "sec:0000079879-18-000039 10-K/A Explanatory Note (2018-06-28) — restates audited FY2017/FY2016 statements and 'certain unaudited quarterly results related to the quarters ended ... March 31, 2017'; restated Q1-2017 operating income 557000000 supersedes the Q1-2018 10-Q comparative 561000000"
+
+  - fact:
+      cik: "0000818479"
+      ticker: "XRAY"
+      taxonomy: "us-gaap"
+      concept: "us-gaap:NetCashProvidedByUsedInOperatingActivities"
+      accn: "0001140361-22-040131"
+      filed: "2022-11-07"
+      form: "10-K/A"
+      fy: 2021
+      fp: "FY"
+      frame: null
+      start_date: "2021-01-01"
+      end_date: "2021-03-31"
+      instant_date: null
+      unit: "USD"
+      value: 0
+    action: EXCLUDE
+    reason_code: INVALID_VALUATION_CONSTITUENT
+    revision_seq: 1
+    public_by_date: "2022-11-07"
+    provenance_ref: "sec:0001140361-22-040131 10-K/A (2022-11-07) restates Q3-2021 and FY2021 only; the amendment's tagged 2021 quarterly operating-cash-flow values are literal 0 (nil-cell placeholder tags, not restated amounts); the Q1-2021 10-Q 0001140361-22-040133 value 49000000 stands"
+
+  - fact:
+      cik: "0000818479"
+      ticker: "XRAY"
+      taxonomy: "us-gaap"
+      concept: "us-gaap:NetCashProvidedByUsedInOperatingActivities"
+      accn: "0001140361-22-040131"
+      filed: "2022-11-07"
+      form: "10-K/A"
+      fy: 2021
+      fp: "FY"
+      frame: "CY2021Q2"
+      start_date: "2021-04-01"
+      end_date: "2021-06-30"
+      instant_date: null
+      unit: "USD"
+      value: 0
+    action: EXCLUDE
+    reason_code: INVALID_VALUATION_CONSTITUENT
+    revision_seq: 1
+    public_by_date: "2022-11-07"
+    provenance_ref: "sec:0001140361-22-040131 10-K/A (2022-11-07) — literal-0 quarterly OCF placeholder tag (same nil-tag artifact as Q1-2021); no restated quarterly OCF exists in this amendment"
+
+  - fact:
+      cik: "0000818479"
+      ticker: "XRAY"
+      taxonomy: "us-gaap"
+      concept: "us-gaap:NetCashProvidedByUsedInOperatingActivities"
+      accn: "0001140361-22-040131"
+      filed: "2022-11-07"
+      form: "10-K/A"
+      fy: 2021
+      fp: "FY"
+      frame: "CY2021Q3"
+      start_date: "2021-07-01"
+      end_date: "2021-09-30"
+      instant_date: null
+      unit: "USD"
+      value: 0
+    action: EXCLUDE
+    reason_code: INVALID_VALUATION_CONSTITUENT
+    revision_seq: 1
+    public_by_date: "2022-11-07"
+    provenance_ref: "sec:0001140361-22-040131 10-K/A (2022-11-07) — literal-0 quarterly OCF placeholder tag (same nil-tag artifact as Q1-2021); no restated quarterly OCF exists in this amendment"
+
+  - fact:
+      cik: "0000818479"
+      ticker: "XRAY"
+      taxonomy: "us-gaap"
+      concept: "us-gaap:NetCashProvidedByUsedInOperatingActivities"
+      accn: "0001140361-22-040131"
+      filed: "2022-11-07"
+      form: "10-K/A"
+      fy: 2021
+      fp: "FY"
+      frame: "CY2021Q4"
+      start_date: "2021-10-01"
+      end_date: "2021-12-31"
+      instant_date: null
+      unit: "USD"
+      value: 0
+    action: EXCLUDE
+    reason_code: INVALID_VALUATION_CONSTITUENT
+    revision_seq: 1
+    public_by_date: "2022-11-07"
+    provenance_ref: "sec:0001140361-22-040131 10-K/A (2022-11-07) — literal-0 quarterly OCF placeholder tag (same nil-tag artifact as Q1-2021); no restated quarterly OCF exists in this amendment"
+
+  # ---- intra-filing scope conflicts: successor/stub/carve-out vs
+  #      canonical fiscal period (SEC frame designates canonical)
+
+  - fact:
+      cik: "0001728688"
+      ticker: "IIIV"
+      taxonomy: "us-gaap"
+      concept: "us-gaap:NetIncomeLoss"
+      accn: "0001728688-19-000108"
+      filed: "2019-11-22"
+      form: "10-K"
+      fy: 2019
+      fp: "FY"
+      frame: null
+      start_date: "2018-06-26"
+      end_date: "2018-09-30"
+      instant_date: null
+      unit: "USD"
+      value: 736000
+    action: ROLE_OVERRIDE
+    role_override: TRANSITION
+    reason_code: TRANSITION_STUB
+    revision_seq: 1
+    public_by_date: "2019-11-22"
+    provenance_ref: "sec:0001728688-19-000108 — 96-day successor scope (2018-06-26..09-30, post June-2018 i3 Verticals reorganization/IPO) tagged beside the SEC-framed canonical fiscal Q3 (2018-07-01..09-30, frame CY2018Q3, 834000); stub removed from the four-quarter grid, retained for audit"
+
+  - fact:
+      cik: "0001728688"
+      ticker: "IIIV"
+      taxonomy: "us-gaap"
+      concept: "us-gaap:EarningsPerShareDiluted"
+      accn: "0001728688-19-000108"
+      filed: "2019-11-22"
+      form: "10-K"
+      fy: 2019
+      fp: "FY"
+      frame: null
+      start_date: "2018-06-26"
+      end_date: "2018-09-30"
+      instant_date: null
+      unit: "USD/shares"
+      value: 0.08
+    action: ROLE_OVERRIDE
+    role_override: TRANSITION
+    reason_code: TRANSITION_STUB
+    revision_seq: 1
+    public_by_date: "2019-11-22"
+    provenance_ref: "sec:0001728688-19-000108 — 96-day successor scope (2018-06-26..09-30); canonical fiscal Q3 EPS 0.09 (frame CY2018Q3) is the constituent"
+
+  - fact:
+      cik: "0001633978"
+      ticker: "LITE"
+      taxonomy: "us-gaap"
+      concept: "us-gaap:NetIncomeLoss"
+      accn: "0001633978-18-000108"
+      filed: "2018-08-28"
+      form: "10-K"
+      fy: 2018
+      fp: "FY"
+      frame: null
+      start_date: "2015-08-02"
+      end_date: "2016-07-02"
+      instant_date: null
+      unit: "USD"
+      value: 21000000
+    action: ROLE_OVERRIDE
+    role_override: CARVEOUT
+    reason_code: CARVEOUT_SCOPE
+    revision_seq: 1
+    public_by_date: "2018-08-28"
+    provenance_ref: "sec:0001633978-18-000108 — 335-day post-separation successor scope (Lumentum separated from JDSU effective 2015-08-01/02); the SEC-framed canonical fiscal year (CY2016, 2015-06-28..2016-07-02, 9300000 combined) is the constituent annual"
+
+  - fact:
+      cik: "0002012219"
+      ticker: "OMSE"
+      taxonomy: "ifrs-full"
+      concept: "ifrs-full:DepreciationPropertyPlantAndEquipment"
+      accn: "0000950170-25-098559"
+      filed: "2025-07-25"
+      form: "20-F"
+      fy: 2025
+      fp: "FY"
+      frame: "CY2023Q2"
+      start_date: "2023-04-01"
+      end_date: "2023-06-15"
+      instant_date: null
+      unit: "USD"
+      value: 251000
+    action: ROLE_OVERRIDE
+    role_override: TRANSITION
+    reason_code: TRANSITION_STUB
+    revision_seq: 1
+    public_by_date: "2025-07-25"
+    provenance_ref: "sec:0000950170-25-098559 — ~2.5-month predecessor stub ending at the 2023-06 reorganization boundary (2023-04-01..06-15), not a fiscal quarter (OMS Energy FYE Mar-31); removed from the four-quarter grid, retained for audit"
+
+  - fact:
+      cik: "0002012219"
+      ticker: "OMSE"
+      taxonomy: "ifrs-full"
+      concept: "ifrs-full:DepreciationPropertyPlantAndEquipment"
+      accn: "0000950170-25-098559"
+      filed: "2025-07-25"
+      form: "20-F"
+      fy: 2025
+      fp: "FY"
+      frame: null
+      start_date: "2023-04-02"
+      end_date: "2023-06-15"
+      instant_date: null
+      unit: "USD"
+      value: 300000
+    action: ROLE_OVERRIDE
+    role_override: TRANSITION
+    reason_code: TRANSITION_STUB
+    revision_seq: 1
+    public_by_date: "2025-07-25"
+    provenance_ref: "sec:0000950170-25-098559 — 1-day-shifted successor-side variant of the same 2023-06-15 reorganization-boundary stub (2023-04-02..06-15); removed from the four-quarter grid with its sibling"
+
+  - fact:
+      cik: "0001132105"
+      ticker: "SPWH"
+      taxonomy: "us-gaap"
+      concept: "us-gaap:Revenues"
+      accn: "0000950170-23-012621"
+      filed: "2023-04-13"
+      form: "10-K"
+      fy: 2022
+      fp: "FY"
+      frame: null
+      start_date: "2020-03-01"
+      end_date: "2021-01-30"
+      instant_date: null
+      unit: "USD"
+      value: 34555000
+    action: ROLE_OVERRIDE
+    role_override: CARVEOUT
+    reason_code: CARVEOUT_SCOPE
+    revision_seq: 1
+    public_by_date: "2023-04-13"
+    provenance_ref: "sec:0000950170-23-012621 — 335-day non-consolidated scope (2020-03-01..2021-01-30) reported beside the SEC-framed canonical FY2020 consolidated period (CY2020, 2020-02-02..2021-01-30, 1451767000); not the issuer fiscal year"
+
+  - fact:
+      cik: "0001132105"
+      ticker: "SPWH"
+      taxonomy: "us-gaap"
+      concept: "us-gaap:NetIncomeLoss"
+      accn: "0000950170-23-012621"
+      filed: "2023-04-13"
+      form: "10-K"
+      fy: 2022
+      fp: "FY"
+      frame: null
+      start_date: "2020-03-01"
+      end_date: "2021-01-30"
+      instant_date: null
+      unit: "USD"
+      value: 4659000
+    action: ROLE_OVERRIDE
+    role_override: CARVEOUT
+    reason_code: CARVEOUT_SCOPE
+    revision_seq: 1
+    public_by_date: "2023-04-13"
+    provenance_ref: "sec:0000950170-23-012621 — same 335-day non-consolidated scope as the revenue cell; canonical FY2020 consolidated net income 91380000 (frame CY2020) is the constituent"
+
+  - fact:
+      cik: "0000097210"
+      ticker: "TER"
+      taxonomy: "us-gaap"
+      concept: "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax"
+      accn: "0001193125-21-050735"
+      filed: "2021-02-22"
+      form: "10-K"
+      fy: 2020
+      fp: "FY"
+      frame: "CY2020Q1"
+      start_date: "2020-01-01"
+      end_date: "2020-03-31"
+      instant_date: null
+      unit: "USD"
+      value: 494099000
+    action: EXCLUDE
+    reason_code: NON_COMPARABLE_PERIOD
+    revision_seq: 1
+    public_by_date: "2021-02-22"
+    provenance_ref: "sec:0001193125-21-050735 — calendar-window disclosure (2020-01-01..03-31) tagged beside the fiscal quarter; Teradyne fiscal Q1-2020 ended 2020-03-29 (last-Sunday convention), fiscal-quarter revenue 704355000 is the canonical constituent"

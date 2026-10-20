@@ -643,6 +643,36 @@ class DuckDBManager:
         )
         self._con.execute(
             """
+            CREATE TABLE IF NOT EXISTS fact_adjudications (
+                fact_identity_hash VARCHAR NOT NULL,
+                revision_seq INTEGER NOT NULL,
+                action VARCHAR NOT NULL,
+                role_override VARCHAR,
+                reason_code VARCHAR NOT NULL,
+                cik VARCHAR,
+                ticker VARCHAR,
+                taxonomy VARCHAR,
+                concept VARCHAR,
+                accn VARCHAR,
+                filed DATE,
+                form VARCHAR,
+                fy INTEGER,
+                fp VARCHAR,
+                frame VARCHAR,
+                start_date DATE,
+                end_date DATE,
+                instant_date DATE,
+                unit VARCHAR,
+                value DOUBLE,
+                public_at TIMESTAMP NULL,
+                public_by_date DATE NOT NULL,
+                provenance_ref VARCHAR NOT NULL,
+                PRIMARY KEY (fact_identity_hash, revision_seq)
+            )
+            """
+        )
+        self._con.execute(
+            """
             CREATE TABLE IF NOT EXISTS valuation_dependency_events (
                 event_id VARCHAR PRIMARY KEY,
                 event_type VARCHAR NOT NULL,

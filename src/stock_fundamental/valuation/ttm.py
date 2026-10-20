@@ -318,9 +318,21 @@ def _select_role_winner(
             raise ValuationInputError(
                 f"{metric} fy{fy}: conflicting values at identical "
                 f"precedence ({other.get('accn')}={other.get('value')} vs "
-                f"{winner.get('accn')}={winner.get('value')})"
+                f"{winner.get('accn')}={winner.get('value')}); cell="
+                f"{_cell_identity(other, winner)}"
             )
     return winner
+
+
+def _cell_identity(a: dict[str, Any], b: dict[str, Any]) -> str:
+    def _s(f: dict[str, Any]) -> str:
+        return (
+            f"accn={f.get('accn')} form={f.get('form')} "
+            f"filed={f.get('filed')} period={f.get('start_date')}.."
+            f"{f.get('end_date')} fp={f.get('fp')} value={f.get('value')}"
+        )
+
+    return f"[{_s(a)}] | [{_s(b)}]"
 
 
 def _require_value(winner: dict[str, Any], metric: str, fy: int) -> float:
@@ -353,7 +365,11 @@ def build_canonical_quarters(
     (YTD-diffed / annual-Q4) keep every constituent source fact's
     identity + value.
     """
-    facts = [f for f in facts if _present(f.get("filed"))]
+    facts = [
+        f
+        for f in facts
+        if _present(f.get("filed")) and not f.get("_adjudicated_role")
+    ]
     if fyes is None:
         fyes = issuer_fye_dates(facts)
     slot_fyes = _extended_fyes(fyes)

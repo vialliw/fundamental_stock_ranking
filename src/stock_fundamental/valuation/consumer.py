@@ -32,9 +32,11 @@ from .governance import (
     CONSUMER_NAME,
     DIFF_SCHEME,
     EVENT_ADR_RATIO_CHANGE,
+    EVENT_FACT_ADJUDICATION_CHANGE,
     EVENT_FACT_BINDING_CHANGE,
     EVENT_ISSUER_CLASS_MAP_CHANGE,
     MANIFEST_SCHEME,
+    adjudication_row_id,
     applicable_adr_ratio,
     binding_row_id,
     class_row_id,
@@ -316,23 +318,32 @@ def detect_uncovered_rows(db: Any) -> list[dict[str, Any]]:
     uncovered_ratios = db.query_df(
         "SELECT * FROM adr_ratio_history"
     ).to_dict("records")
+    uncovered_adjs = db.query_df(
+        "SELECT * FROM fact_adjudications"
+    ).to_dict("records")
 
     uncovered: dict[str, dict[str, Any]] = {}
     for r in uncovered_classes:
         cid = canonical_json(class_row_id(r))
         if cid not in covered and cid not in recorded_all and not _restatement(r, "class"):
-            uncovered.setdefault(r["issuer_key"], {"classes": [], "bindings": [], "ratios": []})
+            uncovered.setdefault(r["issuer_key"], {"classes": [], "bindings": [], "ratios": [], "adjudications": []})
             uncovered[r["issuer_key"]]["classes"].append(r)
     for r in uncovered_bindings:
         cid = canonical_json(binding_row_id(r))
         if cid not in covered and cid not in recorded_all and not _restatement(r, "binding"):
-            uncovered.setdefault(r["issuer_key"], {"classes": [], "bindings": [], "ratios": []})
+            uncovered.setdefault(r["issuer_key"], {"classes": [], "bindings": [], "ratios": [], "adjudications": []})
             uncovered[r["issuer_key"]]["bindings"].append(r)
     for r in uncovered_ratios:
         cid = canonical_json(ratio_row_id(r))
         if cid not in covered:
-            uncovered.setdefault(r["issuer_key"], {"classes": [], "bindings": [], "ratios": []})
+            uncovered.setdefault(r["issuer_key"], {"classes": [], "bindings": [], "ratios": [], "adjudications": []})
             uncovered[r["issuer_key"]]["ratios"].append(r)
+    for r in uncovered_adjs:
+        cid = canonical_json(adjudication_row_id(r))
+        if cid not in covered:
+            key = str(r.get("ticker") or r["fact_identity_hash"][:12])
+            uncovered.setdefault(key, {"classes": [], "bindings": [], "ratios": [], "adjudications": []})
+            uncovered[key]["adjudications"].append(r)
 
     if not uncovered:
         return []
@@ -342,6 +353,7 @@ def detect_uncovered_rows(db: Any) -> list[dict[str, Any]]:
         tickers = sorted(
             {r["ticker"] for r in groups["classes"]}
             | {r["adr_ticker"] for r in groups["ratios"]}
+            | {str(r["ticker"]) for r in groups["adjudications"] if r.get("ticker")}
             | {
                 r["ticker"]
                 for r in db.query_df(
@@ -356,14 +368,21 @@ def detect_uncovered_rows(db: Any) -> list[dict[str, Any]]:
             canonical_json(binding_row_id(r)) for r in groups["bindings"]
         ] + [
             canonical_json(ratio_row_id(r)) for r in groups["ratios"]
+        ] + [
+            canonical_json(adjudication_row_id(r)) for r in groups["adjudications"]
         ]
         version = max(
-            int(r["map_version"])
-            for r in groups["classes"] + groups["bindings"] + groups["ratios"]
+            [int(r["map_version"]) for r in groups["classes"] + groups["bindings"] + groups["ratios"]]
+            + _committed_versions(db)
+            + [0]
         )
         etype = (
-            EVENT_ADR_RATIO_CHANGE
-            if groups["ratios"] and not (groups["classes"] or groups["bindings"])
+            EVENT_FACT_ADJUDICATION_CHANGE
+            if groups["adjudications"]
+            and not (groups["classes"] or groups["bindings"] or groups["ratios"])
+            else EVENT_ADR_RATIO_CHANGE
+            if groups["ratios"]
+            and not (groups["classes"] or groups["bindings"] or groups["adjudications"])
             else EVENT_ISSUER_CLASS_MAP_CHANGE
         )
         scope = {

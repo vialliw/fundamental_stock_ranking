@@ -121,7 +121,11 @@ def _valuation_merge(db: Any, results: pd.DataFrame, analysis_date: Any, app: An
 
     from .config.loader import DEFAULT_CONFIG_DIR
     from .valuation.consumer import InvalidationConsumer
-    from .valuation.governance import GovernanceLoader, parse_issuer_classes_yaml
+    from .valuation.governance import (
+        GovernanceLoader,
+        parse_fact_adjudications_yaml,
+        parse_issuer_classes_yaml,
+    )
 
     vcfg = app.valuation
     map_path = Path(vcfg.issuer_classes_path)
@@ -129,8 +133,15 @@ def _valuation_merge(db: Any, results: pd.DataFrame, analysis_date: Any, app: An
         map_path = DEFAULT_CONFIG_DIR.parent / map_path
     # atomic map-version activation for changed content (no-op when
     # identical), then drain both invalidation channels before computing
-    GovernanceLoader(db).load(
+    loader = GovernanceLoader(db)
+    loader.load(
         parse_issuer_classes_yaml(map_path), provenance_ref=str(map_path)
+    )
+    adj_path = Path(vcfg.fact_adjudications_path)
+    if not adj_path.is_absolute():
+        adj_path = DEFAULT_CONFIG_DIR.parent / adj_path
+    loader.load_adjudications(
+        parse_fact_adjudications_yaml(adj_path), provenance_ref=str(adj_path)
     )
     max_lag = (
         app.market_data.max_price_lag_days if app.market_data is not None else 7
