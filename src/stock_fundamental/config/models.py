@@ -273,12 +273,90 @@ class MarketDataConfig(BaseModel):
         return v
 
 
+class ValuationMetricConfig(BaseModel):
+    """P3.3 per-metric relative-valuation declaration (frozen fields)."""
+
+    direction: str
+    weight: float
+    dimension: str
+
+    @field_validator("direction")
+    @classmethod
+    def _direction(cls, v: str) -> str:
+        if v not in ("lower_is_cheaper", "higher_is_cheaper"):
+            raise ValueError(
+                "valuation.metrics.<m>.direction must be "
+                "lower_is_cheaper or higher_is_cheaper"
+            )
+        return v
+
+    @field_validator("dimension")
+    @classmethod
+    def _dimension(cls, v: str) -> str:
+        if v not in ("peer_group", "industry"):
+            raise ValueError(
+                "valuation.metrics.<m>.dimension must be "
+                "peer_group or industry"
+            )
+        return v
+
+    @field_validator("weight")
+    @classmethod
+    def _weight(cls, v: float) -> float:
+        if not (v > 0):
+            raise ValueError("valuation.metrics.<m>.weight must be > 0")
+        return v
+
+
 class ValuationConfig(BaseModel):
     enabled: bool = True
     price_source: str
     issuer_classes_path: str
     fact_adjudications_path: str = "config/fact_adjudications.yaml"
     exchange_calendar: str = "XNYS"
+    metrics: dict[str, ValuationMetricConfig]
+    min_coverage: float = 0.5
+    min_benchmark_observations: int = 5
+    min_reliability_for_value_trap: str = "MODERATE"
+
+    @model_validator(mode="after")
+    def _frozen_metric_key_set(self) -> ValuationConfig:
+        from ..valuation.reasons import RELATIVE_METRIC_NAMES
+
+        expected = set(RELATIVE_METRIC_NAMES)
+        actual = set(self.metrics)
+        if actual != expected:
+            raise ValueError(
+                "valuation.metrics keys must be exactly "
+                f"{sorted(expected)}; missing={sorted(expected - actual)} "
+                f"extra={sorted(actual - expected)}"
+            )
+        return self
+
+    @field_validator("min_coverage")
+    @classmethod
+    def _min_coverage(cls, v: float) -> float:
+        if not (0.0 < v <= 1.0):
+            raise ValueError("valuation.min_coverage must satisfy 0 < v <= 1")
+        return v
+
+    @field_validator("min_benchmark_observations")
+    @classmethod
+    def _min_benchmark_observations(cls, v: int) -> int:
+        if v < 1:
+            raise ValueError("valuation.min_benchmark_observations must be >= 1")
+        return v
+
+    @field_validator("min_reliability_for_value_trap")
+    @classmethod
+    def _min_reliability_for_value_trap(cls, v: str) -> str:
+        from ..ranking.reliability import BenchmarkReliability
+
+        if v not in BenchmarkReliability.__members__:
+            raise ValueError(
+                f"must be one of {list(BenchmarkReliability.__members__)}"
+            )
+        return v
 
     @field_validator("price_source")
     @classmethod

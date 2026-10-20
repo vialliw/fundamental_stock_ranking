@@ -571,6 +571,39 @@ class DuckDBManager:
         ):
             self._con.execute(ddl)
 
+        # ---- P3.3 relative valuation on ranking_results (v2) ----
+        # Both-dimension schema superset for the frozen six metrics:
+        # runtime populates the config-declared dimension only; the
+        # non-declared family stays NULL (review-1 MF3/Q5).
+        _P33_TYPES = {
+            "median": "DOUBLE",
+            "percentile": "DOUBLE",
+            "observation_n": "BIGINT",
+            "reliability": "TEXT",
+            "level": "TEXT",
+            "group": "TEXT",
+        }
+        for _m in ("pe_ttm", "ev_ebitda", "ev_sales", "p_fcf", "fcf_yield", "peg"):
+            for _d in ("peer_group", "industry"):
+                for _s, _t in _P33_TYPES.items():
+                    self._con.execute(
+                        f'ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS '
+                        f'"{_m}_{_d}_{_s}" {_t}'
+                    )
+        for ddl in (
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "valuation_score DOUBLE",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "valuation_metric_coverage DOUBLE",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "valuation_metric_count BIGINT",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "valuation_status TEXT",
+            "ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "
+            "valuation_relative_reasons TEXT",
+        ):
+            self._con.execute(ddl)
+
         # ---- P3.2 governance + dependency-channel tables (v7 R8) ----
         self._con.execute(
             """

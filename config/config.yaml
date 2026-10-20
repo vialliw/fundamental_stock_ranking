@@ -79,3 +79,13 @@ valuation:
   issuer_classes_path: "config/issuer_classes.yaml"
   fact_adjudications_path: "config/fact_adjudications.yaml"
   exchange_calendar: "XNYS"
+  metrics:
+    pe_ttm:    { direction: lower_is_cheaper,  weight: 1.0, dimension: peer_group }
+    ev_ebitda: { direction: lower_is_cheaper,  weight: 1.0, dimension: peer_group }
+    ev_sales:  { direction: lower_is_cheaper,  weight: 1.0, dimension: peer_group }
+    p_fcf:     { direction: lower_is_cheaper,  weight: 1.0, dimension: peer_group }
+    fcf_yield: { direction: higher_is_cheaper, weight: 1.0, dimension: peer_group }
+    peg:       { direction: lower_is_cheaper,  weight: 1.0, dimension: peer_group }
+  min_coverage: 0.5
+  min_benchmark_observations: 5
+  min_reliability_for_value_trap: "MODERATE"

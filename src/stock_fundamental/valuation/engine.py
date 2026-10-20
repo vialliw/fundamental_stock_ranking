@@ -1254,4 +1254,19 @@ def coerce_for_storage(df: pd.DataFrame) -> pd.DataFrame:
     for c in PAYLOAD_COLUMNS:
         if c in out.columns and out[c].dtype == object:
             out[c] = out[c].where(pd.notna(out[c]), None)
+    # P3.3 relative columns — same NULL-fidelity discipline
+    from .relative import RELATIVE_COLUMNS
+
+    for c in RELATIVE_COLUMNS:
+        if c not in out.columns:
+            continue
+        if c.endswith(("_median", "_percentile")) or c in (
+            "valuation_score",
+            "valuation_metric_coverage",
+        ):
+            out[c] = pd.to_numeric(out[c], errors="coerce").astype("Float64")
+        elif c.endswith("_observation_n") or c == "valuation_metric_count":
+            out[c] = pd.to_numeric(out[c], errors="coerce").astype("Int64")
+        else:
+            out[c] = out[c].where(pd.notna(out[c]), None)
     return out

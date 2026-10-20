@@ -1995,3 +1995,4 @@ class TestConsumer:
             _FailConsumer(db, "yfinance").consume()
         acks = db.query_df("SELECT * FROM valuation_invalidation_acks")
         assert acks.empty
+

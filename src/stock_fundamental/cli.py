@@ -98,7 +98,7 @@ def _run_dedicated_normalizers(db: Any, store: Any, companies: pd.DataFrame, xbr
     return total
 
 
-def _valuation_merge(db: Any, results: pd.DataFrame, analysis_date: Any, app: Any, skip_valuation: bool) -> pd.DataFrame:
+def _valuation_merge(db: Any, results: pd.DataFrame, analysis_date: Any, app: Any, skip_valuation: bool, ranking_cfg: Any = None) -> pd.DataFrame:
     """R5: valuation payload merged immediately before store_ranking.
     Skip mode performs no market_prices check and no fact/price queries;
     it still emits explicit FALSE markers + NULL payload."""
@@ -108,6 +108,7 @@ def _valuation_merge(db: Any, results: pd.DataFrame, analysis_date: Any, app: An
         compute_valuation,
         skipped_valuation_frame,
     )
+    from .valuation.relative import _empty_relative, add_valuation_relatives
 
     enabled = (
         not skip_valuation
@@ -116,7 +117,9 @@ def _valuation_merge(db: Any, results: pd.DataFrame, analysis_date: Any, app: An
     )
     if not enabled:
         return coerce_for_storage(
-            add_valuation(results, skipped_valuation_frame(results["ticker"]))
+            _empty_relative(
+                add_valuation(results, skipped_valuation_frame(results["ticker"]))
+            )
         )
 
     from .config.loader import DEFAULT_CONFIG_DIR
@@ -159,7 +162,24 @@ def _valuation_merge(db: Any, results: pd.DataFrame, analysis_date: Any, app: An
         max_price_lag_days=max_lag,
         exchange_calendar=vcfg.exchange_calendar,
     )
-    return coerce_for_storage(add_valuation(results, vdf))
+    merged = add_valuation(results, vdf)
+    # P3.3: relative valuation on the merged frame — declared-dimension
+    # cheap percentiles, sufficiency gate, score/coverage fields. The
+    # ranking package is untouched; P2.1 reliability bands are reused.
+    if ranking_cfg is None:
+        raise ValueError(
+            "valuation relatives require ranking_cfg (benchmark "
+            "reliability bands live on RankingFullConfig)"
+        )
+    bands = ranking_cfg.benchmark_reliability.bands
+    merged = add_valuation_relatives(
+        merged,
+        vcfg.metrics,
+        bands,
+        vcfg.min_benchmark_observations,
+        vcfg.min_coverage,
+    )
+    return coerce_for_storage(merged)
 
 
 def _cmd_normalize(args: argparse.Namespace) -> int:
@@ -233,7 +253,8 @@ def _cmd_rank(args: argparse.Namespace) -> int:
     results = add_momentum(results, historical_df, ranking_cfg, analysis_date)
     results = add_quadrant_columns(results, ranking_cfg)
     results = _valuation_merge(
-        db, results, analysis_date, app, getattr(args, "skip_valuation", False)
+        db, results, analysis_date, app,
+        getattr(args, "skip_valuation", False), ranking_cfg,
     )
     store_ranking(db, results, analysis_date)
 
@@ -532,7 +553,8 @@ def _cmd_pipeline(args: argparse.Namespace) -> int:
     results = add_momentum(results, historical_df, ranking_cfg, analysis_date)
     results = add_quadrant_columns(results, ranking_cfg)
     results = _valuation_merge(
-        db, results, analysis_date, app, getattr(args, "skip_valuation", False)
+        db, results, analysis_date, app,
+        getattr(args, "skip_valuation", False), ranking_cfg,
     )
     store_ranking(db, results, analysis_date)
 
@@ -744,7 +766,7 @@ def _cmd_historical(args: argparse.Namespace) -> int:
         results = add_quadrant_columns(results, ranking_cfg)
         results = _valuation_merge(
             db, results, analysis_date, app,
-            getattr(args, "skip_valuation", False),
+            getattr(args, "skip_valuation", False), ranking_cfg,
         )
         store_ranking(db, results, analysis_date)
         print(
