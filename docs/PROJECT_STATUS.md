@@ -8,7 +8,7 @@ Short-form status. The PM updates this after each accepted milestone.
 **Last QA result:** PASS (P2.5 — external review APPROVED round 2; 31 new tests; 379/379 full suite incl. parity gate; real 2026-08-29 export verified; `methodology_version` P1.0 preserved)
 **Current milestone:** P1 milestone COMPLETE. **P2 milestone COMPLETE** (P2.1–P2.5 all PASS). **P3 architecture v0.5 APPROVED**; **P3.1 implementation COMPLETE — ACCEPTED** (external review, commit `6a57702` pinned). **P3.2 implementation COMPLETE — ACCEPTED** (external review, commits `28d2477`/`1789a6c`/`3593479`) — R0 hard gate PASSED, 38/38 marketdata tests green, full-universe run verified (1,133/1,133, 2.73M VALID).
 **Current blocking issues:** none for P3.1 — full-universe run complete and reported (`Devin_20261017_P3_1_implementation.md`); evidence-registry coverage is curated (unregistered events fail closed → UNAVAILABLE, by design; ~2,350 events remain for follow-on curation).
-**Active task spec:** `docs/tasks/P3.1_market_data_ingestion.md` **v5 APPROVED** — external chatgpt-review cycle CLOSED at round 17; **R0 gate PASSED** (`docs/Devin_20260930_P3_1_R0_evidence.md`, all 12 checks). `docs/tasks/P3.2_valuation_metrics.md` **v7 APPROVED** — status `APPROVED / IMPLEMENTATION BLOCKED ON P3.1`.
+**Active task spec:** `docs/tasks/P3.1_market_data_ingestion.md` **v5 APPROVED** — external chatgpt-review cycle CLOSED at round 17; **R0 gate PASSED** (`docs/Devin_20260930_P3_1_R0_evidence.md`, all 12 checks). `docs/tasks/P3.2_valuation_metrics.md` **v7 APPROVED** — implementation ACCEPTED. `docs/tasks/P3.3_relative_valuation.md` **v2 APPROVED** (external review closed at round 2, 2026-10-20) — R0 gate next.
 
 ## Completed
 - P0.1 Security identity — PASS (`b292685`)
