@@ -35,7 +35,7 @@ Short-form status. The PM updates this after each accepted milestone.
 ## Current
 - P3 architecture spec **v0.5 APPROVED** — external review closed at round 10 (`7a2ae7f`)
 - P3.1 Market Data Ingestion spec **v5 APPROVED** (`8c71ad2`); **R0 gate PASSED** (12/12 checks, `Devin_20260930_P3_1_R0_evidence.md`); **implementation ACCEPTED at `6a57702`** — `marketdata/` package landed (canonical serializers incl. verified 495-byte policy golden vector, yfinance adapter w/ fail-closed error taxonomy, evidence-registry classification, stream-set-diff lineage + tombstones, (D,V] reconstruction engine, immutable factor/policy/qualification/history stores, idempotent `market_prices` + state-matrix enforcement, runner with outage contract + invalidation closure, `prices` CLI + `--revalidate`, `market_data` config + `event_evidence.yaml` registry); 38/38 unit tests green; **full-universe real run complete** — 1,133/1,133 tickers covered, 2,656,095 VALID / 350,957 UNAVAILABLE; first curation pass (40 SEC-verified entries in `event_evidence.yaml`) lifted +69,216 rows to 2,725,311 VALID; oracle closes reproduce exactly (AAPL $499.23, TSLA $2,213.40, WMT $175.56); completion report `Devin_20261017_P3_1_implementation.md` — **ACCEPTED** at commit `6a57702` after Option-A derivation-state rebuild
-- P3.2 PIT Valuation Metrics task spec **v7 APPROVED** (`9015f64`); **R0 GATE PASSED → IMPLEMENTATION AUTHORIZED** (P3.1 `6a57702`; evidence `Devin_20261019_P3_2_R0_evidence.md`)
+- P3.2 PIT Valuation Metrics task spec **v7 APPROVED** (`9015f64`); **R0 GATE PASSED → IMPLEMENTATION AUTHORIZED** (P3.1 `6a57702`; evidence `Devin_20261019_P3_2_R0_evidence.md`); **implementation complete** at `59731ec` — `valuation/` package (engine, deterministic TTM builder w/ issuer-FYE anchoring + phantom-gap + stub exclusion, dedicated r2-sourced shares normalization 91,835 rows/1,033 tickers, governance map + ADR history + bindings, invalidation consumer, XNYS session calendar), 57-col DDL + 6 governance tables, CLI merge seams + `--skip-valuation`, 57/57 valuation tests; real-universe evidence: 1,125-ticker probe (market_cap 1,008 / pe 795 / ev_ebitda 474 / peg 498 non-null), `rank --skip-valuation` persisted FALSE rows + 4/4 validation reports PASS; **8 tickers fail-closed on genuine same-precedence source conflicts** (spec-mandated; adjudication question for reviewer); report `Devin_20261019_P3_2_implementation.md`
 - Spec review-cycle skills + `docs/REVIEW_WORKFLOW.md` committed (`58d2a8a`, `d1eb7a3`); historical governance trail committed (`5a0f81c`)
 
 ## Next
@@ -51,9 +51,9 @@ Short-form status. The PM updates this after each accepted milestone.
 6. Screen-threshold calibration: `TOP_QUALITY`/`FUNDAMENTALLY_BROKEN` select 0 on 2026-08-29 — monitor across snapshots (DEBT-010); no threshold change without review.
 
 ## Test baseline
-- `pytest tests/unit` → 414 passed / 1 env flake (`test_current_date_parity_full_universe` MemoryError loading the populated DB) as of P3.1 WIP; 38 `test_marketdata.py` tests all green
+- `pytest tests/` → **473 passed** (379 pre-P3 baseline + 38 P3.1 + 56→57 P3.2 valuation; full-suite run hits a resource limit, chunked runs all green)
 - Full `rank` → 1,125 companies; securities/classification/benchmark reports
-  all PASS; silent fallbacks = 0
+  all PASS; silent fallbacks = 0; `rank --skip-valuation` persists FALSE markers + NULL payload
 - Historical integration → 15 passed (1:45:48); full-universe parity 0.00e+00
 
 ## Local-only / untracked

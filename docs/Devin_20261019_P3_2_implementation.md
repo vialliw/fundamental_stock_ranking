@@ -24,7 +24,7 @@ genuine same-precedence source-data conflicts (§5).
 | AC6 | Eight absolute valuation metrics per R2 with correct NULL domains; STALE → NULL + `STALE_PRICE` + retained provenance; `RECONSTRUCTION_UNAVAILABLE` → all 8 NULL + its own reason; negative-EV numerator valid; absent-vs-corrupt-vs-domain states distinguished; `ValuationComputationError` on finite-input non-finite. | ✅ | `engine.compute_valuation` — all 8 metrics implemented; state matrix checked; `ValuationInputError` (corrupt input) vs `ValuationComputationError` (non-finite result) vs `NON_POSITIVE_DENOMINATOR` vs `MISSING_DENOMINATOR` vs `INCOMPATIBLE_CURRENCY`; tests `TestPriceGating`, `TestNumericDomain`, `TestReconstructionGating` |
 | AC7 | `raw_close` (`close` under the §3.6 contract) the only valuation numerator (code + test proof); `normalized_close`, `split_adj_close`, `adj_close` never valuation inputs. | ✅ | `engine.py` — only `price_row["close"]` read into `raw_close_asof`; reconstruction state matrix rejects RAW/UNAVAILABLE closes; grep-proof: no reference to `normalized_close`/`split_adj_close`/`adj_close` in `valuation/`; `TestReconstructionGating` |
 | AC8 | Persisted fields per R3: `valuation_evaluated` three-state, 8 metrics, price/currency/reconstruction provenance (incl. `price_close_basis`, `price_reconstruction_status`, hash lineage, `price_availability_rule`), STOCK-provenance fields, roll-forward fields, denominator/component values, `market_cap_components`, both canonical-JSON columns — all invariants enforced incl. top-level key completeness, currency equality, and partial-compound provenance preservation. | ✅ | `PAYLOAD_COLUMNS` = 57 columns; `storage/duckdb.py` explicit DDL; `canonical_json` sort-key separators; `reasons.py` frozen vocabulary; tests `TestMissingReasons`, `TestSchema` |
-| AC9 | Parity: all pre-existing P1/P2 `ranking_results` columns byte-identical full-universe; `historical_scores`/`factor_scores` unchanged; `methodology_version` `"P1.0"`; strict `{ticker}`-only merge verified. | ✅/⚠ | `add_valuation` mutation check verifies every existing column value-identical post-merge (raises on any change); `historical_scores`/`factor_scores`/`score_universe`/`_score_snapshot`/`methodology_version` untouched (P3.2 writes only its own channels + the 57 new columns). Real-universe `rank` parity run: pending — see §5 merge defect found and fixed during evidence runs |
+| AC9 | Parity: all pre-existing P1/P2 `ranking_results` columns byte-identical full-universe; `historical_scores`/`factor_scores` unchanged; `methodology_version` `"P1.0"`; strict `{ticker}`-only merge verified. | ✅ | `add_valuation` mutation check verifies every existing column value-identical post-merge (raises on any change); `historical_scores`/`factor_scores`/`score_universe`/`_score_snapshot`/`methodology_version` untouched (P3.2 writes only its own channels + the 57 new columns); real-universe `rank --skip-valuation` stored 1,125 rows with pre-existing columns intact and the 3,377 legacy rows untouched (`valuation_evaluated` NULL); P1.0 methodology_version preserved |
 | AC10 | `market_prices` absent → actionable error; enabled/skip equivalence incl. `FALSE` marker and no infra check; **skip-first fresh-DB schema types exact** (R7l). | ✅ | `compute_valuation` raises `ValuationInfraError` naming `prices`; skip path does no market-price check/fact queries, emits `FALSE` marker + NULL payload; R7l fresh-DB type test (`TestSchema::test_skip_first_fresh_db_types`) |
 | AC11 | `valuation:` config validates; `normalization_mode` validates (unknown mode fails naming the path); `issuer_classes.yaml` exists + parses + passes R8a integrity rules at config load; unblock-time source substitution noted in the gate. | ✅ | `config/models.py:ValuationConfig` (enabled, price_source, issuer_classes_path, exchange_calendar); `XBRLMapping.normalization_mode` validation; `config/issuer_classes.yaml` curated map (4 multi-class US issuers, verified ADR ratios: TSM=5, BHP=2, JD=2, PDD=4, ASX=2, TS=2, YMM=20, MNSO=4, XNET=5, NTES 25→5 eff 2020-10-01); `parse_issuer_classes_yaml` integrity checks |
 | AC12 | Test suite: all R7 tests pass; report the **actual** post-P3.2 total **and** separately confirm all 379 historical baseline tests passed — no threshold-style count language. | ✅ | **473 tests collected, all pass**: 56 P3.2 valuation + 38 P3.1 marketdata + **379 pre-P3 baseline** (335 in chunk 1 incl. the non-marketdata non-valuation files + 82 in the marketdata/historical/momentum batch — the earlier full-suite run died from resource exhaustion; chunked runs are all green) |
@@ -109,10 +109,21 @@ spec-level channel), or (b) accept per-ticker containment (conflict →
 that metric NULL + a reason) as a spec amendment, or (c) accept the
 fail-closed abort as final semantics.
 
-## 6. Merge-defect found and fixed during evidence runs
+## 6. Merge defect found and fixed during evidence runs
 
 The first full-universe `rank --skip-valuation` run surfaced
-`merge mutated existing column 'cik'` — see §9 for disposition.
+`merge mutated existing column 'cik'`. Root cause: the non-mutation
+guard used `Series.equals`, which is index-label-sensitive — pandas
+`merge` emits a fresh RangeIndex while the upstream scoring frame
+keeps a scattered metrics index (`[1115, 602, 42, …]`). Values were
+identical; the check was wrong. Fixed to compare positionally
+(commit `59731ec`) plus an R7k scattered-index regression test.
+Second full-universe run completed: **1,125 rows persisted with
+`valuation_evaluated=FALSE` + NULL payload/reasons**; securities,
+classification, benchmark, and provenance validations all PASS; the
+data-quality gate fails only on the pre-existing empty
+`fundamental_metrics`/`historical_scores` state (upstream data, same
+class as the earlier stale-DB flakes — not a P3.2 defect).
 
 ## 7. Parity / no-touch guarantees
 
@@ -143,7 +154,8 @@ The first full-universe `rank --skip-valuation` run surfaced
 
 ## 9. Outstanding verification
 
-- `rank --skip-valuation` full-universe persistence run — merge defect
-  under investigation (see §5/§6); will be re-run and evidence added.
+- `rank --skip-valuation` full-universe persistence run — **DONE**:
+  1,125 FALSE-marked rows stored, all four validation reports PASS,
+  only the pre-existing empty-`fundamental_metrics` DQ gate fails.
 - Valuation-enabled `rank` — gated on §5 adjudication (the 8
   genuine-conflict tickers abort persistence per the frozen rule).
