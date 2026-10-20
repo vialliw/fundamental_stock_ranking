@@ -237,7 +237,7 @@ def ratio_row_id(entry: dict[str, Any]) -> list[Any]:
     return [
         entry["issuer_key"],
         entry["adr_ticker"],
-        str(entry["effective_date"]),
+        str(entry["effective_date"])[:10],
         entry["revision_seq"],
         entry["map_version"],
     ]
@@ -348,7 +348,16 @@ class GovernanceLoader:
             if _manifest_hash(new_classes, new_bindings) == _manifest_hash(
                 classes_db, bindings_db
             ):
-                return {"map_version": current, "changed": False}
+                # snapshot domain unchanged — but a same-version ADR
+                # ratio append (revision_seq correction) is still legal:
+                # ratios are cumulative outside the snapshot domain and
+                # carry their own event.
+                new_ratios = self._new_ratio_rows(content.ratios, current)
+                if not new_ratios:
+                    return {"map_version": current, "changed": False}
+                return self._append_ratio_rows(
+                    new_ratios, current, provenance_ref
+                )
 
         version = current + 1
         prev_classes, prev_bindings = (
@@ -423,38 +432,7 @@ class GovernanceLoader:
         # ratio rows are cumulative — only NEW ratio rows insert at this
         # version (a re-declared identical row is a reaffirmation, kept
         # at its original version)
-        existing_ratios = self.db.query_df(
-            "SELECT issuer_key, adr_ticker, effective_date, revision_seq, "
-            "ratio, public_at, public_by_date, provenance_ref "
-            "FROM adr_ratio_history"
-        ).to_dict("records")
-        existing_ratio_keys = {
-            (
-                r["issuer_key"], r["adr_ticker"], str(r["effective_date"]),
-                int(r["revision_seq"]),
-            )
-            for r in existing_ratios
-        }
-        ratio_rows = []
-        for r in content.ratios:
-            key = (
-                r.issuer_key, r.adr_ticker, str(r.effective_date), r.revision_seq
-            )
-            if key in existing_ratio_keys:
-                continue
-            ratio_rows.append(
-                {
-                    "issuer_key": r.issuer_key,
-                    "adr_ticker": r.adr_ticker,
-                    "effective_date": r.effective_date,
-                    "revision_seq": r.revision_seq,
-                    "ratio": r.ratio,
-                    "public_at": r.public_at,
-                    "public_by_date": r.public_by_date,
-                    "provenance_ref": r.provenance_ref,
-                    "map_version": version,
-                }
-            )
+        ratio_rows = self._new_ratio_rows(content.ratios, version)
 
         manifest = _manifest_hash(class_rows, binding_rows)
         diff = _diff_hash(inserted_ids, removed_ids)
@@ -467,6 +445,7 @@ class GovernanceLoader:
             binding_rows, ratio_rows, inserted_ids, removed_ids,
             now, provenance_ref,
         )
+        self._validate_events(events, inserted_ids, removed_ids, ratio_rows)
 
         con = self.db._con
         con.execute("BEGIN TRANSACTION")
@@ -535,6 +514,180 @@ class GovernanceLoader:
             "events": len(events),
             "ratios_new": len(ratio_rows),
         }
+
+    def _new_ratio_rows(
+        self, ratios: list[RatioEntry], map_version: int
+    ) -> list[dict[str, Any]]:
+        """Ratio rows in `content` not already present (identity =
+        issuer, ticker, effective_date, revision_seq)."""
+        existing = self.db.query_df(
+            "SELECT issuer_key, adr_ticker, effective_date, revision_seq "
+            "FROM adr_ratio_history"
+        ).to_dict("records")
+        existing_keys = {
+            (
+                r["issuer_key"], r["adr_ticker"],
+                str(r["effective_date"])[:10], int(r["revision_seq"]),
+            )
+            for r in existing
+        }
+        out = []
+        for r in ratios:
+            key = (
+                r.issuer_key, r.adr_ticker, str(r.effective_date)[:10],
+                r.revision_seq,
+            )
+            if key in existing_keys:
+                continue
+            out.append(
+                {
+                    "issuer_key": r.issuer_key,
+                    "adr_ticker": r.adr_ticker,
+                    "effective_date": r.effective_date,
+                    "revision_seq": r.revision_seq,
+                    "ratio": r.ratio,
+                    "public_at": r.public_at,
+                    "public_by_date": r.public_by_date,
+                    "provenance_ref": r.provenance_ref,
+                    "map_version": map_version,
+                }
+            )
+        return out
+
+    def _append_ratio_rows(
+        self, ratio_rows: list[dict[str, Any]], version: int,
+        provenance_ref: str,
+    ) -> dict[str, Any]:
+        """Same-map_version ADR ratio append: cumulative rows under the
+        CURRENT version (no version bump, no new snapshot row — ratios
+        are outside the manifest/diff domain), plus ADR_RATIO_CHANGE
+        events, in ONE transaction."""
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        events = []
+        for r in ratio_rows:
+            scope = {
+                "tickers": [r["adr_ticker"]],
+                "changed_price_dates": None,
+                "covers": [canonical_json(ratio_row_id(r))],
+                "removes": [],
+            }
+            event_id = hashlib.sha256(
+                canonical_json(
+                    [EVENT_ADR_RATIO_CHANGE, r["issuer_key"], version, scope]
+                ).encode()
+            ).hexdigest()
+            events.append(
+                {
+                    "event_id": event_id,
+                    "event_type": EVENT_ADR_RATIO_CHANGE,
+                    "issuer_key": r["issuer_key"],
+                    "map_version": version,
+                    "affected_scope": canonical_json(scope),
+                    "emitted_at": now,
+                    "provenance_ref": provenance_ref,
+                }
+            )
+        self._validate_events(events, [], [], ratio_rows)
+        con = self.db._con
+        con.execute("BEGIN TRANSACTION")
+        try:
+            for r in ratio_rows:
+                con.execute(
+                    "INSERT INTO adr_ratio_history (issuer_key, adr_ticker, "
+                    "effective_date, revision_seq, ratio, public_at, "
+                    "public_by_date, provenance_ref, map_version) "
+                    "VALUES (?,?,?,?,?,?,?,?,?)",
+                    [r["issuer_key"], r["adr_ticker"], r["effective_date"],
+                     r["revision_seq"], r["ratio"], r["public_at"],
+                     r["public_by_date"], r["provenance_ref"], r["map_version"]],
+                )
+            for ev in events:
+                con.execute(
+                    "INSERT INTO valuation_dependency_events (event_id, "
+                    "event_type, issuer_key, map_version, affected_scope, "
+                    "emitted_at, provenance_ref) VALUES (?,?,?,?,?,?,?)",
+                    [ev["event_id"], ev["event_type"], ev["issuer_key"],
+                     ev["map_version"], ev["affected_scope"], ev["emitted_at"],
+                     ev["provenance_ref"]],
+                )
+            con.execute("COMMIT")
+        except Exception:
+            con.execute("ROLLBACK")
+            raise
+        return {
+            "map_version": version,
+            "changed": True,
+            "events": len(events),
+            "ratios_new": len(ratio_rows),
+        }
+
+    def _validate_events(
+        self,
+        events: list[dict[str, Any]],
+        inserted_ids: list[list],
+        removed_ids: list[list],
+        ratio_rows: list[dict],
+    ) -> None:
+        """Load validation (R8a): every covers/removes identifier must
+        resolve to a real inserted/removed row; uniqueness is per
+        lifecycle role — an identifier appears at most once in covers
+        (its insertion version) and at most once in removes (its
+        removal version) across ALL events; the same identifier in one
+        covers and one removes is the normal lifecycle. Duplicates or
+        dangling identifiers fail the load."""
+        legal_covers = {canonical_json(x) for x in inserted_ids} | {
+            canonical_json(ratio_row_id(r)) for r in ratio_rows
+        }
+        legal_removes = {canonical_json(x) for x in removed_ids}
+        prior_covers: set[str] = set()
+        prior_removes: set[str] = set()
+        for ev in self.db.query_df(
+            "SELECT affected_scope FROM valuation_dependency_events"
+        ).to_dict("records"):
+            scope = parse_canonical_json(ev["affected_scope"])
+            prior_covers.update(scope.get("covers") or [])
+            prior_removes.update(scope.get("removes") or [])
+
+        seen_covers: set[str] = set()
+        seen_removes: set[str] = set()
+        for ev in events:
+            scope = parse_canonical_json(ev["affected_scope"])
+            for cid in scope.get("covers") or []:
+                rid = parse_canonical_json(cid)
+                if len(rid) not in (3, 4, 5):
+                    raise GovernanceError(
+                        f"malformed covers identifier {cid!r} in "
+                        f"{ev['event_type']} event"
+                    )
+                if cid not in legal_covers:
+                    raise GovernanceError(
+                        f"dangling covers identifier {cid!r} — no "
+                        f"inserted row in {ev['event_type']} event"
+                    )
+                if cid in seen_covers or cid in prior_covers:
+                    raise GovernanceError(
+                        f"duplicate covers identifier {cid!r} — an "
+                        "identifier may appear in covers at most once"
+                    )
+                seen_covers.add(cid)
+            for cid in scope.get("removes") or []:
+                rid = parse_canonical_json(cid)
+                if len(rid) not in (3, 4):
+                    raise GovernanceError(
+                        f"malformed removes identifier {cid!r} in "
+                        f"{ev['event_type']} event"
+                    )
+                if cid not in legal_removes:
+                    raise GovernanceError(
+                        f"dangling removes identifier {cid!r} — no "
+                        f"removed row in {ev['event_type']} event"
+                    )
+                if cid in seen_removes or cid in prior_removes:
+                    raise GovernanceError(
+                        f"duplicate removes identifier {cid!r} — an "
+                        "identifier may appear in removes at most once"
+                    )
+                seen_removes.add(cid)
 
     def _issuer_closure(
         self, issuer_rows: list[dict], binding_rows: list[dict], issuer_key: str
@@ -783,12 +936,21 @@ def applicable_adr_ratio(
     price_asof_date: date,
     session_close: datetime | None,
 ) -> dict[str, Any] | None:
-    """Frozen selection: max effective_date <= price_asof_date whose
-    publicity evidence precedes the session close — public_at <= close
-    when timestamp evidence exists, else strict public_by_date <
-    price_asof_date; same effective_date → highest public revision_seq;
-    final tie → greatest map_version."""
-    rows = self_rows(db, adr_ticker)
+    return select_adr_ratio(
+        self_rows(db, adr_ticker), price_asof_date, session_close
+    )
+
+
+def select_adr_ratio(
+    rows: list[dict[str, Any]],
+    price_asof_date: date,
+    session_close: datetime | None,
+) -> dict[str, Any] | None:
+    """Frozen selection over an explicit row set: max effective_date <=
+    price_asof_date whose publicity evidence precedes the session close —
+    public_at <= close when timestamp evidence exists, else strict
+    public_by_date < price_asof_date; same effective_date → highest
+    public revision_seq; final tie → greatest map_version."""
     candidates = []
     for r in rows:
         eff = r["effective_date"]

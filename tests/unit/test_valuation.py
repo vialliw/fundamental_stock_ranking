@@ -16,7 +16,9 @@ from stock_fundamental.valuation.calendar import session_close
 from stock_fundamental.valuation.canonical import canonical_json, fact_identity_hash, parse_canonical_json
 from stock_fundamental.valuation.consumer import (
     InvalidationConsumer,
+    detect_diff_gaps,
     detect_uncovered_rows,
+    emit_catch_up_events,
     verify_diff_completeness,
     verify_snapshot_manifests,
     GovernanceVerificationError,
@@ -1137,6 +1139,392 @@ issuers:
         assert events
         assert events[0]["event_type"] == "ISSUER_CLASS_MAP_CHANGE"
         assert "ZZZ" in parse_canonical_json(events[0]["affected_scope"])["tickers"]
+
+
+_V1 = """\
+issuers:
+  - issuer_key: ISS1
+    provenance_ref: "r"
+    classes:
+      - economic_class_id: CA
+        instrument_role: ORDINARY
+        tickers: [AAA]
+"""
+
+_TWO_CLASS = """\
+issuers:
+  - issuer_key: ISS1
+    provenance_ref: "r"
+    classes:
+      - economic_class_id: CA
+        instrument_role: ORDINARY
+        tickers: [AAA]
+      - economic_class_id: CB
+        instrument_role: ORDINARY
+        tickers: [BBB]
+"""
+
+_ADR_V1 = """\
+issuers:
+  - issuer_key: ISS1
+    provenance_ref: "r"
+    classes:
+      - economic_class_id: ADS
+        instrument_role: ADR
+        tickers: [ADR1]
+        adr_ratios:
+          - effective_date: "2020-01-01"
+            revision_seq: 1
+            ratio: "5"
+            public_by_date: "2020-01-02"
+            provenance_ref: "sec:20f"
+"""
+
+_ADR_V1_REV2 = """\
+issuers:
+  - issuer_key: ISS1
+    provenance_ref: "r"
+    classes:
+      - economic_class_id: ADS
+        instrument_role: ADR
+        tickers: [ADR1]
+        adr_ratios:
+          - effective_date: "2020-01-01"
+            revision_seq: 1
+            ratio: "5"
+            public_by_date: "2020-01-02"
+            provenance_ref: "sec:20f"
+          - effective_date: "2020-01-01"
+            revision_seq: 2
+            ratio: "10"
+            public_by_date: "2021-06-01"
+            provenance_ref: "sec:20f-correction"
+"""
+
+
+def _load_map(db, tmp_path: Path, body: str, ref: str = "r"):
+    return GovernanceLoader(db).load(
+        parse_issuer_classes_yaml(_map_yaml(tmp_path, body)), ref
+    )
+
+
+class TestGovernanceR7r:
+    """R7r: snapshot manifests, diff-completeness catch-ups, event load
+    validation, ADR revision semantics, consumer scoping."""
+
+    def test_insert_then_remove_lifecycle_validates(self, tmp_path):
+        db = _db(tmp_path)
+        _load_map(db, tmp_path, _V1)
+        _load_map(db, tmp_path, _TWO_CLASS)  # v2 inserts BBB
+        _load_map(db, tmp_path, _V1)         # v3 removes BBB
+        verify_snapshot_manifests(db)
+        for v in (1, 2, 3):
+            verify_diff_completeness(db, v)
+        covered, removed = set(), set()
+        for ev in db.query_df(
+            "SELECT affected_scope FROM valuation_dependency_events"
+        ).to_dict("records"):
+            s = parse_canonical_json(ev["affected_scope"])
+            covered |= set(s.get("covers") or [])
+            removed |= set(s.get("removes") or [])
+        bbb_id = canonical_json(["ISS1", "BBB", 2])
+        # normal lifecycle: covered at insertion version, removed later
+        assert bbb_id in covered and bbb_id in removed
+
+    def test_unevented_removal_caught_by_diff_completeness(self, tmp_path):
+        db = _db(tmp_path)
+        _load_map(db, tmp_path, _TWO_CLASS)
+        _load_map(db, tmp_path, _V1)  # v2 removes BBB
+        ev = db.query_df(
+            "SELECT event_id, affected_scope FROM "
+            "valuation_dependency_events WHERE map_version = 2"
+        ).to_dict("records")[0]
+        s = parse_canonical_json(ev["affected_scope"])
+        s["removes"] = []  # suppress the removal evidence
+        db.execute(
+            "UPDATE valuation_dependency_events SET affected_scope = ? "
+            "WHERE event_id = ?",
+            [canonical_json(s), ev["event_id"]],
+        )
+        gaps = detect_diff_gaps(db)
+        assert gaps and all(g["map_version"] == 2 for g in gaps)
+        scope = parse_canonical_json(gaps[0]["affected_scope"])
+        removed_id = canonical_json(["ISS1", "BBB", 1])
+        assert removed_id in scope["removes"]
+        # catch-up closure spans old + new issuer unions
+        assert set(scope["tickers"]) == {"AAA", "BBB"}
+        emit_catch_up_events(db)
+        verify_diff_completeness(db, 2)
+
+    def test_completely_unevented_version_caught(self, tmp_path):
+        db = _db(tmp_path)
+        _load_map(db, tmp_path, _V1)
+        _load_map(db, tmp_path, _TWO_CLASS)
+        db.execute(
+            "DELETE FROM valuation_dependency_events WHERE map_version = 2"
+        )
+        emit_catch_up_events(db)
+        verify_diff_completeness(db, 2)
+
+    def test_same_version_adr_revision_consistent(self, tmp_path):
+        db = _db(tmp_path)
+        r1 = _load_map(db, tmp_path, _ADR_V1)
+        assert r1["map_version"] == 1
+        r2 = _load_map(db, tmp_path, _ADR_V1_REV2)
+        # producer contract: unconditional event even under unchanged
+        # map_version; no version bump, no new snapshot row
+        assert r2["map_version"] == 1 and r2["changed"] is True
+        evs = db.query_df(
+            "SELECT event_type, map_version, affected_scope FROM "
+            "valuation_dependency_events WHERE event_type = "
+            "'ADR_RATIO_CHANGE' ORDER BY emitted_at"
+        ).to_dict("records")
+        assert len(evs) == 2 and all(int(e["map_version"]) == 1 for e in evs)
+        verify_snapshot_manifests(db)
+        # typed projection excludes the ratio id — snapshot diff equality
+        # still holds despite the new event at version 1
+        verify_diff_completeness(db, 1)
+
+    def test_duplicate_covers_entry_fails_validation(self, tmp_path):
+        db = _db(tmp_path)
+        loader = GovernanceLoader(db)
+        _load_map(db, tmp_path, _V1)
+        cid = canonical_json(["ISS1", "ZZZ", 9])
+        ev = {
+            "event_type": "ISSUER_CLASS_MAP_CHANGE",
+            "affected_scope": canonical_json(
+                {"tickers": ["ZZZ"], "covers": [cid, cid], "removes": []}
+            ),
+        }
+        with pytest.raises(GovernanceError, match="duplicate"):
+            loader._validate_events([ev], [["ISS1", "ZZZ", 9]], [], [])
+
+    def test_dangling_identifier_fails_validation(self, tmp_path):
+        db = _db(tmp_path)
+        loader = GovernanceLoader(db)
+        _load_map(db, tmp_path, _V1)
+        ev = {
+            "event_type": "ISSUER_CLASS_MAP_CHANGE",
+            "affected_scope": canonical_json(
+                {
+                    "tickers": ["ZZZ"],
+                    "covers": [canonical_json(["ISS1", "ZZZ", 9])],
+                    "removes": [],
+                }
+            ),
+        }
+        with pytest.raises(GovernanceError, match="dangling"):
+            loader._validate_events([ev], [], [], [])
+        # removes id not in the removed set is equally dangling
+        ev["affected_scope"] = canonical_json(
+            {
+                "tickers": ["ZZZ"],
+                "covers": [],
+                "removes": [canonical_json(["ISS1", "AAA", 1])],
+            }
+        )
+        with pytest.raises(GovernanceError, match="dangling"):
+            loader._validate_events([ev], [], [], [])
+
+    def test_unevented_binding_reattribution_distinct_by_pk(self, tmp_path):
+        import yaml
+
+        db = _db(tmp_path)
+        fact = {
+            "cik": "1", "ticker": "AAA", "taxonomy": "dei",
+            "concept": "EntityCommonStockSharesOutstanding",
+            "accn": "a1", "filed": "2025-01-01", "form": "10-Q",
+            "fy": 2025, "fp": "Q1", "frame": None, "start_date": None,
+            "end_date": None, "instant_date": "2024-12-31",
+            "unit": "shares", "value": 1000,
+        }
+
+        def _doc(class_id):
+            d = yaml.safe_load(_V1)
+            d["fact_bindings"] = [
+                {
+                    "issuer_key": "ISS1",
+                    "economic_class_id": class_id,
+                    "provenance_ref": "r",
+                    "fact": fact,
+                }
+            ]
+            return yaml.safe_dump(d)
+
+        _load_map(db, tmp_path, _doc("CA"))          # v1: fact -> CA
+        _load_map(db, tmp_path, _doc("CB"))          # v2: same hash -> CB
+        h = fact_identity_hash(fact)
+        rows = db.query_df(
+            "SELECT economic_class_id, map_version FROM "
+            "issuer_class_fact_bindings WHERE fact_identity_hash = ? "
+            "ORDER BY map_version",
+            [h],
+        ).to_dict("records")
+        # same fact_identity_hash, distinct PK-level identifiers
+        assert [(r["economic_class_id"], int(r["map_version"]))
+                for r in rows] == [("CA", 1), ("CB", 2)]
+        db.execute(
+            "DELETE FROM valuation_dependency_events WHERE map_version = 2"
+        )
+        emit_catch_up_events(db)
+        verify_diff_completeness(db, 2)
+
+    def test_map_version_numeric_ordering(self, tmp_path):
+        db = _db(tmp_path)
+        db.execute(
+            "INSERT INTO governance_snapshots (map_version, manifest_hash, "
+            "diff_hash, emitted_at, provenance_ref) VALUES "
+            "(9,'x','x',CURRENT_TIMESTAMP,'r'),"
+            "(10,'x','x',CURRENT_TIMESTAMP,'r')"
+        )
+        # lexical max would be "9"; numeric must be 10
+        assert GovernanceLoader(db).current_version() == 10
+        r = _load_map(db, tmp_path, _V1)
+        assert r["map_version"] == 11
+
+    def test_aborted_load_leaves_previous_current(self, tmp_path):
+        db = _db(tmp_path)
+        _load_map(db, tmp_path, _V1)
+
+        class _FailCon:
+            def __init__(self, real):
+                self._real = real
+
+            def execute(self, sql, params=None):
+                if "INSERT INTO valuation_dependency_events" in str(sql):
+                    raise RuntimeError("mid-version failure")
+                return (
+                    self._real.execute(sql, params)
+                    if params is not None
+                    else self._real.execute(sql)
+                )
+
+            def __getattr__(self, k):
+                return getattr(self._real, k)
+
+        real = db._con
+        db._con = _FailCon(real)
+        try:
+            with pytest.raises(RuntimeError):
+                _load_map(db, tmp_path, _TWO_CLASS)
+        finally:
+            db._con = real
+        assert GovernanceLoader(db).current_version() == 1
+        assert db.query_df(
+            "SELECT COUNT(*) AS c FROM issuer_classes WHERE map_version = 2"
+        ).iloc[0]["c"] == 0
+        assert db.query_df(
+            "SELECT COUNT(*) AS c FROM governance_snapshots WHERE "
+            "map_version = 2"
+        ).iloc[0]["c"] == 0
+
+    def test_absent_ticker_unmapped_going_forward(self, tmp_path):
+        db = _db(tmp_path)
+        _load_map(db, tmp_path, _TWO_CLASS)
+        _load_map(db, tmp_path, _V1)  # BBB absent from the new snapshot
+        cm = current_class_map(db)
+        assert "AAA" in cm and "BBB" not in cm
+        # removal = absence; the old-version row is retained
+        assert len(
+            db.query_df(
+                "SELECT * FROM issuer_classes WHERE ticker = 'BBB'"
+            ).to_dict("records")
+        ) == 1
+
+    def test_moved_ticker_emits_both_issuer_events(self, tmp_path):
+        db = _db(tmp_path)
+        _load_map(db, tmp_path, _V1)
+        _load_map(
+            db, tmp_path, _V1.replace("ISS1", "ISS2")
+        )  # AAA moves ISS1 -> ISS2
+        evs = db.query_df(
+            "SELECT issuer_key FROM valuation_dependency_events "
+            "WHERE map_version = 2"
+        ).to_dict("records")
+        assert {"ISS1", "ISS2"} <= {e["issuer_key"] for e in evs}
+
+    def test_adr_changed_price_dates_exact(self, tmp_path):
+        db = _db(tmp_path, tickers=("ADR1",))
+        con = db._con
+        con.execute(
+            "INSERT INTO ranking_results (ticker, analysis_date, "
+            "valuation_evaluated, price_asof_date) VALUES "
+            "('ADR1','2025-10-20',TRUE,'2025-10-10'),"
+            "('ADR1','2025-10-20',TRUE,'2025-10-17')"
+        )
+        for rev, eff, ratio, pbd in (
+            (1, "2020-01-01", "5", "2020-01-02"),
+            (2, "2025-10-15", "10", "2025-10-16"),
+        ):
+            con.execute(
+                "INSERT INTO adr_ratio_history (issuer_key, adr_ticker, "
+                "effective_date, revision_seq, ratio, public_at, "
+                "public_by_date, provenance_ref, map_version) VALUES "
+                "('ISS1','ADR1',?, ?, ?, NULL, ?, 'r', 1)",
+                [eff, rev, ratio, pbd],
+            )
+        covered = {canonical_json(["ISS1", "ADR1", "2025-10-15", 2, 1])}
+        cons = InvalidationConsumer(db, "yfinance")
+        changed = cons._adr_changed_dates("ADR1", covered)
+        # the 10-10 session predates the new effective window — only
+        # 10-17's applicable ratio differs
+        assert changed == [date(2025, 10, 17)]
+
+    def test_adr_scope_keys_on_price_asof_not_analysis_date(self, tmp_path):
+        db = _db(tmp_path, tickers=("ADR1",))
+        con = db._con
+        # weekend/stale row: analysis_date Monday, price_asof Friday
+        con.execute(
+            "INSERT INTO ranking_results (ticker, analysis_date, "
+            "valuation_evaluated, price_asof_date) VALUES "
+            "('ADR1','2025-10-20',TRUE,'2025-10-17')"
+        )
+        df = db.query_df(
+            "SELECT DISTINCT analysis_date FROM ranking_results WHERE "
+            "ticker = ? AND valuation_evaluated = TRUE AND "
+            "price_asof_date IN (?)",
+            ["ADR1", date(2025, 10, 17)],
+        )
+        assert [str(r["analysis_date"])[:10]
+                for r in df.to_dict("records")] == ["2025-10-20"]
+
+    def test_manifest_mismatch_blocks_consume(self, tmp_path):
+        db = _db(tmp_path)
+        _load_map(db, tmp_path, _V1)
+        db.execute(
+            "UPDATE issuer_classes SET economic_class_id = 'TAMPERED' "
+            "WHERE ticker = 'AAA'"
+        )
+        with pytest.raises(GovernanceVerificationError):
+            InvalidationConsumer(db, "yfinance").consume()
+
+    def test_p32_event_re_derives_and_acks(self, tmp_path):
+        db = _db(tmp_path)
+        con = db._con
+        con.execute(
+            "INSERT INTO ranking_results (ticker, analysis_date, "
+            "valuation_evaluated) VALUES ('AAA', ?, TRUE)",
+            [D],
+        )
+        _load_map(db, tmp_path, _V1)
+        cons = InvalidationConsumer(
+            db,
+            "yfinance",
+            engine_kwargs={
+                "price_store": FakePriceStore({"AAA": _price("AAA")}),
+                "facts": _facts_df(_full_facts("AAA")),
+                "events_by_ticker": {},
+                "class_map": {},
+                "issuers": {},
+                "bindings": [],
+            },
+        )
+        out = cons.consume()
+        assert out["p32_events_consumed"] >= 1
+        acks = db.query_df(
+            "SELECT * FROM valuation_dependency_acks"
+        ).to_dict("records")
+        assert len(acks) == 1
 
 
 # ----------------------------------------------------------------- merge

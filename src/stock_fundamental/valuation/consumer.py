@@ -80,6 +80,58 @@ def _semantic_binding_key(r: dict[str, Any]) -> tuple:
     )
 
 
+def _version_diff(
+    db: Any, version: int
+) -> tuple[dict[tuple, list], dict[tuple, list]]:
+    """Reconstruct the recorded predecessor→current semantic diff for a
+    committed version from the retained versioned rows. Returns
+    (prev_sem, new_sem) maps: semantic key -> canonical row id."""
+    classes, bindings = _snapshot_rows(db, version)
+    prev_classes, prev_bindings = (
+        _snapshot_rows(db, version - 1) if version > 1 else ([], [])
+    )
+    prev_sem = {
+        **{_semantic_class_key(r): class_row_id(r) for r in prev_classes},
+        **{_semantic_binding_key(r): binding_row_id(r) for r in prev_bindings},
+    }
+    new_sem = {
+        **{_semantic_class_key(r): class_row_id(r) for r in classes},
+        **{_semantic_binding_key(r): binding_row_id(r) for r in bindings},
+    }
+    return prev_sem, new_sem
+
+
+def _recorded_diff(
+    db: Any, version: int
+) -> tuple[set[str], set[str]]:
+    """(inserted, removed) canonical-json row ids recorded by `version`'s
+    snapshot diff — restricted to the two snapshot tables."""
+    prev_sem, new_sem = _version_diff(db, int(version))
+    inserted = {
+        canonical_json(new_sem[k]) for k in new_sem.keys() - prev_sem.keys()
+    }
+    removed = {
+        canonical_json(prev_sem[k]) for k in prev_sem.keys() - new_sem.keys()
+    }
+    return inserted, removed
+
+
+def _evented_ids(db: Any, version: int | None = None) -> set[str]:
+    """Canonical-json ids appearing in covers/removes members of events,
+    optionally restricted to one map_version."""
+    sql = "SELECT affected_scope FROM valuation_dependency_events"
+    params: list[Any] = []
+    if version is not None:
+        sql += " WHERE map_version = ?"
+        params.append(version)
+    covered: set[str] = set()
+    for ev in db.query_df(sql, params).to_dict("records"):
+        scope = parse_canonical_json(ev["affected_scope"])
+        for cid in (scope.get("covers") or []) + (scope.get("removes") or []):
+            covered.add(cid)
+    return covered
+
+
 def verify_snapshot_manifests(db: Any) -> None:
     """Recompute manifest + diff hashes for every committed version and
     compare to recorded; a mismatch is a fail-closed error."""
@@ -97,26 +149,11 @@ def verify_snapshot_manifests(db: Any) -> None:
                 f"governance_snapshots v{n}: manifest_hash mismatch — "
                 "versioned rows diverge from the recorded manifest"
             )
-        prev_classes, prev_bindings = (
-            _snapshot_rows(db, n - 1) if n > 1 else ([], [])
-        )
-        prev_sem = {
-            **{_semantic_class_key(r): class_row_id(r) for r in prev_classes},
-            **{_semantic_binding_key(r): binding_row_id(r) for r in prev_bindings},
-        }
-        new_sem = {
-            **{_semantic_class_key(r): class_row_id(r) for r in classes},
-            **{_semantic_binding_key(r): binding_row_id(r) for r in bindings},
-        }
-        inserted = sorted(
-            [new_sem[k] for k in new_sem.keys() - prev_sem.keys()],
-            key=canonical_json,
-        )
-        removed = sorted(
-            [prev_sem[k] for k in prev_sem.keys() - new_sem.keys()],
-            key=canonical_json,
-        )
-        if _diff_hash(inserted, removed) != v["diff_hash"]:
+        inserted, removed = _recorded_diff(db, n)
+        if _diff_hash(
+            sorted((parse_canonical_json(x) for x in inserted), key=canonical_json),
+            sorted((parse_canonical_json(x) for x in removed), key=canonical_json),
+        ) != v["diff_hash"]:
             raise GovernanceVerificationError(
                 f"governance_snapshots v{n}: diff_hash mismatch — "
                 "recorded diff diverges from retained versioned rows"
@@ -126,57 +163,149 @@ def verify_snapshot_manifests(db: Any) -> None:
 def verify_diff_completeness(db: Any, version: int) -> None:
     """The union of covers ∪ removes restricted to snapshot-table ids
     across all events of `version` must equal the recorded diff."""
-    from .governance import _diff_hash
-
-    events = db.query_df(
-        "SELECT affected_scope FROM valuation_dependency_events "
-        "WHERE map_version = ?",
-        [version],
-    ).to_dict("records")
-    covered: set[str] = set()
-    for ev in events:
-        scope = parse_canonical_json(ev["affected_scope"])
-        for cid in (scope.get("covers") or []) + (scope.get("removes") or []):
-            rid = parse_canonical_json(cid)
-            if len(rid) in SNAPSHOT_TABLE_ID_LEN:
-                covered.add(cid)
-
-    n = int(version)
-    classes, bindings = _snapshot_rows(db, n)
-    prev_classes, prev_bindings = (
-        _snapshot_rows(db, n - 1) if n > 1 else ([], [])
-    )
-    prev_sem = {
-        **{_semantic_class_key(r): class_row_id(r) for r in prev_classes},
-        **{_semantic_binding_key(r): binding_row_id(r) for r in prev_bindings},
+    covered = {
+        cid
+        for cid in _evented_ids(db, int(version))
+        if len(parse_canonical_json(cid)) in SNAPSHOT_TABLE_ID_LEN
     }
-    new_sem = {
-        **{_semantic_class_key(r): class_row_id(r) for r in classes},
-        **{_semantic_binding_key(r): binding_row_id(r) for r in bindings},
-    }
-    recorded = {
-        canonical_json(new_sem[k]) for k in new_sem.keys() - prev_sem.keys()
-    } | {
-        canonical_json(prev_sem[k]) for k in prev_sem.keys() - new_sem.keys()
-    }
+    inserted, removed = _recorded_diff(db, int(version))
+    recorded = inserted | removed
     if covered != recorded:
         raise GovernanceVerificationError(
-            f"governance diff v{n}: events cover {len(covered)} ids vs "
+            f"governance diff v{version}: events cover {len(covered)} ids vs "
             f"recorded diff {len(recorded)} — un-evented snapshot change"
         )
 
 
+def _committed_versions(db: Any) -> list[int]:
+    return [
+        int(r["map_version"])
+        for r in db.query_df(
+            "SELECT map_version FROM governance_snapshots ORDER BY map_version"
+        ).to_dict("records")
+    ]
+
+
+def _issuer_tickers_at(db: Any, issuer_key: str, versions: set[int]) -> set[str]:
+    """Tickers under an issuer across the given map_versions."""
+    out: set[str] = set()
+    for v in versions:
+        out |= {
+            r["ticker"]
+            for r in db.query_df(
+                "SELECT ticker FROM issuer_classes WHERE issuer_key = ? "
+                "AND map_version = ?",
+                [issuer_key, v],
+            ).to_dict("records")
+        }
+    return out
+
+
+def detect_diff_gaps(db: Any) -> list[dict[str, Any]]:
+    """Version/diff-level fallback: for every committed map_version, the
+    evented covers ∪ removes (snapshot-table ids only) must equal the
+    recorded diff. Returns synthesized catch-up events covering exactly
+    the un-evented diff elements — tagged at the diff's own version,
+    with ids placed in covers/removes according to their diff role —
+    and a scope spanning the touched issuers' closures across old AND
+    new versions."""
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    events: list[dict[str, Any]] = []
+    for n in _committed_versions(db):
+        inserted, removed = _recorded_diff(db, n)
+        evented = {
+            cid
+            for cid in _evented_ids(db, n)
+            if len(parse_canonical_json(cid)) in SNAPSHOT_TABLE_ID_LEN
+        }
+        gap_ins = sorted(inserted - evented)
+        gap_rem = sorted(removed - evented)
+        if not gap_ins and not gap_rem:
+            continue
+        # group gap ids by issuer, then by kind (class ids len 3,
+        # binding ids len 4) — one catch-up event per (version, issuer,
+        # kind)
+        groups: dict[tuple[str, str], dict[str, list[str]]] = {}
+        for cid in gap_ins:
+            rid = parse_canonical_json(cid)
+            issuer = str(rid[0])
+            kind = (
+                EVENT_ISSUER_CLASS_MAP_CHANGE
+                if len(rid) == 3
+                else EVENT_FACT_BINDING_CHANGE
+            )
+            groups.setdefault((issuer, kind), {"covers": [], "removes": []})
+            groups[(issuer, kind)]["covers"].append(cid)
+        for cid in gap_rem:
+            rid = parse_canonical_json(cid)
+            issuer = str(rid[0])
+            kind = (
+                EVENT_ISSUER_CLASS_MAP_CHANGE
+                if len(rid) == 3
+                else EVENT_FACT_BINDING_CHANGE
+            )
+            groups.setdefault((issuer, kind), {"covers": [], "removes": []})
+            groups[(issuer, kind)]["removes"].append(cid)
+        for (issuer, kind), g in sorted(groups.items()):
+            # scope = the issuer's closure across old AND new versions
+            tickers = sorted(_issuer_tickers_at(db, issuer, {n - 1, n}))
+            scope = {
+                "tickers": tickers,
+                "analysis_date_start": None,
+                "analysis_date_end": None,
+                "covers": sorted(g["covers"]),
+                "removes": sorted(g["removes"]),
+            }
+            event_id = hashlib.sha256(
+                canonical_json(["CATCH_UP", kind, issuer, n, scope]).encode()
+            ).hexdigest()
+            events.append(
+                {
+                    "event_id": event_id,
+                    "event_type": kind,
+                    "issuer_key": issuer,
+                    "map_version": n,
+                    "affected_scope": canonical_json(scope),
+                    "emitted_at": now,
+                    "provenance_ref": "catch-up-fallback",
+                }
+            )
+    return events
+
+
 def detect_uncovered_rows(db: Any) -> list[dict[str, Any]]:
-    """Row-level fallback: every committed governance row must be
-    covered by at least one event's covers/removes. Returns synthesized
-    catch-up events for any uncovered population."""
-    covered: set[str] = set()
-    for ev in db.query_df(
-        "SELECT affected_scope FROM valuation_dependency_events"
-    ).to_dict("records"):
-        scope = parse_canonical_json(ev["affected_scope"])
-        for cid in (scope.get("covers") or []) + (scope.get("removes") or []):
-            covered.add(cid)
+    """Row-level fallback: rows whose complete identifiers appear in NO
+    event's covers/removes member AND in no committed version's recorded
+    diff — EXCLUDING restatements (a snapshot row whose semantic identity
+    is unchanged from its predecessor version is legitimately not a diff
+    element). The version-level fallback handles recorded-diff elements;
+    this level catches ratio rows (outside the diff domain) and true
+    orphan snapshot rows. Returns synthesized catch-up events."""
+    covered = _evented_ids(db)
+    recorded_all: set[str] = set()
+    for n in _committed_versions(db):
+        ins, rem = _recorded_diff(db, n)
+        recorded_all |= ins | rem
+
+    # semantic keys present at each version — a row whose semantic key
+    # exists at (its version - 1) is a reaffirmation, not an orphan
+    sem_at_version: dict[int, set[tuple]] = {}
+    for n in _committed_versions(db):
+        classes_v, bindings_v = _snapshot_rows(db, n)
+        sem_at_version[n] = {
+            _semantic_class_key(r) for r in classes_v
+        } | {
+            _semantic_binding_key(r) for r in bindings_v
+        }
+
+    def _restatement(row: dict[str, Any], kind: str) -> bool:
+        v = int(row["map_version"])
+        key = (
+            _semantic_class_key(row)
+            if kind == "class"
+            else _semantic_binding_key(row)
+        )
+        return v > 1 and key in sem_at_version.get(v - 1, set())
 
     uncovered_classes = db.query_df(
         "SELECT * FROM issuer_classes"
@@ -191,12 +320,12 @@ def detect_uncovered_rows(db: Any) -> list[dict[str, Any]]:
     uncovered: dict[str, dict[str, Any]] = {}
     for r in uncovered_classes:
         cid = canonical_json(class_row_id(r))
-        if cid not in covered:
+        if cid not in covered and cid not in recorded_all and not _restatement(r, "class"):
             uncovered.setdefault(r["issuer_key"], {"classes": [], "bindings": [], "ratios": []})
             uncovered[r["issuer_key"]]["classes"].append(r)
     for r in uncovered_bindings:
         cid = canonical_json(binding_row_id(r))
-        if cid not in covered:
+        if cid not in covered and cid not in recorded_all and not _restatement(r, "binding"):
             uncovered.setdefault(r["issuer_key"], {"classes": [], "bindings": [], "ratios": []})
             uncovered[r["issuer_key"]]["bindings"].append(r)
     for r in uncovered_ratios:
@@ -262,9 +391,10 @@ def detect_uncovered_rows(db: Any) -> list[dict[str, Any]]:
 
 
 def emit_catch_up_events(db: Any) -> int:
-    """Emit catch-up dependency events for any uncovered governance
-    rows; returns the number emitted."""
-    events = detect_uncovered_rows(db)
+    """Emit catch-up dependency events at both detection levels —
+    version/diff gaps first, then row-level uncovered rows — deduplicated
+    by event_id; returns the number emitted."""
+    events = detect_diff_gaps(db) + detect_uncovered_rows(db)
     existing = {
         r["event_id"]
         for r in db.query_df(
@@ -433,13 +563,47 @@ class InvalidationConsumer:
         return {"p31_events_consumed": consumed}
 
     def _adr_changed_dates(
-        self, adr_ticker: str
+        self, adr_ticker: str, covered_ids: set[str]
     ) -> list[date] | None:
-        """For an ADR_RATIO_CHANGE: price dates whose applicable ratio
-        differs between consecutive committed histories. Without a
-        per-version history diff we re-derive conservatively across all
-        persisted rows for the ticker (None → all dates)."""
-        return None
+        """Exact `changed_price_dates`: persisted price_asof_dates whose
+        applicable-ratio selection differs between pre-change history
+        (all rows minus the event's covered rows) and post-change
+        history, replayed under the frozen selection rule. Returns None
+        when the diff is not computable (widen to full closure)."""
+        from decimal import Decimal
+
+        from .governance import select_adr_ratio, self_rows
+
+        rows_full = self_rows(self.db, adr_ticker)
+        rows_pre = [
+            r
+            for r in rows_full
+            if canonical_json(ratio_row_id(r)) not in covered_ids
+        ]
+        if len(rows_pre) == len(rows_full):
+            return None  # covered ids don't resolve — widen
+        persisted = self.db.query_df(
+            "SELECT DISTINCT price_asof_date FROM ranking_results "
+            "WHERE ticker = ? AND valuation_evaluated = TRUE "
+            "AND price_asof_date IS NOT NULL",
+            [adr_ticker],
+        ).to_dict("records")
+        changed: list[date] = []
+        for r in persisted:
+            d = _d(r["price_asof_date"])
+            if d is None:
+                continue
+            close = session_close(d, self.exchange_calendar)
+            post = select_adr_ratio(rows_full, d, close)
+            pre = select_adr_ratio(rows_pre, d, close)
+            same = (post is None and pre is None) or (
+                post is not None
+                and pre is not None
+                and Decimal(str(post["ratio"])) == Decimal(str(pre["ratio"]))
+            )
+            if not same:
+                changed.append(d)
+        return changed
 
     def consume_p32_events(self) -> dict[str, int]:
         """Consume un-acked P3.2 dependency events."""
@@ -480,19 +644,50 @@ class InvalidationConsumer:
             try:
                 if ev["event_type"] == EVENT_ADR_RATIO_CHANGE:
                     # scope by affected price_asof_date — includes stale/
-                    # weekend rows whose analysis date differs
-                    dates = sorted(
-                        {
-                            _d(r["analysis_date"])
-                            for t in tickers
-                            for r in self.db.query_df(
-                                "SELECT DISTINCT analysis_date FROM "
-                                "ranking_results WHERE ticker = ? AND "
-                                "valuation_evaluated = TRUE",
-                                [t],
-                            ).to_dict("records")
-                        }
+                    # weekend rows whose analysis date differs. Exact
+                    # changed_price_dates when computable; widen to the
+                    # full issuer closure otherwise.
+                    covered_ids = set(scope.get("covers") or [])
+                    adr_t = (
+                        parse_canonical_json(next(iter(covered_ids)))[1]
+                        if covered_ids
+                        else (tickers[0] if tickers else None)
                     )
+                    changed = (
+                        self._adr_changed_dates(adr_t, covered_ids)
+                        if adr_t
+                        else None
+                    )
+                    if changed is None:
+                        dates = sorted(
+                            {
+                                _d(r["analysis_date"])
+                                for t in tickers
+                                for r in self.db.query_df(
+                                    "SELECT DISTINCT analysis_date FROM "
+                                    "ranking_results WHERE ticker = ? AND "
+                                    "valuation_evaluated = TRUE",
+                                    [t],
+                                ).to_dict("records")
+                            }
+                        )
+                    elif not changed:
+                        dates = []  # no dependent rows affected — ack only
+                    else:
+                        dates = sorted(
+                            {
+                                _d(r["analysis_date"])
+                                for t in tickers
+                                for r in self.db.query_df(
+                                    "SELECT DISTINCT analysis_date FROM "
+                                    "ranking_results WHERE ticker = ? AND "
+                                    "valuation_evaluated = TRUE AND "
+                                    "price_asof_date IN ("
+                                    + ",".join("?" * len(changed)) + ")",
+                                    [t] + changed,
+                                ).to_dict("records")
+                            }
+                        )
                 else:
                     if d0 is None and d1 is None:
                         dates = sorted(

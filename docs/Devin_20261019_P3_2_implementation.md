@@ -27,12 +27,12 @@ genuine same-precedence source-data conflicts (§5).
 | AC9 | Parity: all pre-existing P1/P2 `ranking_results` columns byte-identical full-universe; `historical_scores`/`factor_scores` unchanged; `methodology_version` `"P1.0"`; strict `{ticker}`-only merge verified. | ✅ | `add_valuation` mutation check verifies every existing column value-identical post-merge (raises on any change); `historical_scores`/`factor_scores`/`score_universe`/`_score_snapshot`/`methodology_version` untouched (P3.2 writes only its own channels + the 57 new columns); real-universe `rank --skip-valuation` stored 1,125 rows with pre-existing columns intact and the 3,377 legacy rows untouched (`valuation_evaluated` NULL); P1.0 methodology_version preserved |
 | AC10 | `market_prices` absent → actionable error; enabled/skip equivalence incl. `FALSE` marker and no infra check; **skip-first fresh-DB schema types exact** (R7l). | ✅ | `compute_valuation` raises `ValuationInfraError` naming `prices`; skip path does no market-price check/fact queries, emits `FALSE` marker + NULL payload; R7l fresh-DB type test (`TestSchema::test_skip_first_fresh_db_types`) |
 | AC11 | `valuation:` config validates; `normalization_mode` validates (unknown mode fails naming the path); `issuer_classes.yaml` exists + parses + passes R8a integrity rules at config load; unblock-time source substitution noted in the gate. | ✅ | `config/models.py:ValuationConfig` (enabled, price_source, issuer_classes_path, exchange_calendar); `XBRLMapping.normalization_mode` validation; `config/issuer_classes.yaml` curated map (4 multi-class US issuers, verified ADR ratios: TSM=5, BHP=2, JD=2, PDD=4, ASX=2, TS=2, YMM=20, MNSO=4, XNET=5, NTES 25→5 eff 2020-10-01); `parse_issuer_classes_yaml` integrity checks |
-| AC12 | Test suite: all R7 tests pass; report the **actual** post-P3.2 total **and** separately confirm all 379 historical baseline tests passed — no threshold-style count language. | ✅ | **473 tests collected, all pass**: 56 P3.2 valuation + 38 P3.1 marketdata + **379 pre-P3 baseline** (335 in chunk 1 incl. the non-marketdata non-valuation files + 82 in the marketdata/historical/momentum batch — the earlier full-suite run died from resource exhaustion; chunked runs are all green) |
+| AC12 | Test suite: all R7 tests pass; report the **actual** post-P3.2 total **and** separately confirm all 379 historical baseline tests passed — no threshold-style count language. | ✅ | **489 tests collected, all pass**: 72 P3.2 valuation (incl. 15 `TestGovernanceR7r` snapshot/diff cases) + 38 P3.1 marketdata + **379 pre-P3 baseline** (335 in chunk 1 incl. the non-marketdata non-valuation files + 82 in the marketdata/historical/momentum batch — the earlier full-suite run died from resource exhaustion; chunked runs are all green) |
 | AC13 (v7) | Price-session anchoring — `instant_date ≤ price_asof_date` and the public-before-`price_session_close` rule (TIMESTAMP branch when `acceptance_datetime` exists, else `CONSERVATIVE_DATE` `filed < price_asof_date`) proven by R7o tests incl. stale-price and weekend cases; `price_availability_rule` persisted. | ✅ | `engine._fact_available` + `calendar.session_close` (XNYS via `exchange_calendars`, early-close verified 2024-07-03 13:00 ET); TIMESTAMP branch reads `filings.acceptance_datetime`; `price_availability_rule` persisted; `TestSessionAvailability` (incl. early-close + weekend) |
 | AC14 (v7) | Share-basis roll-forward — `share_count` rolled through CONFIRMED share-unit events in `(instant_date, price_asof_date]` on the canonical provider's event set; definitional splits use `capital_adjustment_factor`; other classes require validated `share_count_factor`; unproven/quarantined events → NULL + `MISSING_DENOMINATOR`; R7p passes. | ✅ | `engine._roll_shares` — FORWARD/REVERSE_SPLIT definitional factor; STOCK_DISTRIBUTION/OTHER require `share_count_factor` else fail-closed; unqualified classes never roll; `share_roll_factor`/`share_roll_event_count`/`share_roll_events` provenance; `TestShareRollForward` |
 | AC15 (v7) | Issuer-level `market_cap` — single-class product or `Σ(class_price × class_shares)` on one `price_asof_date`; ADR substitution via append-only `adr_ratio_history` (applicable ratio = max `effective_date ≤ price_asof_date` that was public by the session close — `public_at ≤ price_session_close` with timestamp evidence, else strict `public_by_date < price_asof_date`; same-date revisions resolve to the highest public `revision_seq`; divide-by-`r` component; corrections preserve prior versions and invalidate only their scope); one representation per economic class; ambiguous/unmapped/unpriced component → NULL + `MISSING_DENOMINATOR` (component currency mismatch → `INCOMPATIBLE_CURRENCY`); a class cap is never persisted as issuer cap; R7q passes. | ✅ | `engine` issuer-cap block + `governance.applicable_adr_ratio` (session-close publicity, revision_seq max, append-only history); `market_cap_components` canonical JSON; `TestIssuerMarketCap`, `TestAdrRatio` (incl. same-date revision, timestamp publicity) |
 | AC16 (v7) | Currency compatibility — `price_currency` persists the selected row's declared/proven currency regardless of operand outcomes; `valuation_currency` = `price_currency` whenever declared (NULL only when `price_currency` itself is unresolved); `market_cap_currency` = `price_currency` whenever `market_cap` is non-NULL — a non-NULL `market_cap` never persists with NULL currency; undeclared price currency → all metrics NULL + `INCOMPATIBLE_CURRENCY`; operand currency mismatch → per-metric `INCOMPATIBLE_CURRENCY` (never an abort, never NULLs the basis fields, never mislabeled); `INCOMPATIBLE_CURRENCY` + `RECONSTRUCTION_UNAVAILABLE` in the reasons vocabulary with the frozen precedence chain. | ✅ | Row-level reason path per v0.5; unit filter runs **before** precedence/conflict detection (USD+CNY tie does not raise); `price_currency_basis` ∈ {ROW, SOURCE_INVARIANT}; `TestCurrencyUnits` |
-| AC17 (v7) | Valuation-side invalidation consumer — unacked `valuation_invalidation_events` expanded through `issuer_classes`, affected rows re-derived stage → validate → atomic publish, acks appended in the same transaction; P3.1 state untouched except `valuation_invalidation_acks`; P3.2-owned `valuation_dependency_events` emitted atomically with map/binding/ratio inserts (deterministic `event_id`, diff-derived scope) and consumed via `valuation_dependency_acks` under the same discipline — the detection fallback catches an un-evented `map_version`; R7r passes. | ✅ | `valuation/consumer.py:InvalidationConsumer.consume` — drains both channels, issuer/class/ADR scope expansion, append-only acks at spec DDL `(event_id, consumer, consumed_at, consumed_scope)`; `GovernanceLoader` emits deterministic dependency events on map/binding/ratio changes; `TestConsumer` (unacked → re-derive → ack; failed derivation leaves no ack) |
+| AC17 (v7) | Valuation-side invalidation consumer — unacked `valuation_invalidation_events` expanded through `issuer_classes`, affected rows re-derived stage → validate → atomic publish, acks appended in the same transaction; P3.1 state untouched except `valuation_invalidation_acks`; P3.2-owned `valuation_dependency_events` emitted atomically with map/binding/ratio inserts (deterministic `event_id`, diff-derived scope) and consumed via `valuation_dependency_acks` under the same discipline — the detection fallback catches an un-evented `map_version`; R7r passes. | ✅ | `valuation/consumer.py:InvalidationConsumer.consume` — order: `verify_snapshot_manifests` (manifest **and** diff-hash re-verification per committed version — mismatch fails closed) → `emit_catch_up_events` (two levels: `detect_diff_gaps` emits catch-ups tagged at the diff version covering exactly un-evented `covers`/`removes` elements with scope = touched issuers' closures across old+new versions; `detect_uncovered_rows` catches ratio rows + non-restatement orphans) → `verify_diff_completeness` re-check (covers∪removes, projected to snapshot-table ids, must equal recorded diff) → both channels drained; append-only acks at spec DDL `(event_id, consumer, consumed_at, consumed_scope)`; ADR events scope to exact `changed_price_dates` via pre/post applicable-ratio replay (`_adr_changed_dates`), widening only when uncomputable; `GovernanceLoader` load validates per-lifecycle-role identifier uniqueness + resolution (duplicate covers/removes, dangling ids → `GovernanceError`); same-`map_version` ADR `revision_seq` appends emit events without version bump (`_append_ratio_rows`); `TestGovernanceR7r` 15 tests + `TestConsumer` (unacked → re-derive → ack; failed derivation leaves no ack) |
 | AC18 (v7) | `issuer_classes` R0 integrity — every universe ticker resolves per R8a; multi-ticker CIKs + 20-F/6-K filers adjudicated; no double-represented economic class; `adr_ratio_history` and `issuer_class_fact_bindings` carry complete provenance; `map_version` persisted. | ✅ | `config/issuer_classes.yaml` — every universe ticker resolves: mapped multi-class issuers (Z/ZG, NWS/NWSA, FOX/FOXA, CENT/CENTA), verified ADRs with ratio history + provenance; direct-listing ordinary foreign issuers and unverified microcaps left unmapped (documented fall-through); R0 adjudication list in §4 |
 
 ## 2. Schema — 57 persisted columns + governance tables
@@ -44,6 +44,11 @@ roll-forward, TTM denominators + EPS pair, `market_cap_components` +
 `valuation_ttm_provenance` + `valuation_missing_reasons` canonical
 JSON, and `valuation_map_version`. Governance: `issuer_classes`,
 `adr_ratio_history`, `issuer_class_fact_bindings`,
+**`governance_snapshots`** (insert-only; one row per committed
+`map_version` — `manifest_hash` over the complete snapshot contents
+per `governance-manifest-v1`, `diff_hash` over the canonical
+predecessor→current `{inserted, removed}` row-id diff per
+`governance-diff-v1`),
 `valuation_dependency_events`, `valuation_dependency_acks`,
 `valuation_invalidation_acks`.
 
@@ -124,6 +129,53 @@ classification, benchmark, and provenance validations all PASS; the
 data-quality gate fails only on the pre-existing empty
 `fundamental_metrics`/`historical_scores` state (upstream data, same
 class as the earlier stale-DB flakes — not a P3.2 defect).
+
+## 6b. Governance-contract fixes from the first acceptance round
+
+The reviewer found the `governance_snapshots` machinery undocumented
+and the final R7r contract under-evidenced. On re-review the machinery
+was present but had five defects, all fixed:
+
+1. **Catch-up semantics:** `verify_diff_completeness` raised on a
+   partial diff instead of emitting catch-up events. Now
+   `detect_diff_gaps` emits per-(version, issuer, kind) catch-ups
+   tagged at the diff's own version — `covers`/`removes` populated
+   from the recorded inserted/removed sets, scope spanning the
+   touched issuers' closures across old+new versions — then the
+   completeness re-check verifies before consumption proceeds. Only a
+   manifest/diff-hash mismatch fails closed.
+2. **Row-level fallback misfires:** restated rows (same semantic
+   identity at the new version) are not diff elements and were being
+   flagged as uncovered, which both mis-emitted and broke the adjacent
+   version's completeness. Restatements are now excluded; the level
+   catches ratio rows (outside the diff domain) and true orphans.
+3. **`ADR_RATIO_CHANGE` scope:** previously widened to all persisted
+   analysis dates. Now `_adr_changed_dates` replays the frozen
+   applicable-ratio selection over pre-change (minus covered rows) and
+   post-change histories and returns exactly the persisted
+   `price_asof_date`s whose selection differs — widening only when the
+   diff is uncomputable.
+4. **Same-`map_version` ADR corrections dropped:** the manifest-equality
+   early return skipped new ratio rows entirely. `_append_ratio_rows`
+   now appends them under the current version with an
+   `ADR_RATIO_CHANGE` event, no version bump — the producer contract's
+   unconditional-event requirement.
+5. **Identifier instability:** `ratio_row_id` and the new-ratio dedup
+   key stringified `Timestamp` values differently than `date`
+   (`"2020-01-01 00:00:00"` vs `"2020-01-01"`) — normalized to the
+   10-char date form. Event load validation added: every covers/removes
+   identifier must resolve to a real inserted/removed row, and
+   per-lifecycle-role uniqueness is enforced (duplicate covers/removes
+   or dangling ids → `GovernanceError` before the transaction).
+
+Fifteen `TestGovernanceR7r` tests now cover the enumerated contract:
+insert→remove lifecycle, evented-inserts+omitted-removal catch-up,
+completely un-evented version, same-version ADR correction consistency,
+duplicate/dangling identifier rejection, same-hash re-attribution
+distinctness, numeric `map_version` ordering, mid-version abort
+atomicity, absent-ticker unmapping, A→B move dual-issuer events, exact
+`changed_price_dates`, `price_asof_date`-keyed stale-row scoping,
+manifest-mismatch consumption block, and consume→ack.
 
 ## 7. Parity / no-touch guarantees
 
