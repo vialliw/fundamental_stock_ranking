@@ -5,10 +5,15 @@
 PASSED (external review, Cathy), implementation authorized
 **Implementation commits:** `c4f746e` (package + config + CLI seams +
 R7 suite), `db8046a` (real-universe TTM robustness, r2 share sourcing,
-schema/ack fixes, conflict census)
-**Status:** IMPLEMENTATION COMPLETE — submitted for governed
-acceptance review. One reviewer-facing adjudication question on
-genuine same-precedence source-data conflicts (§5).
+schema/ack fixes, conflict census), `28d2477` (R7r governance catch-up
+semantics, ADR scope, load validation), `1789a6c` (fact_adjudications
+channel + `_select_role_winner` truncation fix)
+**Status:** IMPLEMENTATION COMPLETE — revised after NEEDS_REVISION.
+Both reviewer blockers resolved: full `governance_snapshots`/diff
+machinery documented + 15 R7r tests (§6b, AC17); approved
+`fact_adjudications` channel implemented with per-cell documentary
+dispositions and a successful valuation-enabled full-universe `rank`
+(§5, §3, AC9).
 
 ---
 
@@ -24,10 +29,10 @@ genuine same-precedence source-data conflicts (§5).
 | AC6 | Eight absolute valuation metrics per R2 with correct NULL domains; STALE → NULL + `STALE_PRICE` + retained provenance; `RECONSTRUCTION_UNAVAILABLE` → all 8 NULL + its own reason; negative-EV numerator valid; absent-vs-corrupt-vs-domain states distinguished; `ValuationComputationError` on finite-input non-finite. | ✅ | `engine.compute_valuation` — all 8 metrics implemented; state matrix checked; `ValuationInputError` (corrupt input) vs `ValuationComputationError` (non-finite result) vs `NON_POSITIVE_DENOMINATOR` vs `MISSING_DENOMINATOR` vs `INCOMPATIBLE_CURRENCY`; tests `TestPriceGating`, `TestNumericDomain`, `TestReconstructionGating` |
 | AC7 | `raw_close` (`close` under the §3.6 contract) the only valuation numerator (code + test proof); `normalized_close`, `split_adj_close`, `adj_close` never valuation inputs. | ✅ | `engine.py` — only `price_row["close"]` read into `raw_close_asof`; reconstruction state matrix rejects RAW/UNAVAILABLE closes; grep-proof: no reference to `normalized_close`/`split_adj_close`/`adj_close` in `valuation/`; `TestReconstructionGating` |
 | AC8 | Persisted fields per R3: `valuation_evaluated` three-state, 8 metrics, price/currency/reconstruction provenance (incl. `price_close_basis`, `price_reconstruction_status`, hash lineage, `price_availability_rule`), STOCK-provenance fields, roll-forward fields, denominator/component values, `market_cap_components`, both canonical-JSON columns — all invariants enforced incl. top-level key completeness, currency equality, and partial-compound provenance preservation. | ✅ | `PAYLOAD_COLUMNS` = 57 columns; `storage/duckdb.py` explicit DDL; `canonical_json` sort-key separators; `reasons.py` frozen vocabulary; tests `TestMissingReasons`, `TestSchema` |
-| AC9 | Parity: all pre-existing P1/P2 `ranking_results` columns byte-identical full-universe; `historical_scores`/`factor_scores` unchanged; `methodology_version` `"P1.0"`; strict `{ticker}`-only merge verified. | ✅ | `add_valuation` mutation check verifies every existing column value-identical post-merge (raises on any change); `historical_scores`/`factor_scores`/`score_universe`/`_score_snapshot`/`methodology_version` untouched (P3.2 writes only its own channels + the 57 new columns); real-universe `rank --skip-valuation` stored 1,125 rows with pre-existing columns intact and the 3,377 legacy rows untouched (`valuation_evaluated` NULL); P1.0 methodology_version preserved |
+| AC9 | Parity: all pre-existing P1/P2 `ranking_results` columns byte-identical full-universe; `historical_scores`/`factor_scores` unchanged; `methodology_version` `"P1.0"`; strict `{ticker}`-only merge verified. | ✅ | `add_valuation` mutation check verifies every existing column value-identical post-merge (raises on any change — passed clean on the persisted valuation-enabled run); `historical_scores`/`factor_scores`/`score_universe`/`_score_snapshot`/`methodology_version` untouched (P3.2 writes only its own channels + the 57 new columns); both persistence modes proven: `rank --skip-valuation` stored 1,125 FALSE-marked rows and the valuation-enabled `rank` stored 1,125 `valuation_evaluated=TRUE` rows — the 3,377 legacy rows untouched in both (`valuation_evaluated` NULL); P1.0 methodology_version preserved |
 | AC10 | `market_prices` absent → actionable error; enabled/skip equivalence incl. `FALSE` marker and no infra check; **skip-first fresh-DB schema types exact** (R7l). | ✅ | `compute_valuation` raises `ValuationInfraError` naming `prices`; skip path does no market-price check/fact queries, emits `FALSE` marker + NULL payload; R7l fresh-DB type test (`TestSchema::test_skip_first_fresh_db_types`) |
 | AC11 | `valuation:` config validates; `normalization_mode` validates (unknown mode fails naming the path); `issuer_classes.yaml` exists + parses + passes R8a integrity rules at config load; unblock-time source substitution noted in the gate. | ✅ | `config/models.py:ValuationConfig` (enabled, price_source, issuer_classes_path, exchange_calendar); `XBRLMapping.normalization_mode` validation; `config/issuer_classes.yaml` curated map (4 multi-class US issuers, verified ADR ratios: TSM=5, BHP=2, JD=2, PDD=4, ASX=2, TS=2, YMM=20, MNSO=4, XNET=5, NTES 25→5 eff 2020-10-01); `parse_issuer_classes_yaml` integrity checks |
-| AC12 | Test suite: all R7 tests pass; report the **actual** post-P3.2 total **and** separately confirm all 379 historical baseline tests passed — no threshold-style count language. | ✅ | **489 tests collected, all pass**: 72 P3.2 valuation (incl. 15 `TestGovernanceR7r` snapshot/diff cases) + 38 P3.1 marketdata + **379 pre-P3 baseline** (335 in chunk 1 incl. the non-marketdata non-valuation files + 82 in the marketdata/historical/momentum batch — the earlier full-suite run died from resource exhaustion; chunked runs are all green) |
+| AC12 | Test suite: all R7 tests pass; report the **actual** post-P3.2 total **and** separately confirm all 379 historical baseline tests passed — no threshold-style count language. | ✅ | **498 tests collected, all pass**: 81 P3.2 valuation (15 `TestGovernanceR7r` snapshot/diff cases + 9 `TestAdjudication` PIT/immutability/validation cases + 57 core) + 38 P3.1 marketdata + **379 pre-P3 baseline** (335 in chunk 1 + 82 in the marketdata/historical/momentum batch — chunked runs; the monolithic run dies from resource exhaustion) |
 | AC13 (v7) | Price-session anchoring — `instant_date ≤ price_asof_date` and the public-before-`price_session_close` rule (TIMESTAMP branch when `acceptance_datetime` exists, else `CONSERVATIVE_DATE` `filed < price_asof_date`) proven by R7o tests incl. stale-price and weekend cases; `price_availability_rule` persisted. | ✅ | `engine._fact_available` + `calendar.session_close` (XNYS via `exchange_calendars`, early-close verified 2024-07-03 13:00 ET); TIMESTAMP branch reads `filings.acceptance_datetime`; `price_availability_rule` persisted; `TestSessionAvailability` (incl. early-close + weekend) |
 | AC14 (v7) | Share-basis roll-forward — `share_count` rolled through CONFIRMED share-unit events in `(instant_date, price_asof_date]` on the canonical provider's event set; definitional splits use `capital_adjustment_factor`; other classes require validated `share_count_factor`; unproven/quarantined events → NULL + `MISSING_DENOMINATOR`; R7p passes. | ✅ | `engine._roll_shares` — FORWARD/REVERSE_SPLIT definitional factor; STOCK_DISTRIBUTION/OTHER require `share_count_factor` else fail-closed; unqualified classes never roll; `share_roll_factor`/`share_roll_event_count`/`share_roll_events` provenance; `TestShareRollForward` |
 | AC15 (v7) | Issuer-level `market_cap` — single-class product or `Σ(class_price × class_shares)` on one `price_asof_date`; ADR substitution via append-only `adr_ratio_history` (applicable ratio = max `effective_date ≤ price_asof_date` that was public by the session close — `public_at ≤ price_session_close` with timestamp evidence, else strict `public_by_date < price_asof_date`; same-date revisions resolve to the highest public `revision_seq`; divide-by-`r` component; corrections preserve prior versions and invalidate only their scope); one representation per economic class; ambiguous/unmapped/unpriced component → NULL + `MISSING_DENOMINATOR` (component currency mismatch → `INCOMPATIBLE_CURRENCY`); a class cap is never persisted as issuer cap; R7q passes. | ✅ | `engine` issuer-cap block + `governance.applicable_adr_ratio` (session-close publicity, revision_seq max, append-only history); `market_cap_components` canonical JSON; `TestIssuerMarketCap`, `TestAdrRatio` (incl. same-date revision, timestamp publicity) |
@@ -56,21 +61,26 @@ predecessor→current `{inserted, removed}` row-id diff per
 
 - Dedicated normalization: **91,835 `shares_outstanding` rows across
   1,033 tickers** via canonical `raw_facts` under `r2` mode.
-- Universe valuation at `analysis_date = 2026-10-16` over the 1,125
-  non-conflicting tickers (`data/valuation_probe.parquet`):
-  `market_cap` 1,008 / `enterprise_value` 805 / `pe_ttm` 795 /
-  `ev_ebitda` 474 / `ev_sales` 747 / `p_fcf` 635 / `fcf_yield` 744 /
-  `peg` 498. Reason distribution (all metrics): `MISSING_DENOMINATOR`
-  dominant (foreign filers, thin ingest, insufficient quarters);
-  `NON_POSITIVE_DENOMINATOR` 431 for `peg` (negative/zero EPS growth);
-  `STALE_PRICE` 10; `INCOMPATIBLE_CURRENCY` ≤5.
+- Universe valuation persisted from the **valuation-enabled
+  full-universe `rank`** (`analysis_date=2026-10-20`, price_asof
+  2026-10-16): 1,125 rows `valuation_evaluated=TRUE` —
+  `market_cap` 1,010 / `enterprise_value` 806 / `pe_ttm` 796 /
+  `peg` 500 / `ebitda_ttm` 723 / `revenue_ttm` 1,029; TTM provenance
+  on 1,116 rows. Reason distribution (all metrics):
+  `MISSING_DENOMINATOR` dominant (foreign filers, thin ingest,
+  insufficient quarters); `NON_POSITIVE_DENOMINATOR` for `peg`
+  (negative/zero EPS growth); `STALE_PRICE`; `INCOMPATIBLE_CURRENCY`
+  ≤5. All 8 previously-conflicting tickers now compute via the §5
+  adjudications (GRBK PE 9.03 / PPG PE 15.10 / TER PE 44.17).
 - Spot checks: AAPL cap $5.01T / PE 38.9 / PEG 1.21; MSFT $3.93T /
   PE 29.4; WMT $945.5B / PE 41.6; JPM $903.0B / PE 13.9 (EV NULL —
   bank debt/cash not applicable); XOM cap/EV present, multiples NULL
   via `MISSING_DENOMINATOR` (single-accession ingest sparsity —
   upstream raw-store state, not a P3.2 defect).
 - Full constituent provenance retained per TTM value
-  (`valuation_ttm_provenance`).
+  (`valuation_ttm_provenance`), including the `adjudicated` audit
+  trail (identity hash, action, role_override, reason_code,
+  revision_seq) on every ticker where a disposition applied.
 
 ## 4. TTM builder — real-universe hardening (spec-faithful)
 
@@ -104,15 +114,83 @@ classification artifact:
 | XRAY | operating_cash_flow | Same-day 10-K/A (0) vs 10-Q (49M) for Q1-2021 |
 
 Per the frozen rule (R2 §2e, R7c), `compute_valuation` **raises** on
-these — fail-closed, never a guessed winner. Consequence: a
-valuation-enabled full-universe `rank` currently aborts on these 8
-tickers before persisting. The spec has no flow-fact conflict
-resolution channel (the `issuer_class_fact_bindings` mechanism exists
-only for share-fact class ambiguity). **Question for the reviewer:**
-either (a) adjudicate the 8 tickers' facts as curated data (requires a
-spec-level channel), or (b) accept per-ticker containment (conflict →
-that metric NULL + a reason) as a spec amendment, or (c) accept the
-fail-closed abort as final semantics.
+these — fail-closed, never a guessed winner. The reviewer approved
+option (a): a curated, provenance-preserving adjudication channel
+under frozen constraints:
+
+- **`fact_adjudications` table** — INSERT-ONLY, outside the
+  `governance_snapshots` manifest/diff domain (same discipline as
+  `adr_ratio_history`), PK `(fact_identity_hash, revision_seq)` keyed
+  to **fact-identity-v1** (all 15 identity fields persisted verbatim —
+  source identity is never rewritten).
+- **Actions:** `EXCLUDE` (documentary evidence the fact is superseded,
+  wrong-scoped, or not a valid valuation constituent) and
+  `ROLE_OVERRIDE` (`TRANSITION`/`CARVEOUT` — retained for audit,
+  removed from the four-quarter grid and from FYE anchoring; `fy`/`fp`/
+  `end_date` identity untouched).
+- **Controlled `reason_code` vocabulary** per action
+  (`SUPERSEDED_BY_AMENDMENT`, `WRONG_ENTITY_SCOPE`,
+  `NON_COMPARABLE_PERIOD`, `INVALID_VALUATION_CONSTITUENT`;
+  `TRANSITION_STUB`, `CARVEOUT_SCOPE`, `PREDECESSOR_PERIOD`) +
+  mandatory `provenance_ref` — arbitrary reasons fail parse.
+- **PIT publicity discipline** identical to ADR ratios:
+  `public_at <= session_close(price_asof)` when timestamp evidence
+  exists, else strict `public_by_date < price_asof_date`.
+- **Events:** every insert emits `FACT_ADJUDICATION_CHANGE` in the
+  same transaction (idempotent `event_id`); the consumer drains and
+  acks it; `detect_uncovered_rows` catches an un-evented row.
+- **Fail-closed preserved:** adjudication applies only to the exact
+  identity-hash cell; unadjudicated equal-precedence conflicts still
+  raise (`TestAdjudication.test_unadjudicated_conflict_still_raises`).
+  Every applied disposition is audited in
+  `valuation_ttm_provenance.adjudicated` (hash, action, role,
+  reason_code, revision_seq).
+- Corrections append a higher `revision_seq`; the highest *public*
+  revision governs at each `price_asof` (immutability test:
+  `test_later_nonpublic_revision_invisible`).
+
+`config/fact_adjudications.yaml` is the curated input (documented
+schema in-file); CLI loads it through `load_adjudications` →
+`InvalidationConsumer.consume` → `compute_valuation` in the existing
+order.
+
+**Defect found during this work:** an interim re-census briefly
+reported "0 conflicts" — a false reading caused by a regression I
+introduced while enriching the conflict error message: a helper was
+misinserted inside `_select_role_winner`, truncating the function so
+winner-selection was dead code (every role returned `None` → nothing
+could collide → bogus "0 conflicts" and, on the first rerun, all-TTM
+`MISSING_DENOMINATOR`). Restored the function (commit `1789a6c`);
+the true census then reproduced all **10 cells on 8 tickers**
+(`analysis_date=2026-10-16`, 1,114 computed).
+
+**Per-cell dispositions with documentary evidence** (all verified
+against the actual filings, not hypotheses):
+
+| Ticker | Cell | Disposition | Documentary basis |
+|--------|------|-------------|-------------------|
+| GRBK revenue | 10-Q 489.320M vs 10-K/A 484.453M | EXCLUDE the 10-Q comparative | `SUPERSEDED_BY_AMENDMENT` — 10-K/A No.2 (`…033478`, 2026-05-11) restates FY2025/24/23 (residential-units revenue reclass); restated value is the lower 484.453M |
+| PPG operating_income | 10-Q 561M vs 10-K/A 557M | EXCLUDE the 10-Q comparative | `SUPERSEDED_BY_AMENDMENT` — 10-K/A (`…000039`, 2018-06-28) Explanatory Note explicitly restates "quarterly results related to … March 31, 2017" |
+| XRAY operating_cash_flow | 10-Q 49M vs 10-K/A **0** | EXCLUDE the 0 (×4 quarterly nil tags) | `INVALID_VALUATION_CONSTITUENT` — 10-K/A (`…040131`, 2022-11-07) restates Q3-2021/FY2021 only; its four tagged 2021 quarterly OCF values are literal-0 placeholders |
+| IIIV net_income + eps | 96d successor (2018-06-26→09-30) vs 91d Q3 | ROLE_OVERRIDE `TRANSITION` ×2 | `TRANSITION_STUB` — post-IPO successor scope; SEC frame `CY2018Q3` marks the 91d quarter canonical |
+| LITE net_income | 335d post-separation vs 370d FY | ROLE_OVERRIDE `CARVEOUT` | `CARVEOUT_SCOPE` — Lumentum separated 2015-08-01; SEC frame `CY2016` marks the full fiscal year canonical |
+| OMSE dep_amort | 74d vs 75d stubs → 2023-06-15 | ROLE_OVERRIDE `TRANSITION` ×2 (both) | `TRANSITION_STUB` — reorganization-boundary stubs, not fiscal quarters (FYE Mar-31); slot left empty → `MISSING_DENOMINATOR` |
+| SPWH revenue + net_income | 335d non-consolidated vs 363d FY | ROLE_OVERRIDE `CARVEOUT` ×2 | `CARVEOUT_SCOPE` — 34.5M carve-out vs SEC-framed `CY2020` consolidated 1,451.767M |
+| TER revenue | 90d calendar-window 494.099M vs 88d fiscal 704.355M | EXCLUDE the calendar-window fact | `NON_COMPARABLE_PERIOD` — Teradyne fiscal Q1-2020 ended 2020-03-29 (last-Sunday convention); the 90d fact is a calendar-window disclosure |
+
+14 entries in `config/fact_adjudications.yaml` (XRAY's 4 nil-tag
+quarters share one basis). Every `fact` is the complete
+fact-identity-v1 tuple; `public_by_date` = the evidence filing's
+filed date so the adjudication only exists once the documentary basis
+was public.
+
+**Resolution evidence:** per-ticker adjudication-aware rerun resolves
+all 8 tickers; the full-universe valuation-enabled `rank` then
+completed end-to-end and persisted **1,125 rows with
+`valuation_evaluated=TRUE`** — market_cap 1,010 / EV 806 / PE 796 /
+PEG 500 / ebitda_ttm 723 / revenue_ttm 1,029; TTM provenance on 1,116
+rows including `adjudicated` audit entries per affected ticker;
+3,377 legacy rows untouched.
 
 ## 6. Merge defect found and fixed during evidence runs
 
@@ -202,12 +280,19 @@ manifest-mismatch consumption block, and consume→ack.
 - `src/stock_fundamental/cli.py` — dedicated dispatch, `_valuation_merge`,
   `--skip-valuation` on rank/pipeline/historical
 - `scripts/p32_conflict_census.py`, `scripts/p32_r0_probe.py`
-- `tests/unit/test_valuation.py` — 56 tests
+- `tests/unit/test_valuation.py` — 81 tests
 
 ## 9. Outstanding verification
 
 - `rank --skip-valuation` full-universe persistence run — **DONE**:
   1,125 FALSE-marked rows stored, all four validation reports PASS,
   only the pre-existing empty-`fundamental_metrics` DQ gate fails.
-- Valuation-enabled `rank` — gated on §5 adjudication (the 8
-  genuine-conflict tickers abort persistence per the frozen rule).
+- Valuation-enabled `rank` — **DONE**: full-universe run persisted
+  1,125 rows `valuation_evaluated=TRUE` at `analysis_date=2026-10-20`
+  (price_asof 2026-10-16). Payload: market_cap 1,010 / EV 806 /
+  pe_ttm 796 / peg 500 / ebitda_ttm 723 / revenue_ttm 1,029;
+  `valuation_ttm_provenance` on 1,116 rows with `adjudicated` audit
+  trails on the 8 adjudicated tickers; all four validation reports
+  PASS except the pre-existing empty-`fundamental_metrics` DQ gate
+  (same upstream data-state issue as the skip-run). `add_valuation`
+  non-mutation guard passed — AC9 parity enforced structurally.
