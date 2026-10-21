@@ -204,7 +204,7 @@ class RankingExporter:
                 )
                 reliability = self._const(
                     sub[rel_col], dim, group_name, rel_col,
-                    allow_all_null=False,
+                    allow_all_null=(group_name == "Unknown"),
                 )
                 for metric in metrics:
                     median = self._const(

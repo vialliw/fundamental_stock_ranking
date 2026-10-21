@@ -127,7 +127,12 @@ def add_valuation_relatives(
                 # schema-superset family stays NULL (already emitted)
                 continue
             level = _LEVEL_BY_DIM[d]
-            group_label = out[d]
+            # Absent dimension column (P2-era frames) == every group missing
+            # for this dimension -> all-NA labels -> NO_GROUP per row.
+            group_label = (
+                out[d] if d in out.columns
+                else pd.Series(pd.NA, index=out.index)
+            )
             mask = group_label.notna() & group_label.ne("Unknown")
             group = group_label.where(mask)
 
