@@ -24,7 +24,7 @@ the 2026-10-20 valuation-enabled universe snapshot.
 | AC8 | The §8/Q4 CSV decision is discharged per the review-1 NO-ADD ruling: `MAIN_CSV_COLUMNS` stays frozen at 65 columns; the ruling and the R0.14 measured-coverage evidence are recorded in the completion report; no per-metric valuation columns in the CSV; Parquet/JSON full-fidelity unchanged. | ✅ | `export.py::MAIN_CSV_COLUMNS` untouched — 65 columns verified on a real `export` run (§3); `test_p34_no_valuation_columns_added` guards the freeze; live Parquet carries all 460 persisted columns incl. every valuation field. Coverage measurement (R0.14): `valuation_score` non-NULL on **332/1,125 = 29.5%** of the 2026-10-20 evaluated universe → NO-ADD |
 | AC9 | All new tests pass **and** the prior 534-test baseline is executed (chunked A/B/C) and passes — executed counts reported, not collected counts. | ✅ | **575 tests executed PASS in seven chunks** (§4) — node-level inventory reconciled: prior 534 baseline + 41 new P3.4 cases = 575 collected = 575 executed. Initial chunked pass under-reported 552 because `test_reliability.py` (23 tests) was dropped from chunk scheduling; it was executed separately (chunk G) and passes. One DuckDB file-lock contention from parallel chunk scheduling re-ran green in isolation |
 | AC10 | `methodology_version` `"P1.0"` unchanged; no `rank` recomputation — the full prior screen set produces identical membership on the 2026-10-20 snapshot before/after the change (verified by the R6 regression-by-observation run). | ✅ | `methodology_version` untouched (`config/ranking.yaml`, git-clean); no `rank` run — pure surface additions on the persisted snapshot. Regression-by-observation: `apply_all` under screens-without-VALUE_TRAP vs shipped config → all 8 prior screens **bit-identical membership** (§3) |
-| AC11 | Real-run evidence on the 2026-10-20 snapshot: `VALUE_TRAP` screen count reported (expected 0 at shipped thresholds — any non-zero result is investigated, not claimed), `stock-profile` VALUATION block on a PARTIAL ticker and an evaluated UNAVAILABLE ticker (persisted values rendered — all-`N/A` reserved for skipped/legacy rows), export CSV column count matching the R4 ruling, benchmarks parquet `{m}_peer_group` median rows present. | ⏳ | §3 — `VALUE_TRAP` = **0** on 1,125 evaluated rows (calibration preserved); `stock-profile` CLI renders ABG (PARTIAL) and AAL (UNAVAILABLE with persisted p_fcf/fcf_yield values); a real `export` produced a 65-column CSV; `_benchmarks_df` on the 2026-10-20 frame yields 216 `{m}_peer_group` median rows (208 non-NULL). **Open (external-review round):** the literal `export --date 2026-10-20` is doubly gated — (i) no same-date `fundamental_metrics` snapshot existed (pre-existing: rank computed metrics in-memory and never stored them), and (ii) `_fundamentals_df` requires `fundamental_metrics` to hold **exactly one** `analysis_date`. A 2026-10-20 metrics snapshot was produced through the approved `MetricsEngine` API (PIT filter `available_date ≤ 2026-10-20`, 18,776 rows persisted) — but fully satisfying both guards requires deleting the stale 2026-08-29 snapshot (18,835 pre-existing rows), a destructive data action outside this milestone's authorized scope. Pending governed ruling: authorized prune-and-export vs AC11 waiver on the equivalent evidence above |
+| AC11 | Real-run evidence on the 2026-10-20 snapshot: `VALUE_TRAP` screen count reported (expected 0 at shipped thresholds — any non-zero result is investigated, not claimed), `stock-profile` VALUATION block on a PARTIAL ticker and an evaluated UNAVAILABLE ticker (persisted values rendered — all-`N/A` reserved for skipped/legacy rows), export CSV column count matching the R4 ruling, benchmarks parquet `{m}_peer_group` median rows present. | ✅ **(waived)** | §3 — `VALUE_TRAP` = **0** on 1,125 evaluated rows (calibration preserved); `stock-profile` CLI renders ABG (PARTIAL) and AAL (UNAVAILABLE with persisted p_fcf/fcf_yield values); a real `export` produced a 65-column CSV; `_benchmarks_df` on the 2026-10-20 frame yields 216 `{m}_peer_group` median rows (208 non-NULL). The literal `export --date 2026-10-20` is doubly gated: (i) `rank` computes metrics in-memory and never persists them — no same-date `fundamental_metrics` snapshot existed (pre-existing gap); (ii) `_fundamentals_df` requires **exactly one** `analysis_date` in the table. Producing the missing snapshot (approved `MetricsEngine` API, PIT-correct) left the table at two dates; satisfying (ii) then required deleting the pre-existing 2026-08-29 snapshot (18,835 rows) — outside P3.4 scope. **External-review ruling (round 2): AC11's literal-export requirement is WAIVED** to the equivalent evidence above — deleting pre-existing data solely for an acceptance probe ruled unnecessary. Cleanup executed per the ruling: the added 2026-10-20 snapshot was reverted; `fundamental_metrics` is back to its original single-date state (18,835 rows @ 2026-08-29, verified `n_dates=1`) |
 
 ## 2. What changed
 
@@ -136,21 +136,18 @@ it, and it passed standalone in 3.8s.
 
 ## 5. Deviations / honest notes
 
-- **`export --date 2026-10-20` — two guards, one destructive gate:**
-  (i) `fundamental_metrics` held no 2026-10-20 snapshot (pre-existing:
-  `rank` computes metrics in-memory and never persists them; the only
-  stored snapshot was 2026-08-29). (ii) `_fundamentals_df` additionally
-  requires the metrics table to hold **exactly one** `analysis_date`.
-  A 2026-10-20 snapshot was produced through the approved
-  `MetricsEngine(db, analysis_date=2026-10-20)` + `store(…)` path —
-  same PIT-correct engine `rank` uses — 18,776 rows. But satisfying
-  (ii) then requires `DELETE`ing the stale 2026-08-29 snapshot
-  (18,835 rows the project persisted before this milestone) — a
-  destructive action on pre-existing data outside P3.4's authorized
-  scope, so it was escalated to the review gate rather than executed.
-  Current DB state pending the ruling: both snapshots present (the
-  designed invariant is one prune away in either direction — revert
-  the new insert or prune the stale one per the verdict).
+- **`export --date 2026-10-20` — waived by external review:** the
+  exporter is doubly gated — (i) `rank` computes metrics in-memory and
+  never persists them, so `fundamental_metrics` had no 2026-10-20
+  snapshot (pre-existing gap, unrelated to P3.4); (ii)
+  `_fundamentals_df` requires the table to hold exactly one
+  `analysis_date`. Producing the missing snapshot via the approved
+  `MetricsEngine` API (18,776 rows, PIT-correct) surfaced (ii):
+  satisfying it required deleting the pre-existing 2026-08-29
+  snapshot (18,835 rows) — destructive and out of scope. Escalated;
+  the reviewer ruled the equivalent evidence sufficient and the prune
+  unnecessary. The added snapshot was reverted; the table is back at
+  its original single-date state (verified).
 - **Zero-match VALUE_TRAP stands:** per the R0 binding constraint the
   empty result is reported as-is. No fallback dimension, no
   `valuation_score` substitution, no threshold relaxation was applied
