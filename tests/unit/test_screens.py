@@ -12,10 +12,16 @@ import yaml
 from pydantic import ValidationError
 
 from stock_fundamental.config.loader import (
+    load_app_config,
     load_ranking_config,
     load_screens_config,
 )
-from stock_fundamental.config.models import ScreenCondition, ScreensConfig
+from stock_fundamental.config.models import (
+    ScreenCondition,
+    ScreensConfig,
+    ValuationConfig,
+)
+from stock_fundamental.valuation.reasons import RELATIVE_METRIC_NAMES
 from stock_fundamental.ranking.reliability import BenchmarkReliability
 from stock_fundamental.ranking.screens import ScreeningEngine
 
@@ -63,6 +69,12 @@ def df() -> pd.DataFrame:
         "best_in_peer_group": [True, False, True, False, False, False, True, False],
         "peer_benchmark_reliability": ["STRONG", "GOOD", "MODERATE", "INVALID",
                                        "LOW", "GOOD", "STRONG", pd.NA],
+        # F clears cheapness+observations+reliability but is WEAK — no row
+        # meets the full VALUE_TRAP conjunction (zero-match preserved).
+        "fcf_yield_peer_group_percentile": [80.0, np.nan, 30.0, np.nan,
+                                            90.0, 95.0, np.nan, np.nan],
+        "fcf_yield_peer_group_observation_n": [10, 10, 10, 10, 10, 10,
+                                               10, pd.NA],
     })
 
 
@@ -173,7 +185,7 @@ class TestLoader:
         assert set(cfg.screens) == {
             "TOP_QUALITY", "BEST_IN_CLASS", "QUALITY_IMPROVING",
             "EMERGING_WINNERS", "QUALITY_WITH_RISK", "QUALITY_DETERIORATING",
-            "FUNDAMENTALLY_BROKEN", "INSUFFICIENT_DATA",
+            "FUNDAMENTALLY_BROKEN", "INSUFFICIENT_DATA", "VALUE_TRAP",
         }
 
     def test_canonical_root_key_shape(self, tmp_path: Path):
@@ -290,7 +302,8 @@ class TestMissingColumn:
 
 class TestBestInClass:
     def _engine(self, ranking_cfg) -> ScreeningEngine:
-        return ScreeningEngine(load_screens_config(), ranking_cfg)
+        return ScreeningEngine(
+            load_screens_config(), ranking_cfg, load_app_config().valuation)
 
     def test_ordinal_threshold_not_lexical(self, df, ranking_cfg):
         # 'LOW' sorts lexically after 'MODERATE' but is ordinally below.
@@ -369,19 +382,22 @@ class TestMissingValueSafety:
 
 class TestApplyAllAndSummary:
     def test_apply_all_returns_all_screens(self, df, ranking_cfg):
-        eng = ScreeningEngine(load_screens_config(), ranking_cfg)
+        eng = ScreeningEngine(
+            load_screens_config(), ranking_cfg, load_app_config().valuation)
         results = eng.apply_all(df)
         assert set(results) == set(eng.screen_names)
 
     def test_screens_overlap_independently(self, df, ranking_cfg):
-        eng = ScreeningEngine(load_screens_config(), ranking_cfg)
+        eng = ScreeningEngine(
+            load_screens_config(), ranking_cfg, load_app_config().valuation)
         results = eng.apply_all(df)
         # A is TOP_QUALITY and BEST_IN_CLASS — overlapping membership.
         assert "A" in set(results["TOP_QUALITY"].ticker)
         assert "A" in set(results["BEST_IN_CLASS"].ticker)
 
     def test_summary_counts_and_pct(self, df, ranking_cfg):
-        eng = ScreeningEngine(load_screens_config(), ranking_cfg)
+        eng = ScreeningEngine(
+            load_screens_config(), ranking_cfg, load_app_config().valuation)
         results = eng.apply_all(df)
         summary = eng.screen_summary(results, len(df))
         assert list(summary.columns) == ["screen", "count", "pct_of_universe"]
@@ -392,7 +408,8 @@ class TestApplyAllAndSummary:
             100.0 * len(results["TOP_QUALITY"]) / len(df))
 
     def test_summary_zero_universe(self, df, ranking_cfg):
-        eng = ScreeningEngine(load_screens_config(), ranking_cfg)
+        eng = ScreeningEngine(
+            load_screens_config(), ranking_cfg, load_app_config().valuation)
         summary = eng.screen_summary({"X": df.iloc[:0]}, 0)
         assert summary.iloc[0]["pct_of_universe"] == 0.0
 
@@ -405,7 +422,8 @@ class TestRealScreens:
     @pytest.fixture
     def results(self, df, ranking_cfg):
         return ScreeningEngine(
-            load_screens_config(), ranking_cfg).apply_all(df)
+            load_screens_config(), ranking_cfg,
+            load_app_config().valuation).apply_all(df)
 
     def test_top_quality(self, results):
         # >=75 comp, >=70 dq, risk not CRITICAL/HIGH_RISK -> A, G
@@ -440,7 +458,8 @@ class TestRealScreens:
         df2 = df.copy()
         df2.loc[df2.ticker == "F", "data_quality_score"] = 35.0
         df2.loc[df2.ticker == "F", "confidence_multiplier"] = 0.4
-        eng = ScreeningEngine(load_screens_config(), ranking_cfg)
+        eng = ScreeningEngine(
+            load_screens_config(), ranking_cfg, load_app_config().valuation)
         out = eng.apply_screen(df2, "INSUFFICIENT_DATA")
         assert "F" in set(out.ticker)
 
@@ -459,7 +478,8 @@ class TestRealScreens:
 class TestNoMethodologyChange:
     def test_input_frame_unmodified(self, df, ranking_cfg):
         snapshot = df.copy(deep=True)
-        eng = ScreeningEngine(load_screens_config(), ranking_cfg)
+        eng = ScreeningEngine(
+            load_screens_config(), ranking_cfg, load_app_config().valuation)
         eng.apply_all(df)
         pd.testing.assert_frame_equal(df, snapshot)
 
@@ -518,3 +538,194 @@ class TestCliScreen:
         sr = out_dir / "screen_results"
         assert (sr / "screen_TOP_QUALITY_2026-08-29.csv").exists()
         assert not (sr / "screen_BEST_IN_CLASS_2026-08-29.csv").exists()
+
+
+# ---------------------------------------------------------------------------
+# P3.4 R5 — VALUE_TRAP: valuation.* roots, construction guards, masks
+# ---------------------------------------------------------------------------
+
+def _vcfg(dimension: str = "peer_group", **kw) -> ValuationConfig:
+    """Minimal valid ValuationConfig; kw overrides model fields."""
+    metrics = {
+        m: {"direction": "lower_is_cheaper", "weight": 1.0,
+            "dimension": dimension}
+        for m in RELATIVE_METRIC_NAMES
+    }
+    metrics["fcf_yield"]["direction"] = "higher_is_cheaper"
+    base = {"price_source": "yfinance", "issuer_classes_path": "x.yaml",
+            "metrics": metrics}
+    base.update(kw)
+    return ValuationConfig.model_validate(base)
+
+
+def _vt_cfg(name: str = "VT") -> ScreensConfig:
+    return ScreensConfig.model_validate(
+        {"screens": {name: {"description": "t", "logic": "all",
+                            "conditions": [
+        {"column": "fcf_yield_peer_group_percentile", "op": ">=", "value": 75},
+        {"column": "fcf_yield_peer_group_observation_n", "op": ">=",
+         "value_from": "valuation.min_benchmark_observations"},
+        {"column": "peer_benchmark_reliability", "op": ">=",
+         "value_from": "valuation.min_reliability_for_value_trap"},
+        {"column": "quality_status", "op": "IN",
+         "value": ["EXCEPTIONAL", "EXCELLENT", "GOOD"]},
+        {"column": "quality_trend", "op": "==", "value": "DETERIORATING"},
+    ]}}})
+
+
+def _vt_row(**kw):
+    """One fully qualifying VALUE_TRAP row; kw flips one condition."""
+    row = {
+        "ticker": "V",
+        "fcf_yield_peer_group_percentile": 80.0,
+        "fcf_yield_peer_group_observation_n": 10,
+        "peer_benchmark_reliability": "MODERATE",
+        "quality_status": "EXCEPTIONAL",
+        "quality_trend": "DETERIORATING",
+    }
+    row.update(kw)
+    return pd.DataFrame([row])
+
+
+class TestValueTrapEngine:
+    def test_valuation_root_resolves(self, ranking_cfg):
+        eng = ScreeningEngine(_vt_cfg(), ranking_cfg, _vcfg())
+        resolved = eng._resolved["VT"]
+        assert resolved[0][0].column == "fcf_yield_peer_group_percentile"
+        assert resolved[1][1] == 5
+        assert resolved[2][1] == "MODERATE"
+
+    def test_valuation_root_requires_cfg(self, ranking_cfg):
+        with pytest.raises(ValueError, match="valuation config"):
+            ScreeningEngine(_vt_cfg(), ranking_cfg, None)
+
+    def test_unknown_valuation_path_fails(self, ranking_cfg):
+        bad = ScreensConfig.model_validate(_cfg_dict([
+            {"column": "fcf_yield_peer_group_observation_n", "op": ">=",
+             "value_from": "valuation.min_benchmark_observations_ok"}]))
+        with pytest.raises(ValueError, match="not found in config"):
+            ScreeningEngine(bad, ranking_cfg, _vcfg())
+
+    def test_resolved_non_member_reliability_rejected(self, ranking_cfg):
+        # A config that bypassed its own validators still cannot arm a
+        # reliability threshold with a non-member value (spec MF1).
+        bad = _vcfg().model_copy(
+            update={"min_reliability_for_value_trap": "SORTA_RELIABLE"})
+        with pytest.raises(ValueError, match="SORTA_RELIABLE"):
+            ScreeningEngine(_vt_cfg(), ranking_cfg, bad)
+
+    def test_fcf_yield_dimension_mismatch_fails(self, ranking_cfg):
+        with pytest.raises(ValueError, match="peer_group"):
+            ScreeningEngine(_vt_cfg(), ranking_cfg,
+                            _vcfg(dimension="industry"))
+
+    def test_relative_family_column_requires_valuation_cfg(self, ranking_cfg):
+        only_family = ScreensConfig.model_validate(_cfg_dict([
+            {"column": "pe_ttm_peer_group_percentile", "op": ">=",
+             "value": 50}]))
+        with pytest.raises(ValueError, match="valuation config"):
+            ScreeningEngine(only_family, ranking_cfg, None)
+        ScreeningEngine(only_family, ranking_cfg, _vcfg())  # no raise
+
+    def test_shipped_value_trap_zero_match(self, df, ranking_cfg):
+        # Fixture deliberately has no fully-qualifying row: zero-match
+        # calibration preserved, no threshold relaxation.
+        eng = ScreeningEngine(
+            load_screens_config(), ranking_cfg, load_app_config().valuation)
+        assert eng.apply_screen(df, "VALUE_TRAP").empty
+
+    def test_qualifying_row_matches(self, ranking_cfg):
+        eng = ScreeningEngine(_vt_cfg(), ranking_cfg, _vcfg())
+        assert eng.apply_all(_vt_row())["VT"].ticker.tolist() == ["V"]
+
+    @pytest.mark.parametrize("override", [
+        {"fcf_yield_peer_group_percentile": 74.99},          # below cheap
+        {"fcf_yield_peer_group_percentile": np.nan},         # NULL closed
+        {"fcf_yield_peer_group_observation_n": 4},           # obs < 5
+        {"fcf_yield_peer_group_observation_n": pd.NA},       # NULL closed
+        {"peer_benchmark_reliability": "LOW"},               # ordinal below
+        {"peer_benchmark_reliability": "INVALID"},           # ordinal floor
+        {"peer_benchmark_reliability": pd.NA},               # NULL closed
+        {"quality_status": "AVERAGE"},                       # gate excludes
+        {"quality_status": "WEAK"},
+        {"quality_trend": "STABLE"},                         # must deteriorate
+        {"quality_trend": "INSUFFICIENT_HISTORY"},
+    ])
+    def test_each_condition_fails_closed(self, ranking_cfg, override):
+        eng = ScreeningEngine(_vt_cfg(), ranking_cfg, _vcfg())
+        assert eng.apply_all(_vt_row(**override))["VT"].empty
+
+    @pytest.mark.parametrize("qs", ["EXCEPTIONAL", "EXCELLENT", "GOOD"])
+    def test_quality_gate_membership(self, ranking_cfg, qs):
+        eng = ScreeningEngine(_vt_cfg(), ranking_cfg, _vcfg())
+        assert eng.apply_all(_vt_row(quality_status=qs)
+                             )["VT"].ticker.tolist() == ["V"]
+
+    def test_ordinal_not_lexical(self, ranking_cfg):
+        # 'LOW' > 'GOOD' lexically but LOW < GOOD ordinally: a LOW row
+        # must fail a GOOD threshold (would pass under string compare).
+        eng = ScreeningEngine(
+            _vt_cfg(), ranking_cfg,
+            _vcfg(min_reliability_for_value_trap="GOOD"))
+        assert eng.apply_all(
+            _vt_row(peer_benchmark_reliability="LOW"))["VT"].empty
+        assert eng.apply_all(
+            _vt_row(peer_benchmark_reliability="STRONG")
+            )["VT"].ticker.tolist() == ["V"]
+
+
+class TestValueTrapConfigModel:
+    def test_other_root_rejected_on_reliability_col(self):
+        # Load-time: value_from roots restricted to benchmark_reliability.*
+        # / valuation.* — only enforced on *_benchmark_reliability columns.
+        with pytest.raises(ValidationError):
+            ScreenCondition.model_validate(
+                {"column": "peer_benchmark_reliability", "op": ">=",
+                 "value_from": "other_root.min_reliability"})
+
+    def test_non_reliability_col_value_from_preserved(self):
+        # Spec v3 R5.2: value_from on a non-reliability column still
+        # resolves at engine time (existing behavior preserved); the
+        # model does not restrict the path there.
+        c = ScreenCondition.model_validate(
+            {"column": "fcf_yield_peer_group_observation_n", "op": ">=",
+             "value_from": "valuation.min_benchmark_observations"})
+        assert c.value is None
+
+    def test_resolved_int_on_reliability_col_fails_construction(
+            self, ranking_cfg):
+        # MF1: valuation.min_benchmark_observations resolves to int 5 —
+        # legal path, illegal reliability threshold → construction fails.
+        bad = ScreensConfig.model_validate(_cfg_dict([
+            {"column": "peer_benchmark_reliability", "op": ">=",
+             "value_from": "valuation.min_benchmark_observations"}]))
+        with pytest.raises(ValueError, match="BenchmarkReliability"):
+            ScreeningEngine(bad, ranking_cfg, _vcfg())
+
+    def test_min_benchmark_obs_on_numeric_col_ok(self):
+        c = ScreenCondition.model_validate(
+            {"column": "fcf_yield_peer_group_observation_n", "op": ">=",
+             "value_from": "valuation.min_benchmark_observations"})
+        assert c.value_from == "valuation.min_benchmark_observations"
+
+    def test_min_reliability_on_reliability_col_ok(self):
+        c = ScreenCondition.model_validate(
+            {"column": "peer_benchmark_reliability", "op": ">=",
+             "value_from": "valuation.min_reliability_for_value_trap"})
+        assert c.value_from == "valuation.min_reliability_for_value_trap"
+
+    def test_shipped_value_trap_exact_conditions(self):
+        sc = load_screens_config().screens["VALUE_TRAP"]
+        got = [(c.column, c.op, c.value, c.value_from)
+               for c in sc.conditions]
+        assert got == [
+            ("fcf_yield_peer_group_percentile", ">=", 75, None),
+            ("fcf_yield_peer_group_observation_n", ">=", None,
+             "valuation.min_benchmark_observations"),
+            ("peer_benchmark_reliability", ">=", None,
+             "valuation.min_reliability_for_value_trap"),
+            ("quality_status", "IN",
+             ["EXCEPTIONAL", "EXCELLENT", "GOOD"], None),
+            ("quality_trend", "==", "DETERIORATING", None),
+        ]
+

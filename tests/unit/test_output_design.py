@@ -129,6 +129,18 @@ class TestWhitelist:
         assert len(MAIN_CSV_COLUMNS) == EXPECTED_MAIN_CSV_COLUMN_COUNT
         assert len(MAIN_CSV_COLUMNS) <= MAX_MAIN_CSV_COLUMNS
 
+    def test_p34_no_valuation_columns_added(self):
+        # P3.4 R4 ruling: CSV stays frozen at 65 — measured
+        # valuation_score coverage was 29.5% (<50% threshold); full
+        # fidelity remains on Parquet/JSON/profile surfaces only.
+        leaked = [
+            c for c in MAIN_CSV_COLUMNS
+            if c.startswith("valuation_")
+            or c in {"market_cap", "enterprise_value", "pe_ttm",
+                     "ev_ebitda", "ev_sales", "p_fcf", "fcf_yield", "peg"}
+        ]
+        assert leaked == []
+
     def test_csv_header_exact_order(self, temp_duckdb, tmp_path, monkeypatch):
         _no_llm(monkeypatch)
         _seed_ranking(temp_duckdb, [_row("A", 1)])

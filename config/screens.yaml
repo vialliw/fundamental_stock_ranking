@@ -101,3 +101,27 @@ screens:
       - column: confidence_multiplier
         op: "<"
         value: 0.5
+
+  # P3.4 — spec v3 §R2 (architecture §7, review-1 rulings Q1–Q3):
+  # cheap percentile + explicit observation_n + ordinal reliability +
+  # quality + deteriorating trend. Thresholds single-source valuation.*
+  # where the architecture names a shared config key.
+  VALUE_TRAP:
+    description: "Cheap vs peers but fundamentals deteriorating"
+    logic: all
+    conditions:
+      - column: fcf_yield_peer_group_percentile
+        op: ">="
+        value: 75
+      - column: fcf_yield_peer_group_observation_n
+        op: ">="
+        value_from: "valuation.min_benchmark_observations"
+      - column: peer_benchmark_reliability
+        op: ">="
+        value_from: "valuation.min_reliability_for_value_trap"
+      - column: quality_status
+        op: "IN"
+        value: ["EXCEPTIONAL", "EXCELLENT", "GOOD"]
+      - column: quality_trend
+        op: "=="
+        value: "DETERIORATING"

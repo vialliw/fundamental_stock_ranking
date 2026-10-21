@@ -14,8 +14,15 @@ Contracts (task spec ``docs/tasks/P2.2_screening_engine.md``):
   never lexical string comparison.
 - ``value_from`` resolves a dotted attribute path on
   ``RankingFullConfig`` (e.g.
-  ``benchmark_reliability.min_reliability_for_best_in_class``) so the
-  screen threshold has a single source of truth.
+  ``benchmark_reliability.min_reliability_for_best_in_class``) or —
+  P3.4, first-segment ``valuation`` — on ``ValuationConfig`` (e.g.
+  ``valuation.min_reliability_for_value_trap``), so each screen
+  threshold has a single source of truth.
+- P3.4 construction-time guards: resolved ordering thresholds on
+  ``*_benchmark_reliability`` columns must be ``BenchmarkReliability``
+  member names, and ``{metric}_{dimension}_{suffix}`` condition
+  columns must match ``valuation_cfg.metrics[metric].dimension`` —
+  a config dimension change can never silently zero a screen.
 """
 
 from __future__ import annotations
@@ -30,18 +37,48 @@ from ..config.models import (
     ScreenCondition,
     ScreenConfig,
     ScreensConfig,
+    ValuationConfig,
 )
+from ..valuation.reasons import RELATIVE_DIMENSIONS, RELATIVE_METRIC_NAMES
 from .reliability import BenchmarkReliability
+
+# P3.3 relative-column family suffixes (mirrors valuation/relative.py
+# _RELATIVE_SUFFIXES — kept local so a schema-surface rename elsewhere
+# cannot silently alter this guard).
+_RELATIVE_COL_SUFFIXES = frozenset(
+    {"median", "percentile", "observation_n", "reliability", "level", "group"}
+)
+_ORDERING_OPS = frozenset({">=", ">", "<=", "<"})
+
+
+def _relative_column_ref(column: str) -> tuple[str, str] | None:
+    """Parse '{metric}_{dimension}_{suffix}' → (metric, dimension)."""
+    for dim in RELATIVE_DIMENSIONS:
+        for suffix in _RELATIVE_COL_SUFFIXES:
+            tail = f"_{dim}_{suffix}"
+            if column.endswith(tail):
+                metric = column[: -len(tail)]
+                if metric in RELATIVE_METRIC_NAMES:
+                    return metric, dim
+    return None
 
 
 class ScreeningEngine:
-    def __init__(self, screens: ScreensConfig, ranking_cfg: RankingFullConfig) -> None:
+    def __init__(
+        self,
+        screens: ScreensConfig,
+        ranking_cfg: RankingFullConfig,
+        valuation_cfg: ValuationConfig | None = None,
+    ) -> None:
         self._screens = screens.screens
         self._resolved: dict[str, list[tuple[ScreenCondition, Any]]] = {}
         for name, screen in self._screens.items():
             self._resolved[name] = [
-                (c, self._resolve(c, ranking_cfg)) for c in screen.conditions
+                (c, self._resolve(c, ranking_cfg, valuation_cfg))
+                for c in screen.conditions
             ]
+            for cond, resolved in self._resolved[name]:
+                self._check_condition_contract(cond, resolved, valuation_cfg)
 
     @property
     def screen_names(self) -> list[str]:
@@ -50,18 +87,70 @@ class ScreeningEngine:
     def screen(self, name: str) -> ScreenConfig:
         return self._screens[name]
 
-    def _resolve(self, cond: ScreenCondition, cfg: RankingFullConfig) -> Any:
+    def _resolve(
+        self,
+        cond: ScreenCondition,
+        cfg: RankingFullConfig,
+        valuation_cfg: ValuationConfig | None,
+    ) -> Any:
         if cond.value_from is None:
             return cond.value
-        obj: Any = cfg
-        for part in cond.value_from.split("."):
+        parts = cond.value_from.split(".")
+        if parts[0] == "valuation":
+            if valuation_cfg is None:
+                raise ValueError(
+                    f"value_from '{cond.value_from}' on '{cond.column}': "
+                    "requires a valuation config that is not configured"
+                )
+            obj: Any = valuation_cfg
+            parts = parts[1:]
+        else:
+            obj = cfg
+        for part in parts:
             if not hasattr(obj, part):
                 raise ValueError(
                     f"value_from '{cond.value_from}' on '{cond.column}': "
-                    f"'{part}' not found in RankingFullConfig"
+                    f"'{part}' not found in config"
                 )
             obj = getattr(obj, part)
         return obj
+
+    @staticmethod
+    def _check_condition_contract(
+        cond: ScreenCondition,
+        resolved: Any,
+        valuation_cfg: ValuationConfig | None,
+    ) -> None:
+        if (
+            cond.column.endswith(RELIABILITY_COLUMN_SUFFIX)
+            and cond.op in _ORDERING_OPS
+            and not (
+                isinstance(resolved, BenchmarkReliability)
+                or (
+                    isinstance(resolved, str)
+                    and resolved in BenchmarkReliability.__members__
+                )
+            )
+        ):
+            raise ValueError(
+                f"condition on '{cond.column}' resolved to {resolved!r}, "
+                "which is not a BenchmarkReliability member name"
+            )
+        ref = _relative_column_ref(cond.column)
+        if ref is not None:
+            metric, dim = ref
+            if valuation_cfg is None:
+                raise ValueError(
+                    f"condition on '{cond.column}' requires a valuation "
+                    "config to verify the declared dimension"
+                )
+            declared = getattr(valuation_cfg.metrics[metric], "dimension", None)
+            if declared != dim:
+                raise ValueError(
+                    f"condition on '{cond.column}' uses dimension '{dim}' "
+                    f"but valuation.metrics.{metric}.dimension is "
+                    f"'{declared}'"
+                )
 
     def apply_screen(self, df: pd.DataFrame, name: str) -> pd.DataFrame:
         if name not in self._screens:

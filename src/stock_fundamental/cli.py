@@ -332,7 +332,9 @@ def _cmd_screen(args: argparse.Namespace) -> int:
         db.close()
         return 1
 
-    engine = ScreeningEngine(load_screens_config(), load_ranking_config())
+    engine = ScreeningEngine(
+        load_screens_config(), load_ranking_config(), app.valuation
+    )
 
     only = None
     if args.only:
@@ -411,7 +413,9 @@ def _cmd_stock_profile(args: argparse.Namespace) -> int:
         db.close()
         return 1
 
-    engine = ScreeningEngine(load_screens_config(), load_ranking_config())
+    engine = ScreeningEngine(
+        load_screens_config(), load_ranking_config(), app.valuation
+    )
     matches = screen_matches_for(df, engine)
     reasons = build_reasons(df.iloc[0], load_ranking_config())
     profile = build_profile(df.iloc[0], matches, reasons)

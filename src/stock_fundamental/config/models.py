@@ -673,10 +673,17 @@ class ScreenCondition(BaseModel):
         from ..ranking.reliability import BenchmarkReliability
 
         if self.value_from is not None:
-            if not self.value_from.startswith("benchmark_reliability."):
+            # P3.4: valuation.* roots admitted so the VALUE_TRAP reliability
+            # gate can single-source valuation.min_reliability_for_value_trap;
+            # the resolved value is member-name-validated at engine
+            # construction (screens.py).
+            if self.value_from.split(".", 1)[0] not in (
+                "benchmark_reliability",
+                "valuation",
+            ):
                 raise ValueError(
                     f"condition on '{self.column}': value_from must reference "
-                    "a benchmark_reliability.* path"
+                    "a benchmark_reliability.* or valuation.* path"
                 )
             return
         vals = self.value if isinstance(self.value, list) else [self.value]

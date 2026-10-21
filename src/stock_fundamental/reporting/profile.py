@@ -30,6 +30,11 @@ import pandas as pd
 
 from ..ranking.reasons import Reason
 from ..ranking.reliability import BenchmarkReliability
+from ..valuation.reasons import (
+    RELATIVE_METRIC_NAMES,
+    parse_reasons,
+    parse_relative_reasons,
+)
 
 _GROUP_RANK_COLS = ("sector", "industry", "peer_group")
 _FACTOR_GROUPS = (
@@ -106,6 +111,45 @@ def _reliability(row: pd.Series, group_col: str, rel_col: str) -> str:
     return rel
 
 
+def _valuation_metric(row: pd.Series, metric: str) -> dict[str, Any]:
+    """Per-metric valuation display: absolute value + populated family.
+
+    The displayed dimension derives from persisted row state — the
+    family whose ``{metric}_{dim}_level`` is non-NULL — never from
+    current config (P3.4 spec v3 R3): a ``valuation.metrics`` dimension
+    change after a snapshot was persisted cannot redirect a historical
+    profile onto the wrong (NULL) family. Both families populated is a
+    snapshot-invariant violation; both NULL renders all-None fields.
+    """
+    populated = [
+        d
+        for d in ("peer_group", "industry")
+        if not pd.isna(row[f"{metric}_{d}_level"])
+    ]
+    if len(populated) > 1:
+        raise ValueError(
+            f"snapshot invariant violation: {metric} has both "
+            "dimension families populated"
+        )
+    entry: dict[str, Any] = {
+        "value": _flt(row, metric),
+        "cheap_percentile": None,
+        "reliability": None,
+        "dimension": None,
+        "group": None,
+    }
+    if not populated:
+        return entry
+    d = populated[0]
+    entry["dimension"] = d
+    entry["group"] = _str(row, f"{metric}_{d}_group")
+    entry["reliability"] = _reliability(
+        row, f"{metric}_{d}_group", f"{metric}_{d}_reliability"
+    )
+    entry["cheap_percentile"] = _flt(row, f"{metric}_{d}_percentile")
+    return entry
+
+
 @dataclass(frozen=True)
 class StockProfile:
     ticker: str
@@ -150,6 +194,18 @@ class StockProfile:
     why_good: str = ""
     why_bad: str = ""
     reasons: list[Reason] = field(default_factory=list)
+
+    valuation_status: str | None = None
+    valuation_score: float | None = None
+    valuation_metric_coverage: float | None = None
+    valuation_metric_count: int | None = None
+    market_cap: float | None = None
+    enterprise_value: float | None = None
+    valuation_metrics: dict[str, dict[str, Any]] = field(
+        default_factory=dict
+    )
+    valuation_missing_reasons: str | None = None
+    valuation_relative_reasons: str | None = None
 
 
 def build_profile(
@@ -205,6 +261,17 @@ def build_profile(
         why_good=str(row["why_good"]),
         why_bad=str(row["why_bad"]),
         reasons=list(reasons) if reasons is not None else [],
+        valuation_status=_str(row, "valuation_status"),
+        valuation_score=_flt(row, "valuation_score"),
+        valuation_metric_coverage=_flt(row, "valuation_metric_coverage"),
+        valuation_metric_count=_int(row, "valuation_metric_count"),
+        market_cap=_flt(row, "market_cap"),
+        enterprise_value=_flt(row, "enterprise_value"),
+        valuation_metrics={
+            m: _valuation_metric(row, m) for m in RELATIVE_METRIC_NAMES
+        },
+        valuation_missing_reasons=_str(row, "valuation_missing_reasons"),
+        valuation_relative_reasons=_str(row, "valuation_relative_reasons"),
     )
 
 
@@ -223,6 +290,36 @@ def _reasons_block(p: StockProfile) -> str:
     if not p.reasons:
         return "  (none)"
     return "\n".join(f"  {r.code}: {r.text}" for r in p.reasons)
+
+
+def _multiples_block(p: StockProfile) -> str:
+    if not p.valuation_metrics:
+        return "    (none)"
+    lines = []
+    for m, e in p.valuation_metrics.items():
+        grp = e["group"] or "N/A"
+        rel = e["reliability"] or "N/A"
+        lines.append(
+            f"    {m}: {_num(e['value'])}  cheap_pct {_num(e['cheap_percentile'])}"
+            f"  {rel} ({grp})"
+        )
+    return "\n".join(lines)
+
+
+def _valuation_block(p: StockProfile) -> str:
+    count = (
+        str(p.valuation_metric_count)
+        if p.valuation_metric_count is not None
+        else "N/A"
+    )
+    return f"""VALUATION
+  Status: {p.valuation_status or 'N/A'}
+  Score: {_num(p.valuation_score)}  Coverage: {_num(p.valuation_metric_coverage)}  Metrics: {count}
+  Market Cap: {_num(p.market_cap)}  Enterprise Value: {_num(p.enterprise_value)}
+  Multiples (0=expensive .. 100=cheap):
+{_multiples_block(p)}
+  Missing reasons: {p.valuation_missing_reasons or '(none)'}
+  Relative reasons: {p.valuation_relative_reasons or '(none)'}"""
 
 
 def _rank_suffix(rank: int | None, n: int | None) -> str:
@@ -272,6 +369,8 @@ CLASSIFICATION
   Sector Benchmark Reliability: {p.sector_benchmark_reliability}
   Industry Benchmark Reliability: {p.industry_benchmark_reliability}
   Peer Benchmark Reliability: {p.peer_benchmark_reliability}
+
+{_valuation_block(p)}
 
 SCREENS
   Matches: {', '.join(p.screen_matches) if p.screen_matches else '(none)'}
@@ -324,6 +423,25 @@ def to_json(p: StockProfile) -> dict[str, Any]:
             "sector_benchmark_reliability": p.sector_benchmark_reliability,
             "industry_benchmark_reliability": p.industry_benchmark_reliability,
             "peer_benchmark_reliability": p.peer_benchmark_reliability,
+        },
+        "valuation": {
+            "status": p.valuation_status,
+            "score": p.valuation_score,
+            "coverage": p.valuation_metric_coverage,
+            "metric_count": p.valuation_metric_count,
+            "market_cap": p.market_cap,
+            "enterprise_value": p.enterprise_value,
+            "metrics": p.valuation_metrics,
+            "missing_reasons": (
+                parse_reasons(p.valuation_missing_reasons)
+                if p.valuation_missing_reasons is not None
+                else None
+            ),
+            "relative_reasons": (
+                parse_relative_reasons(p.valuation_relative_reasons)
+                if p.valuation_relative_reasons is not None
+                else None
+            ),
         },
         "screens": {"matches": list(p.screen_matches)},
         "explanation": {"why_good": p.why_good, "why_bad": p.why_bad},

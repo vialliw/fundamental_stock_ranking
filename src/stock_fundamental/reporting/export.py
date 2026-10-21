@@ -12,7 +12,11 @@ from ..config.loader import (
     load_ranking_config,
     load_screens_config,
 )
-from ..config.models import RankingFullConfig, ScreensConfig
+from ..config.models import (
+    RankingFullConfig,
+    ScreensConfig,
+    ValuationConfig,
+)
 from ..ranking.reasons import Reason, build_reasons
 from ..ranking.screens import ScreeningEngine
 from ..storage.duckdb import DuckDBManager
@@ -108,12 +112,14 @@ class RankingExporter:
         output_dir: Path,
         screens_config: ScreensConfig | None = None,
         ranking_config: RankingFullConfig | None = None,
+        valuation_config: ValuationConfig | None = None,
     ) -> None:
         self.db = db
         self.output_dir = Path(output_dir)
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.screens_cfg = screens_config or load_screens_config()
         self.ranking_cfg = ranking_config or load_ranking_config()
+        self.valuation_config = valuation_config
 
     def _ranking_df(self, analysis_date: str) -> pd.DataFrame | None:
         sql = """
@@ -140,7 +146,9 @@ class RankingExporter:
         return str(latest)[:10]
 
     def _derive(
-        self, persisted_df: pd.DataFrame
+        self,
+        persisted_df: pd.DataFrame,
+        valuation_cfg: ValuationConfig | None = None,
     ) -> tuple[pd.DataFrame, list[list[Reason]]]:
         """Append derived `screens` / `reason_codes` on a copy.
 
@@ -150,7 +158,9 @@ class RankingExporter:
         """
         derived = persisted_df.copy()
 
-        engine = ScreeningEngine(self.screens_cfg, self.ranking_cfg)
+        engine = ScreeningEngine(
+            self.screens_cfg, self.ranking_cfg, valuation_cfg
+        )
         matches = engine.apply_all(derived)
         membership: dict[Any, list[str]] = {i: [] for i in derived.index}
         for name in self.screens_cfg.screens:  # screens.yaml declaration order
@@ -379,7 +389,12 @@ class RankingExporter:
         # rows) cannot carry derived screens/reason_codes; fail with an
         # actionable compatibility error rather than synthesizing fields.
         try:
-            derived, reason_lists = self._derive(persisted)
+            derived, reason_lists = self._derive(
+                persisted,
+                self.valuation_config
+                if self.valuation_config is not None
+                else app.valuation,
+            )
             benchmarks_df = None
             if is_latest:
                 benchmarks_df = self._benchmarks_df(persisted)

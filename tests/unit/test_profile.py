@@ -11,6 +11,7 @@ import pandas as pd
 import pytest
 
 from stock_fundamental.config.loader import (
+    load_app_config,
     load_ranking_config,
     load_screens_config,
 )
@@ -21,6 +22,10 @@ from stock_fundamental.reporting.profile import (
     screen_matches_for,
     to_json,
     to_text,
+)
+from stock_fundamental.valuation.reasons import (
+    RELATIVE_DIMENSIONS,
+    RELATIVE_METRIC_NAMES,
 )
 
 
@@ -71,7 +76,25 @@ def _row_dict(**over) -> dict:
         "fundamental_bucket": "TOP 5%",
         "why_good": "High revenue growth; Strong profitability (score 92.3)",
         "why_bad": "Share dilution; Weak Shareholder Quality (score 11.4)",
+        # P3.4: persisted valuation columns — NULL payload (skipped /
+        # legacy row state) is the fixture default; tests override.
+        "market_cap": None,
+        "enterprise_value": None,
+        "valuation_score": None,
+        "valuation_metric_coverage": None,
+        "valuation_metric_count": None,
+        "valuation_status": None,
+        "valuation_missing_reasons": None,
+        "valuation_relative_reasons": None,
     }
+    for m in RELATIVE_METRIC_NAMES:
+        d[m] = None
+        for dim in RELATIVE_DIMENSIONS:
+            for suffix in (
+                "median", "percentile", "observation_n",
+                "reliability", "level", "group",
+            ):
+                d[f"{m}_{dim}_{suffix}"] = None
     d.update(over)
     return d
 
@@ -83,7 +106,9 @@ def row() -> pd.Series:
 
 @pytest.fixture
 def engine() -> ScreeningEngine:
-    return ScreeningEngine(load_screens_config(), load_ranking_config())
+    return ScreeningEngine(
+        load_screens_config(), load_ranking_config(),
+        load_app_config().valuation)
 
 
 def _profile(row: pd.Series, matches=None):
@@ -426,3 +451,157 @@ class TestCli:
                        "--date", "2026-08-29"])
         assert rc == 1
         assert not list(out_dir.glob("stock_profile_NOPE*"))
+
+
+# ---------------------------------------------------------------------------
+# P3.4 — VALUATION profile block: persisted-state dimension selection (R3)
+# ---------------------------------------------------------------------------
+
+def _val_payload_row(**over):
+    """Evaluated PARTIAL row: peer_group family populated for pe_ttm."""
+    d = _row_dict(
+        market_cap=np.float64(2.1e9),
+        enterprise_value=np.float64(2.5e9),
+        pe_ttm=np.float64(21.0),
+        pe_ttm_peer_group_median=np.float64(25.0),
+        pe_ttm_peer_group_percentile=np.float64(62.0),
+        pe_ttm_peer_group_observation_n=np.int64(12),
+        pe_ttm_peer_group_reliability="STRONG",
+        pe_ttm_peer_group_level="PEER_GROUP",
+        pe_ttm_peer_group_group="Education Tech",
+        fcf_yield=np.float64(0.041),
+        fcf_yield_peer_group_level="NONE",
+        fcf_yield_peer_group_group="Unknown",
+        fcf_yield_peer_group_reliability="INVALID",
+        fcf_yield_peer_group_observation_n=np.int64(3),
+        valuation_score=np.float64(62.0),
+        valuation_metric_coverage=np.float64(0.55),
+        valuation_metric_count=np.int64(6),
+        valuation_status="PARTIAL",
+        valuation_missing_reasons='{"peg": "MISSING_DENOMINATOR"}',
+        valuation_relative_reasons=(
+            '{"ev_sales_peer_group": "INSUFFICIENT_BENCHMARK"}'),
+    )
+    d.update(over)
+    return pd.Series(d)
+
+
+class TestValuationBlock:
+    def test_json_exposes_populated_family(self):
+        p = _profile(_val_payload_row())
+        doc = to_json(p)
+        v = doc["valuation"]
+        assert v["status"] == "PARTIAL"
+        assert v["score"] == pytest.approx(62.0)
+        assert v["coverage"] == pytest.approx(0.55)
+        assert v["metric_count"] == 6
+        assert v["market_cap"] == pytest.approx(2.1e9)
+        assert v["enterprise_value"] == pytest.approx(2.5e9)
+        pe = v["metrics"]["pe_ttm"]
+        assert pe["value"] == pytest.approx(21.0)
+        assert pe["cheap_percentile"] == pytest.approx(62.0)
+        assert pe["reliability"] == "STRONG"
+        assert pe["dimension"] == "peer_group"
+        assert pe["group"] == "Education Tech"
+        # NONE level: family populated but unusable — INVALID reliability.
+        fcf = v["metrics"]["fcf_yield"]
+        assert fcf["reliability"] == "INVALID"
+        assert fcf["group"] == "Unknown"
+        assert v["missing_reasons"] == {"peg": "MISSING_DENOMINATOR"}
+        assert v["relative_reasons"] == {
+            "ev_sales_peer_group": "INSUFFICIENT_BENCHMARK"}
+
+    def test_skipped_row_renders_nulls(self, row):
+        # Fixture default: every valuation field NULL (skipped/legacy).
+        p = _profile(row)
+        doc = to_json(p)
+        v = doc["valuation"]
+        assert v["status"] is None and v["score"] is None
+        assert v["market_cap"] is None
+        for entry in v["metrics"].values():
+            assert entry["value"] is None
+            assert entry["cheap_percentile"] is None
+            assert entry["reliability"] is None
+            assert entry["dimension"] is None
+        assert v["missing_reasons"] is None
+        assert v["relative_reasons"] is None
+
+    def test_dimension_derived_from_row_not_config(self):
+        # Industry family populated on the persisted row even though the
+        # shipped config declares peer_group — historical rows must not be
+        # redirected by current config (spec v3 R3).
+        r = _val_payload_row(
+            pe_ttm_peer_group_level=None,
+            pe_ttm_peer_group_percentile=None,
+            pe_ttm_peer_group_observation_n=None,
+            pe_ttm_peer_group_reliability=None,
+            pe_ttm_peer_group_group=None,
+            pe_ttm_peer_group_median=None,
+            pe_ttm_industry_level="INDUSTRY",
+            pe_ttm_industry_percentile=np.float64(71.0),
+            pe_ttm_industry_observation_n=np.int64(30),
+            pe_ttm_industry_reliability="GOOD",
+            pe_ttm_industry_group="Software",
+            pe_ttm_industry_median=np.float64(30.0),
+        )
+        pe = to_json(_profile(r))["valuation"]["metrics"]["pe_ttm"]
+        assert pe["dimension"] == "industry"
+        assert pe["cheap_percentile"] == pytest.approx(71.0)
+        assert pe["reliability"] == "GOOD"
+        assert pe["group"] == "Software"
+
+    def test_both_families_populated_fails(self):
+        r = _val_payload_row(pe_ttm_industry_level="INDUSTRY")
+        with pytest.raises(ValueError, match="both.*dimension families"):
+            _profile(r)
+
+    def test_unavailable_evaluated_row_keeps_values(self):
+        # UNAVAILABLE = score NULL but absolute values/percentiles persist.
+        r = _val_payload_row(valuation_status="UNAVAILABLE",
+                             valuation_score=None)
+        doc = to_json(_profile(r))
+        assert doc["valuation"]["status"] == "UNAVAILABLE"
+        assert doc["valuation"]["score"] is None
+        pe = doc["valuation"]["metrics"]["pe_ttm"]
+        assert pe["value"] == pytest.approx(21.0)
+        assert pe["cheap_percentile"] == pytest.approx(62.0)
+
+    def test_grouped_row_unparseable_reliability_fails(self):
+        r = _val_payload_row(pe_ttm_peer_group_reliability="KINDA_GOOD")
+        with pytest.raises(ValueError):
+            _profile(r)
+
+    def test_absent_valuation_columns_keyerror(self, row):
+        bad = row.drop(index=["valuation_status"])
+        with pytest.raises(KeyError):
+            _profile(bad)
+
+    def test_bad_missing_reasons_payload_fails(self):
+        r = _val_payload_row(valuation_missing_reasons='{"peg": "BOGUS"}')
+        with pytest.raises(ValueError):
+            to_json(_profile(r))
+
+    def test_text_block(self):
+        text = to_text(_profile(_val_payload_row()))
+        assert "VALUATION" in text
+        assert "Status: PARTIAL" in text
+        assert "pe_ttm:" in text
+        assert "cheap_pct" in text
+
+    def test_text_block_null_row(self, row):
+        text = to_text(_profile(row))
+        assert "VALUATION" in text
+        assert "Status: N/A" in text
+
+    def test_value_trap_in_derived_membership(self, engine):
+        # Derived membership channel: a fully-qualifying row lists
+        # VALUE_TRAP in screens (no new reason vocabulary).
+        r = _row_dict(
+            quality_status="EXCEPTIONAL",
+            quality_trend="DETERIORATING",
+            fcf_yield_peer_group_percentile=np.float64(80.0),
+            fcf_yield_peer_group_observation_n=np.int64(10),
+            peer_benchmark_reliability="MODERATE",
+        )
+        matches = screen_matches_for(pd.DataFrame([r]), engine)
+        assert "VALUE_TRAP" in matches
