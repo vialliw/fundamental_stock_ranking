@@ -1705,13 +1705,17 @@ external acceptance verdict STATUS: APPROVED 2026-10-21;
 534-test chunked baseline green)
 
 P3.4 VALUE_TRAP + Valuation Surfaces task spec:
-v2 IN REVIEW (canonical file:
+v3 IN REVIEW (canonical file:
 docs/tasks/P3.4_value_trap_valuation_surfaces.md)
 v1 verdict: NEEDS_REVISION (4 blocking + 2 minor —
 resolved-threshold validation, dimension-consistency
 fail-fast, EXCEPTIONAL quality set, persisted-state
 dimension derivation, CSV NO-ADD ruling, reason-vocab
-closed; all applied in v2, resubmitted 2026-10-21)
+closed; all applied in v2)
+v2 verdict: NEEDS_REVISION (2 blocking — stale
+"comes from config" sentence in R3; UNAVAILABLE-is-not-
+all-N/A contract correction; applied in v3,
+resubmitted 2026-10-21)
 ```
 
 Update this section after every approved milestone.
