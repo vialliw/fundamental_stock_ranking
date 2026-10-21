@@ -22,9 +22,9 @@ the 2026-10-20 valuation-enabled universe snapshot.
 | AC6 | `VALUE_TRAP` membership flows unchanged through the derived `screens` CSV column, `screen_results/screen_VALUE_TRAP_<date>.csv`, and the profile SCREENS block — no bespoke plumbing. | ✅ | `screen` CLI on 2026-10-20 wrote `data/output/screen_results/screen_VALUE_TRAP_2026-10-20.csv` (0 tickers) + summary; `export._derive` feeds the same engine → `screens` column join; `test_value_trap_in_derived_membership` proves a qualifying row lists `VALUE_TRAP`; no new reason vocabulary added |
 | AC7 | The profile renders a `VALUATION` block in text and JSON on the persisted-row-only contract: absolute metrics, cheap percentile + strict-checked reliability per frozen relative metric on the family its persisted `{m}_{d}_level` marks as populated (both NULL → `N/A`; both non-NULL → `ValueError`), score/coverage/count/status, both reason channels; NULL → `N/A`/JSON null; unparseable persisted values raise; absent column raises `KeyError`; dimension selection never consults current config; an evaluated `valuation_status == "UNAVAILABLE"` row renders its persisted values (all-`N/A` is reserved for `valuation_evaluated ∈ {FALSE, NULL}` rows). | ✅ | `reporting/profile.py` — `_valuation_metric` derives the dimension from the populated `{m}_{d}_level` family only (both → `ValueError`, none → all-`None` fields); `_reliability` strict contract reused per family; `to_json` parses both reason channels via `parse_reasons`/`parse_relative_reasons`. Tests `TestValuationBlock` (11 cases incl. both-families fail-fast, industry-populated under peer_group config, KeyError on absent column, unparseable reliability/reason payload). Live renders below (§3) |
 | AC8 | The §8/Q4 CSV decision is discharged per the review-1 NO-ADD ruling: `MAIN_CSV_COLUMNS` stays frozen at 65 columns; the ruling and the R0.14 measured-coverage evidence are recorded in the completion report; no per-metric valuation columns in the CSV; Parquet/JSON full-fidelity unchanged. | ✅ | `export.py::MAIN_CSV_COLUMNS` untouched — 65 columns verified on a real `export` run (§3); `test_p34_no_valuation_columns_added` guards the freeze; live Parquet carries all 460 persisted columns incl. every valuation field. Coverage measurement (R0.14): `valuation_score` non-NULL on **332/1,125 = 29.5%** of the 2026-10-20 evaluated universe → NO-ADD |
-| AC9 | All new tests pass **and** the prior 534-test baseline is executed (chunked A/B/C) and passes — executed counts reported, not collected counts. | ✅ | **552 tests executed PASS in six chunks** (§4) — +41 new P3.4 cases (screens engine/config, profile block, CSV guard) plus the fixture extension; one DuckDB file-lock contention from parallel chunk scheduling re-ran green in isolation |
+| AC9 | All new tests pass **and** the prior 534-test baseline is executed (chunked A/B/C) and passes — executed counts reported, not collected counts. | ✅ | **575 tests executed PASS in seven chunks** (§4) — node-level inventory reconciled: prior 534 baseline + 41 new P3.4 cases = 575 collected = 575 executed. Initial chunked pass under-reported 552 because `test_reliability.py` (23 tests) was dropped from chunk scheduling; it was executed separately (chunk G) and passes. One DuckDB file-lock contention from parallel chunk scheduling re-ran green in isolation |
 | AC10 | `methodology_version` `"P1.0"` unchanged; no `rank` recomputation — the full prior screen set produces identical membership on the 2026-10-20 snapshot before/after the change (verified by the R6 regression-by-observation run). | ✅ | `methodology_version` untouched (`config/ranking.yaml`, git-clean); no `rank` run — pure surface additions on the persisted snapshot. Regression-by-observation: `apply_all` under screens-without-VALUE_TRAP vs shipped config → all 8 prior screens **bit-identical membership** (§3) |
-| AC11 | Real-run evidence on the 2026-10-20 snapshot: `VALUE_TRAP` screen count reported (expected 0 at shipped thresholds — any non-zero result is investigated, not claimed), `stock-profile` VALUATION block on a PARTIAL ticker and an evaluated UNAVAILABLE ticker (persisted values rendered — all-`N/A` reserved for skipped/legacy rows), export CSV column count matching the R4 ruling, benchmarks parquet `{m}_peer_group` median rows present. | ✅ | §3 — `VALUE_TRAP` = **0** on 1,125 evaluated rows (calibration preserved; no relaxation); `stock-profile` CLI renders ABG (PARTIAL) and AAL (UNAVAILABLE with persisted p_fcf/fcf_yield values, not all-N/A); `export` run produced a 65-column CSV; `_benchmarks_df` on the 2026-10-20 persisted frame yields 216 `{m}_peer_group` median rows (36 groups × 6 metrics, 208 non-NULL). Note: `export --date 2026-10-20` is blocked by a **pre-existing** gap — `fundamental_metrics` has no 2026-10-20 snapshot (its only snapshot is 2026-08-29); the date-guard error is the designed behavior, documented here rather than worked around |
+| AC11 | Real-run evidence on the 2026-10-20 snapshot: `VALUE_TRAP` screen count reported (expected 0 at shipped thresholds — any non-zero result is investigated, not claimed), `stock-profile` VALUATION block on a PARTIAL ticker and an evaluated UNAVAILABLE ticker (persisted values rendered — all-`N/A` reserved for skipped/legacy rows), export CSV column count matching the R4 ruling, benchmarks parquet `{m}_peer_group` median rows present. | ⏳ | §3 — `VALUE_TRAP` = **0** on 1,125 evaluated rows (calibration preserved); `stock-profile` CLI renders ABG (PARTIAL) and AAL (UNAVAILABLE with persisted p_fcf/fcf_yield values); a real `export` produced a 65-column CSV; `_benchmarks_df` on the 2026-10-20 frame yields 216 `{m}_peer_group` median rows (208 non-NULL). **Open (external-review round):** the literal `export --date 2026-10-20` is doubly gated — (i) no same-date `fundamental_metrics` snapshot existed (pre-existing: rank computed metrics in-memory and never stored them), and (ii) `_fundamentals_df` requires `fundamental_metrics` to hold **exactly one** `analysis_date`. A 2026-10-20 metrics snapshot was produced through the approved `MetricsEngine` API (PIT filter `available_date ≤ 2026-10-20`, 18,776 rows persisted) — but fully satisfying both guards requires deleting the stale 2026-08-29 snapshot (18,835 pre-existing rows), a destructive data action outside this milestone's authorized scope. Pending governed ruling: authorized prune-and-export vs AC11 waiver on the equivalent evidence above |
 
 ## 2. What changed
 
@@ -120,26 +120,37 @@ column through the unchanged derived path.
 | D | test_bulk + test_data_quality + test_duckdb + test_explain | 20 | PASS |
 | E | test_flags + test_historical + test_ingestion + test_marketdata | 65 | PASS (85.5 min — full-universe heavies) |
 | F | test_cloud_sync + test_metrics + test_momentum_p1 + test_normalize + test_peer + test_periods + test_provenance + test_quadrant + test_quadrant_p1 + test_sector + test_validation | 101 | PASS (1 DuckDB file-lock contention vs chunk E re-ran green in isolation) |
-| **Total** | | **552** | **all green** |
+| G | test_reliability | 23 | PASS (file was dropped from initial chunk scheduling — caught by the 534+41=575 reconciliation and executed) |
+| **Total** | | **575** | **all green** |
 
 New P3.4 tests (+41): `TestValueTrapEngine` (13 incl. 11-param
 fail-closed + 3-param quality-gate matrices), `TestValueTrapConfigModel`
 (6), `TestValuationBlock` (11), CSV freeze guard (1), plus expected
-screen-set and fixture updates. One honest incident: parallel chunk
-scheduling contended the real DuckDB file between chunk E's
-full-universe tests and `test_full_universe_momentum` — an
-environmental lock, not a regression; re-run in isolation passed in
-32s.
+screen-set and fixture updates. Two honest incidents, both resolved:
+parallel chunk scheduling contended the real DuckDB file between
+chunk E's full-universe tests and `test_full_universe_momentum` —
+an environmental lock, not a regression; re-run in isolation passed
+in 32s. `test_reliability.py` was omitted from the initial chunk list;
+a node-level collection diff (575 collected vs 552 executed) surfaced
+it, and it passed standalone in 3.8s.
 
 ## 5. Deviations / honest notes
 
-- **`export --date 2026-10-20` cannot run in this environment:** the
-  date-guard requires a same-date `fundamental_metrics` snapshot, and
-  the metrics table only holds 2026-08-29. The P3.3 rank run created
-  the ranking snapshot without a matching metrics snapshot (pre-existing
-  gap, unrelated to P3.4). The guard behaved as designed; CSV/benchmarks
-  evidence was produced on 2026-08-29 + the `_benchmarks_df` path on the
-  live frame instead. Not worked around.
+- **`export --date 2026-10-20` — two guards, one destructive gate:**
+  (i) `fundamental_metrics` held no 2026-10-20 snapshot (pre-existing:
+  `rank` computes metrics in-memory and never persists them; the only
+  stored snapshot was 2026-08-29). (ii) `_fundamentals_df` additionally
+  requires the metrics table to hold **exactly one** `analysis_date`.
+  A 2026-10-20 snapshot was produced through the approved
+  `MetricsEngine(db, analysis_date=2026-10-20)` + `store(…)` path —
+  same PIT-correct engine `rank` uses — 18,776 rows. But satisfying
+  (ii) then requires `DELETE`ing the stale 2026-08-29 snapshot
+  (18,835 rows the project persisted before this milestone) — a
+  destructive action on pre-existing data outside P3.4's authorized
+  scope, so it was escalated to the review gate rather than executed.
+  Current DB state pending the ruling: both snapshots present (the
+  designed invariant is one prune away in either direction — revert
+  the new insert or prune the stale one per the verdict).
 - **Zero-match VALUE_TRAP stands:** per the R0 binding constraint the
   empty result is reported as-is. No fallback dimension, no
   `valuation_score` substitution, no threshold relaxation was applied
