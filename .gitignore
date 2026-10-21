@@ -48,3 +48,8 @@ raw/
 normalized/
 parquet/
 output/
+
+# autonomous_working watchdog runtime state
+.devin/autonomous_run.json
+.devin/autonomous_watchdog.log
+.devin/watchdog_kick_*.log

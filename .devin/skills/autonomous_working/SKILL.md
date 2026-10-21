@@ -46,6 +46,10 @@ This skill orchestrates the existing skills; their rules still apply:
   glob all variants)
 - Evidence: `docs/Devin_YYYYMMDD_P<X>_<Y>_R0_evidence.md`,
   `docs/Devin_YYYYMMDD_P<X>_<Y>_implementation.md`
+- Watchdog: `.devin/skills/autonomous_working/autonomous_watchdog.ps1`
+  (arm/heartbeat/busy/defer/check/disarm); runtime state
+  `.devin/autonomous_run.json` (gitignored), log
+  `.devin/autonomous_watchdog.log`, task `DevinAutoResume-<repo leaf>`
 
 ## Phase state machine
 
@@ -66,6 +70,49 @@ Resolve the current phase at startup (or when invoked with `resume`):
    SPEC_DRAFTING; otherwise continue whatever phase PROJECT_STATUS says
    is pending. Never restart completed work — commit history and review
    artifacts are the audit trail.
+3. Arm the auto-resume watchdog (see below) — do this BEFORE any long or
+   blocking work so a mid-phase token-limit stall self-recovers:
+   `powershell -NoProfile -File ".devin/skills/autonomous_working/autonomous_watchdog.ps1" -Action arm`
+   then verify `schtasks /Query /TN DevinAutoResume-fundamental_stock_ranking`.
+   If this session was itself started by a watchdog kick, arm is idempotent
+   (same session id, counters preserved) — still run it.
+
+## Token-limit resilience (scheduled auto-resume)
+
+Phases outlive any single token/quota window, and a hard cut leaves no
+chance to react — so the retry is PRE-ARMED, not scheduled on failure.
+The watchdog task fires `-Action check` every 30 min; it reads
+`sessions.last_activity_at` (read-only ms epoch — the real liveness
+signal) plus the state file, and kicks `devin -r <sid> -p "<resume>"`
+when the session is stalled outside a busy/defer window. The kick lands
+as a fresh turn in THIS session and resumes from PROJECT_STATUS.
+Kicks that produce no activity count as failed; after 8 consecutive
+failures the watchdog marks `blocked`, toasts, deletes its task — that
+IS a hard blocker.
+
+Driver obligations — all via `autonomous_watchdog.ps1`:
+
+- `heartbeat` — at every phase transition and roughly every 15 min of
+  continuous work.
+- `busy -Minutes <n>` — BEFORE any command expected to run >30 min
+  (pytest chunk B ~50 min → 75; `rank` ~75 min → 100). Stale activity
+  during a legit long run is the main false-positive kick source.
+- `defer -RetryAfterMinutes <n> -Reason "<s>"` — when you OBSERVE limit
+  symptoms mid-turn: tool/API errors mentioning rate limit, 429, quota,
+  credits; or the reviewer relay replies "usage limit". Then toast and
+  stop cleanly — the watchdog kicks the resume after N (default 120).
+- `disarm` — at terminal states only: ROADMAP_DONE, hard blocker, or
+  explicit user stop. Check also self-deletes the task on terminal
+  status. To halt everything by hand:
+  `powershell -NoProfile -File <script> -Action disarm`
+  (or `schtasks /Delete /TN DevinAutoResume-fundamental_stock_ranking /F`).
+
+If `schtasks` is unavailable or arm fails: write `retry_after` into
+`.devin/autonomous_run.json` manually, toast the user with the resume
+command (`devin -r <sid>`), and continue — a missing watchdog never
+blocks forward progress within the current token window.
+Reviewer usage-limit specifically: defer +120 min and retry; after 2
+defer-rounds on the same submission, escalate as a hard blocker.
 
 ## Per-phase procedure
 
@@ -138,6 +185,9 @@ Commit logical units with the repo's message convention.
   chunks after the fix. Never waive a regression to meet a deadline.
 - Long runs: the DuckDB is single-writer — `rank` locks it for ~75 min;
   monitor via process CPU/WAL mtime, don't issue DB queries mid-run.
+- Watchdog busy windows: `-Action busy -Minutes 75` before chunk B,
+  `-Action busy -Minutes 100` before `rank` — otherwise the 30-min stall
+  check sees a live-but-quiet session and kicks a duplicate resume.
 
 ### REPORTING
 Write `docs/Devin_YYYYMMDD_P<X>_<Y>_implementation.md`:
@@ -154,7 +204,9 @@ In one commit: PROJECT_STATUS (accepted, commit refs, verdict date),
 ROADMAP, REVIEW_CONTEXT. Then toast:
 `powershell -NoProfile -File "C:\Users\user\.devin\scripts\notify_done.ps1" -Message "P<X.Y> ACCEPTED — <one line>; next: P<X.Y+1>"`
 Resolve the next milestone from ROADMAP and continue — do NOT wait for
-a user prompt between phases.
+a user prompt between phases. On ROADMAP_DONE (or any hard blocker):
+`autonomous_watchdog.ps1 -Action disarm` — a stopped loop must not be
+auto-resumed.
 
 ## Autonomy & escalation (hard blockers ONLY)
 
@@ -166,8 +218,9 @@ and wait on:
 2. Reviewer verdict that contradicts a previously approved contract or
    the architecture spec — surface the contradiction verbatim.
 3. `chatgpt-review` termination rules firing: no-progress ×2 rounds,
-   oscillation (re-flagged addressed concern), unparseable ×2, usage
-   limit, spec round cap exceeded.
+   oscillation (re-flagged addressed concern), unparseable ×2, spec
+   round cap exceeded, or usage limit persisting past 2 defer-rounds
+   (see Token-limit resilience — first defer +120 min and retry).
 4. Evidence of data corruption, required destructive ops, or a test
    failure you cannot root-cause after honest investigation.
 5. Anything requiring credentials, secrets, or external accounts.
