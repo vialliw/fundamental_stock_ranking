@@ -1684,6 +1684,34 @@ Closed in earlier rounds (history):
 10. explicit _ensure_schema DDL + skip-first type safety (v4)
 11. strict {ticker}-only merge collisions (v4)
 12. absent-vs-corrupt NaN contract (v4)
+
+P3.1 implementation: ACCEPTED at 6a57702 (external verdict
+STATUS: APPROVED; full-universe run 1,133/1,133 tickers,
+2.73M VALID market_prices rows; report
+Devin_20261017_P3_1_implementation.md)
+
+P3.2 implementation: ACCEPTED (commits c4f746e, db8046a,
+28d2477, 1789a6c, 3593479; R0 gate PASSED; 81 valuation
+tests; valuation-enabled full-universe rank persisted;
+report Devin_20261019_P3_2_implementation.md)
+
+P3.3 Relative Valuation task spec:
+v2 APPROVED — external chatgpt-review cycle CLOSED at
+round 2 (STATUS: APPROVED 2026-10-20; review-1
+NEEDS_REVISION: 4 MUST-FIX + 2 SHOULD-FIX applied)
+Implementation ACCEPTED (commits 48fa010 + regression
+fix b7888ba; report Devin_20261020_P3_3_implementation.md;
+external acceptance verdict STATUS: APPROVED 2026-10-21;
+534-test chunked baseline green)
+
+P3.4 VALUE_TRAP + Valuation Surfaces task spec:
+v2 IN REVIEW (canonical file:
+docs/tasks/P3.4_value_trap_valuation_surfaces.md)
+v1 verdict: NEEDS_REVISION (4 blocking + 2 minor —
+resolved-threshold validation, dimension-consistency
+fail-fast, EXCEPTIONAL quality set, persisted-state
+dimension derivation, CSV NO-ADD ruling, reason-vocab
+closed; all applied in v2, resubmitted 2026-10-21)
 ```
 
 Update this section after every approved milestone.
