@@ -1717,6 +1717,20 @@ v2 verdict: NEEDS_REVISION (2 blocking — stale
 "comes from config" sentence in R3; UNAVAILABLE-is-not-
 all-N/A contract correction; applied in v3)
 v3 verdict: APPROVED (cycle closed 2026-10-21)
+Implementation ACCEPTED (commit ec09da8 + report commits
+b0f7c3d/76e9f48/3ce6e1d; report
+Devin_20261021_P3_4_implementation.md; external acceptance
+verdict STATUS: APPROVED 2026-10-21 round 3 —
+acceptance-1 NEEDS_REVISION: test-inventory arithmetic
+534+41≠552, export-on-valuation-snapshot missing;
+acceptance-2 NEEDS_REVISION + RULING: AC9 closed at
+575/575 after scheduling-omission fix; AC11 literal
+export waived to equivalent evidence — prune of the
+pre-existing 2026-08-29 metrics snapshot ruled
+unnecessary/destructive, added 2026-10-20 snapshot
+reverted per ruling, original single-date state restored;
+acceptance-3 APPROVED). Next: P3.5 methodology gate —
+separate methodology review, not a regular task spec.
 ```
 
 Update this section after every approved milestone.
