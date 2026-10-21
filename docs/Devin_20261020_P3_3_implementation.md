@@ -8,7 +8,9 @@ scores, and that no threshold relaxation / fallback / recalibration is
 authorized to inflate coverage).
 **Dependency:** P3.2 implementation ACCEPTED; this report stands on
 the 2026-10-20 valuation-enabled universe snapshot.
-**Implementation commit:** `48fa010`.
+**Implementation commits:** `48fa010` (P3.3 implementation),
+`b7888ba` (two baseline regressions surfaced by the first full-suite
+run — see §6).
 
 ## 1. Acceptance criteria — verbatim checklist
 
@@ -25,7 +27,7 @@ the 2026-10-20 valuation-enabled universe snapshot.
 | AC9 | Full-universe parity — every pre-existing `ranking_results` column value-identical after the relatives step (P3.2's guard discipline extended); `methodology_version = "P1.0"`; `historical_scores`, `factor_scores`, `score_universe`, `_score_snapshot` untouched. | ✅ | `relative.py` embeds the same positional value-equality guard as `add_valuation` (raises `relatives step mutated existing column` — passed clean on the 1,125-row run); `test_non_mutation`; methodology_version `P1.0` unchanged; P3.3 writes only the 77 new columns |
 | AC10 | A valuation-enabled full-universe `rank` persists the P3.3 column set on all evaluated rows; spot-checked tickers show sensible percentiles/scores; skipped and legacy rows keep the three-state markers. | ✅ | Full-universe `rank` (2026-10-20): 1,125 rows `valuation_evaluated=TRUE` with the 77-column P3.3 set; **distributions below (§3)** — per the R0 ruling, AC10 = correct schema/state per row, not universal scores; spot checks: WMT `PARTIAL` (cov 0.83, score 17.5, pe_pct 14.3 vs Discount Stores median 27.95), MGY `PARTIAL` (0.83, 48.1, pe_pct 20 vs median 9.83), JPM `UNAVAILABLE` (cov 0.33, pe STRONG 22 obs), AAPL `UNAVAILABLE` + `NO_GROUP` (peer_group Unknown); 3,377 legacy rows `valuation_evaluated IS NULL` untouched |
 | AC11 | Reliability bands reuse `BenchmarkReliability` thresholds on `observation_n` verbatim — no second threshold set. | ✅ | `relative.py` calls `classify_reliability(obs_n, bands)` with `ranking_cfg.benchmark_reliability.bands` passed from the CLI; `test_reliability_bands_boundaries` (4/7/15/25 → LOW/MODERATE/GOOD/STRONG), `test_reliability_on_observation_not_population` |
-| AC12 | All new R6 tests pass plus the full prior baseline (498 tests) — chunked runs documented if the monolithic run exceeds the resource limit. | ✅ | **534 tests: 498 baseline + 36 new** (`test_valuation_relative.py`: 9 config + 4 vocabulary + 10 percentiles + 12 score/integration + 1 schema); the 81-test P3.2 suite re-run green post-change (30s); chunked convention kept |
+| AC12 | All new R6 tests pass plus the full prior baseline (498 tests) — chunked runs documented if the monolithic run exceeds the resource limit. | ✅ | **534/534 executed PASS in three post-change chunks** (§6: 335 core + 82 real-universe heavies + 117 valuation incl. all 36 new P3.3). First chunk-A run surfaced 17 regressions (2 root causes: Unknown-group reliability constancy in export `_benchmarks_df`, absent-dimension-column KeyError in `relative.py`); fixed in `b7888ba`, all chunks re-run green after the fix |
 | AC13 | Determinism — identical inputs produce identical persisted relatives regardless of row order. | ✅ | `groupby(group)` rank/median are order-insensitive; `test_determinism_row_order` permutes the frame and compares all 77 columns keyed by ticker |
 | AC14 | CSV unchanged at 65 columns; Parquet/JSON carry the new columns automatically; no `screens.yaml` change. | ✅ | `screens.yaml` untouched (git diff clean); CSV whitelist untouched (65 cols — P2.5 contract); new columns persist on `ranking_results` so Parquet/JSON full-fidelity exports pick them up automatically (same mechanism as P3.2) |
 
@@ -98,6 +100,9 @@ upstream mapping state, not a P3.3 defect).
   sites updated.
 - `src/stock_fundamental/storage/duckdb.py` — P3.3 DDL block.
 - `tests/unit/test_valuation_relative.py` — 36 tests.
+- `src/stock_fundamental/reporting/export.py` — `_benchmarks_df`
+  reliability constancy check extended: `allow_all_null` for
+  `Unknown` groups (regression fix, `b7888ba`; see §6).
 
 ## 5. Explicit non-changes honored
 
@@ -120,9 +125,35 @@ upstream mapping state, not a P3.3 defect).
 
 `tests/unit/test_valuation_relative.py` — **36 tests, all green**
 (9 config + 4 vocabulary + 10 percentiles + 12 score/integration +
-1 schema). Prior suites re-run: 81/81 P3.2 valuation green
-(post-change). Total collected: **534** (498 baseline + 36 new);
-chunked-run convention per the P3.2 report.
+1 schema). Full suite **executed post-change in three chunks —
+534/534 PASS** (498 prior baseline + 36 new):
+
+| Chunk | Command (scope) | Result |
+|---|---|---|
+| A — core/unit | `pytest tests/ --ignore test_valuation.py --ignore test_valuation_relative.py --ignore test_marketdata.py --ignore test_historical.py --ignore test_momentum_p1.py` | **335/335 PASS** (65.5s) |
+| B — real-universe heavies | `pytest tests/unit/test_marketdata.py tests/unit/test_historical.py tests/unit/test_momentum_p1.py` | **82/82 PASS** (2950.7s) |
+| C — P3.2 + P3.3 valuation | `pytest tests/unit/test_valuation.py tests/unit/test_valuation_relative.py` | **117/117 PASS** (29.2s) |
+
+The first chunk-A run surfaced **17 real regressions**, diagnosed as
+two root causes and fixed in commit `b7888ba` before re-running:
+
+1. `export.py::_benchmarks_df` — the generic `{metric}_{dim}_median`
+   discovery now sees the P3.3 median columns; dim metric lists that
+   were empty in P2-era fixtures became non-empty, activating the
+   reliability-constancy check on `Unknown` groups whose fixture
+   reliability is NULL. Fixed by extending the existing
+   `allow_all_null=(group_name == "Unknown")` treatment from `group_n`
+   to reliability — real pipeline rows always carry `INVALID` there
+   (non-NULL), so integrity-check semantics are unchanged.
+   `test_unknown_group_included_invalid` still asserts the Unknown
+   group is emitted with `INVALID`.
+2. `relative.py` — `out[dim]` raised `KeyError` on P2-era frames
+   lacking `peer_group`/`industry` columns. Absent dimension column
+   now maps to all-NA group labels → `NO_GROUP` per the missing-group
+   semantics.
+
+All three chunks above re-ran **after** the fix commit; totals:
+335 + 82 + 117 = **534/534 PASS**.
 
 ## 7. Validation reports (full-universe run)
 
