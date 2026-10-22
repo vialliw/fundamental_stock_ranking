@@ -1757,6 +1757,36 @@ P3.0 rank; P1.0 historical rows untouched. The ruling
 authorizes drafting the P3.5 implementation task spec under
 these pins; no code/version switch until OD4 is empirically
 met and that spec's own review + R0 gate pass.
+
+P3.5 implementation task spec (docs/tasks/
+P3.5_composite_integration.md):
+v3 APPROVED — cycle closed at round 3 (STATUS: APPROVED
+2026-10-22; review-1 NEEDS_REVISION 5 blocking: pinned
+staging mechanism ranking_p3.yaml + historical config
+selector, exact composite-dependency set in R0.1,
+pinned version-resolution semantics, component domain
+NULL→50/[0,100]/fail-fast, deterministic OD4 measurement
+semantics; review-2 NEEDS_REVISION: AC6 requires OD4 PASS
+for acceptance — dormant measurement valid only in R0
+evidence, P1.0 pinned to no-composite-section).
+
+P3.5 R0 gate ruling (docs/Devin_20261022_P3_5_R0_evidence.md
++ P3.5_composite_integration_r0_ruling.md):
+NOT-AUTHORIZED — DORMANT (2026-10-22). OD4 fails materially
+on 2026-10-20 production snapshot: coverage 29.5% vs ≥70%,
+NO_GROUP 51.6% vs ≤20%, 10/12 sector buckets <50%, one
+eligible snapshot only. Reviewer correction applied:
+R0.6 = schema-level coexistence PASS, write-path coexistence
+NOT YET SAFE (date-only DELETEs in scorer.py:432 and
+duckdb.py:842-845 must become methodology_version-scoped
+before any future authorization). Seams recorded for future
+implementation: valuation merge runs before score_universe on
+the P3.0 path; additive term lands in BOTH scorer.py and the
+historical mirror (historical.py:225-227) with PIT-correct
+valuation per anchor; 5 unversioned ranking_results read
+surfaces gain methodology_version = active filtering.
+Methodology remains P1.0 + orthogonal valuation. Re-entry:
+re-measure OD4 on each new production snapshot.
 ```
 
 Update this section after every approved milestone.

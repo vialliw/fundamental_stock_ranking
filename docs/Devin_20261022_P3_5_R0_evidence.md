@@ -104,8 +104,14 @@ P3.2/P3.3 valuation surface).
 dormant contract; methodology stays `P1.0` + orthogonal valuation.
 Re-evaluation on each new production snapshot.**
 
-## R0.6 — Version coexistence mechanics — PASS (with write-path
-findings under R0.7)
+## R0.6 — Version coexistence mechanics — **schema-level PASS;
+write-path coexistence NOT YET SAFE** (per reviewer correction)
+
+The schema permits P1.0/P3.0 coexistence, but the date-only DELETE
+paths in `ranking_results` (scorer.py:432) and `historical_scores`
+(duckdb.py:842-845) would remove same-date rows from the other
+methodology version — the R5 version-scoping fixes are required
+before any future implementation authorization.
 
 `store_ranking` persists `methodology_version` per row
 (scorer.py:321); no unique constraint excludes same-date
@@ -155,7 +161,7 @@ screen/profile/export-ranking/LLM surfaces (verified: it feeds the
 | R0.3 historical rebuild | PASS — additive term needed in scorer **and** historical mirror + PIT valuation per anchor |
 | R0.4 momentum isolation | PASS — version-keyed, graceful degradation verified |
 | R0.5 OD4 gate | **FAIL — dormant** (29.5%/51.6%/10-of-12; single post-P3.2 snapshot) |
-| R0.6 coexistence | PASS — row-level version attribute, no constraint conflict |
+| R0.6 coexistence | **schema PASS / write-path NOT YET SAFE** — row-level version attribute OK; date-only DELETEs must be version-scoped (reviewer correction applied) |
 | R0.7 read/write inventory | FINDINGS — 5 unversioned read surfaces + 2 date-only DELETEs must become version-scoped (all spec-covered by R5) |
 
 **R0 ruling requested:** the empirical contract is verified and the
