@@ -50,7 +50,7 @@ Spec: `P2_ARCHITECTURE_SPEC.md` v0.5 (APPROVED — P2 methodology gate passed in
 
 | ID | Milestone | Status | Notes |
 |----|-----------|--------|-------|
-| P3 | Valuation + investment ranking | Next | |
+| P3 | Valuation + investment ranking | In progress | P3.1–P3.4 ACCEPTED (orthogonal valuation under `P1.0`). **P3.5 methodology gate: APPROVED — CONDITIONAL-GO** (2026-10-22): `0.90·core + 0.10·valuation_component`, neutral-50 fill, additive term; `P3.0` activation blocked until OD4 coverage preconditions met (≥70% score coverage ×2 consecutive snapshots, `NO_GROUP` ≤20%, ≥50%/sector where n≥20) + full P3.0 historical-baseline rebuild before first P3.0 rank. Next: implementation task spec under binding pins. |
 
 ## Sequencing rules
 - P0.5 cannot start until P0.4 is fully closed (follow-up defects fixed).

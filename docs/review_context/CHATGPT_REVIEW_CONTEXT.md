@@ -1729,8 +1729,34 @@ export waived to equivalent evidence — prune of the
 pre-existing 2026-08-29 metrics snapshot ruled
 unnecessary/destructive, added 2026-10-20 snapshot
 reverted per ruling, original single-date state restored;
-acceptance-3 APPROVED). Next: P3.5 methodology gate —
-separate methodology review, not a regular task spec.
+acceptance-3 APPROVED).
+
+P3.5 composite-integration methodology gate:
+v1 APPROVED — CONDITIONAL-GO (external verdict 2026-10-22,
+round 1; canonical file:
+docs/tasks/P3.5_composite_integration_gate.md; verdict:
+docs/tasks/P3.5_composite_integration_gate_review1.md)
+Rulings: OD1 CONDITIONAL-GO (design approved; P3.0 activation
+withheld pending OD4). OD2 NULL policy neutral-50
+(valuation_score NULL → 50; restrict-universe and
+coverage-gated/two-formula composites rejected). OD3 pinned
+formula composite = 0.90·core + 0.10·valuation_component;
+six core-group weights proportionally rescaled to 0.90,
+relative proportions unchanged; w_v > 0.10 requires another
+methodology review. OD4 activation preconditions (ALL, on
+live production snapshots, coverage measured pre-fill):
+valuation_score non-NULL ≥70% of valuation_evaluated rows on
+two consecutive production full-universe snapshots;
+NULL/Unknown peer_group ≤20% of evaluated universe on both;
+per-sector score coverage ≥50% in every sector with ≥20
+evaluated names; failure → remain P1.0, re-evaluate next
+snapshot. OD5 additive valuation term, NOT a seventh factor
+group. Binding sequencing: full version-keyed P3.0
+historical baseline rebuilt before the first production
+P3.0 rank; P1.0 historical rows untouched. The ruling
+authorizes drafting the P3.5 implementation task spec under
+these pins; no code/version switch until OD4 is empirically
+met and that spec's own review + R0 gate pass.
 ```
 
 Update this section after every approved milestone.
