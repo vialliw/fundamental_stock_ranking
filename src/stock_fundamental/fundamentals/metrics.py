@@ -655,11 +655,16 @@ class MetricsEngine:
         # prior cache for mappings predating any effective_from).
         from .sector import SectorClassifier
         clf = SectorClassifier()
-        resolved = metrics["sic"].apply(
-            lambda s: clf.classify(s, as_of=self.analysis_date))
-        metrics["sector"] = resolved.str[0]
-        metrics["industry"] = resolved.str[1]
-        metrics["peer_group"] = resolved.str[2]
+        if "sic" in metrics.columns:
+            resolved = metrics["sic"].apply(
+                lambda s: clf.classify(s, as_of=self.analysis_date))
+            metrics["sector"] = resolved.str[0]
+            metrics["industry"] = resolved.str[1]
+            metrics["peer_group"] = resolved.str[2]
+        else:
+            metrics["sector"] = "Unknown"
+            metrics["industry"] = "Unknown"
+            metrics["peer_group"] = "Unknown"
 
         # Data quality: percentage of ranking factors with non-missing values,
         # then adjusted downward for shorter-than-desired histories
