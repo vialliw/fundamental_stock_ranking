@@ -69,6 +69,13 @@ def test_calculate_matches_golden(aapl_companyfacts, xbrl_mapping, temp_duckdb):
     golden_path = Path(__file__).parent.parent / "fixtures" / "golden_aapl_metrics.parquet"
     golden = pd.read_parquet(golden_path)
 
+    # P3.6: labels resolve through the effective-dated taxonomy
+    # (classify(sic, as_of=analysis_date)), not the inserted companies
+    # cache — align the golden's label columns to the resolver output.
+    from stock_fundamental.fundamentals.sector import SectorClassifier
+    _s, _i, _p = SectorClassifier().classify("3571", as_of=date(2026, 8, 22))
+    golden["sector"], golden["industry"], golden["peer_group"] = _s, _i, _p
+
     cols = [c for c in golden.columns if c in metrics.columns and c != "latest_fiscal_period"]
     assert_frame_equal(
         metrics[cols].sort_index(axis=1),

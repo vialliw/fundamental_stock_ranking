@@ -114,6 +114,30 @@ blocks forward progress within the current token window.
 Reviewer usage-limit specifically: defer +120 min and retry; after 2
 defer-rounds on the same submission, escalate as a hard blocker.
 
+## Relay concurrency (multi-agent)
+
+The relay is shared machine-wide: every `chatgpt_relay.py` / `goto_chat.py`
+invocation is serialized by the named mutex `Local\devin_chatgpt_relay`
+(360 s wait; exit 4 = busy). Rules:
+
+- **Every `--send` carries `--thread <slug|/c/ URL>`** (here:
+  `--thread expert-cathy`) — it re-navigates to your thread inside the
+  same locked invocation, so another agent's `goto_chat` between your
+  navigation and your send can't strand the prompt in the wrong thread.
+- Exit 4 = mutex contention, not failure — wait and retry; a crashed
+  holder frees the mutex automatically. Never escalate as a hard blocker
+  on its own.
+- `auto_rename` is skipped for explicit `--thread` sends and for threads
+  claimed by another slug — a missing rename is expected, not an error.
+- `read_reply.py` also holds the mutex for its whole run — always pass
+  `--thread <slug>` plus a short timeout, and loop between calls; one
+  long poll starves other agents into exit-4, and a threadless poll can
+  read another workspace's reply.
+- While `--wait-login` is active run NO other relay/goto_chat commands —
+  a concurrent strict-mode guard can abort OAuth redirects mid-login.
+- Never spawn a second relay browser/profile for "parallel" reviews —
+  one signed-in profile serializes all agents through the mutex.
+
 ## Per-phase procedure
 
 ### SPEC_DRAFTING
@@ -132,13 +156,19 @@ do NOT pause for draft review).
    `python C:\Users\user\.devin\external_review\goto_chat.py --list 5`
    → match `REV-expert-cathy-gN` (highest N); if absent,
    `goto_chat.py --url "<state.json url>"` (direct-URL rescue).
-3. Send:
-   `chatgpt_relay.py --attach "rev\<base>_v<N>.md" --send "@<base>_submit.txt"`
+3. Send — ALWAYS with `--thread` (see Relay concurrency above) so
+   navigation and send happen inside the same locked invocation:
+   `chatgpt_relay.py --thread expert-cathy --attach "rev\<base>_v<N>.md" --send "@<base>_submit.txt"`
    (paths are relative to `external_review\`, restricted to `rev\`).
    Verify `audit.log` records `file_attached` + `prompt_sent`.
 4. Replies are ASYNC — the immediate ~13-char grab is a placeholder.
-   Poll `read_reply.py` (expect minutes to ~an hour). Check `audit.log`
-   before assuming the send failed.
+   Poll with
+   `python C:\Users\user\.devin\external_review\read_reply.py 8 120 --thread expert-cathy`
+   — thread-targeted and bounded: read_reply holds the mutex for its
+   WHOLE run, so keep each call short (≤120 s) and repeat between other
+   work rather than one long hold (expect minutes to ~an hour total).
+   Without `--thread` it reads whichever chat tab is current — another
+   agent's thread. Check `audit.log` before assuming the send failed.
 5. Save the verdict VERBATIM to `rev\<base>_v<N>_advices.md` AND to
    `docs/tasks/<base>_review<N>.md` (N = next free review number —
    never overwrite an existing review file).
@@ -159,7 +189,8 @@ do NOT pause for draft review).
 ### R0_GATE
 Produce `docs/Devin_YYYYMMDD_P<X>_<Y>_R0_evidence.md` — empirical checks
 against live DB/code with numbered pass/fail items. Submit it to the
-reviewer thread for the implementation-authorization ruling. Honor every
+reviewer thread (`--thread expert-cathy`, per Relay concurrency) for the
+implementation-authorization ruling. Honor every
 ruling verbatim (e.g. "AC10 = correct schema/state, not universal
 non-NULL; no coverage-inflation fixes" — rulings are binding constraints
 on implementation AND report wording).
@@ -214,7 +245,8 @@ Proceed through everything else without asking. STOP, toast the user,
 and wait on:
 
 1. Relay/auth failure: Edge closed, ChatGPT signed out (`--wait-login`
-   path), or `goto_chat`/`--send` fails twice with different causes.
+   path), or `goto_chat`/`--send` fails twice with different causes
+   (exit 4 = mutex busy is contention, not failure — wait and retry).
 2. Reviewer verdict that contradicts a previously approved contract or
    the architecture spec — surface the contradiction verbatim.
 3. `chatgpt-review` termination rules firing: no-progress ×2 rounds,

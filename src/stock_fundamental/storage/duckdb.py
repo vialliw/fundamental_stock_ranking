@@ -728,6 +728,56 @@ class DuckDBManager:
             )
             """
         )
+        # P3.6: append-only classification observation snapshots from
+        # external classification sources (e.g. yfinance via the flight
+        # service). Never updated; each import is an immutable batch_id.
+        self._con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS classification_observations (
+                ticker VARCHAR NOT NULL,
+                provider_symbol VARCHAR NOT NULL,
+                source VARCHAR NOT NULL,
+                sector VARCHAR,
+                industry VARCHAR,
+                quote_type VARCHAR,
+                observed_at TIMESTAMP NOT NULL,
+                batch_id VARCHAR NOT NULL,
+                PRIMARY KEY (ticker, batch_id)
+            )
+            """
+        )
+
+    def store_classification_observations(self, df: pd.DataFrame) -> int:
+        """Append a batch of classification observations (P3.6).
+
+        Append-only: duplicate (ticker, batch_id) raises rather than
+        overwriting — a batch is an immutable snapshot.
+        """
+        if df.empty:
+            return 0
+        cols = [
+            "ticker", "provider_symbol", "source", "sector", "industry",
+            "quote_type", "observed_at", "batch_id",
+        ]
+        self._con.register("obs_df", df[cols])
+        self._con.execute(
+            "INSERT INTO classification_observations SELECT * FROM obs_df"
+        )
+        return len(df)
+
+    def latest_classification_observations(self, source: str = "yfinance") -> pd.DataFrame:
+        """Return the most recent batch's observations for a source."""
+        return self.query_df(
+            """
+            SELECT * FROM classification_observations
+            WHERE source = ?
+              AND batch_id = (
+                  SELECT MAX(batch_id) FROM classification_observations
+                  WHERE source = ?
+              )
+            """,
+            [source, source],
+        )
 
     def insert_company(
         self,

@@ -155,6 +155,11 @@ sector_overrides:
 
 # Investment industries (mid-level).
 # Mapped for the most frequent SIC codes in the universe.
+  "2711": {name: "Communication Services", effective_from: "2026-10-25"}
+  "3827": {name: "Technology", effective_from: "2026-10-25"}
+  "4011": {name: "Industrials", effective_from: "2026-10-25"}
+  "4512": {name: "Industrials", effective_from: "2026-10-25"}
+  "7900": {name: "Communication Services", effective_from: "2026-10-25"}
 industries:
   "7372": Software
   "7371": Software
@@ -218,6 +223,20 @@ industries:
 # Most granular peer groups.
 # Where a specific peer group is not defined, the classifier will fall back
 # to the investment_industry for that SIC.
+  "2810": {name: "Chemicals", effective_from: "2026-10-25"}
+  "3561": {name: "Industrial Machinery", effective_from: "2026-10-25"}
+  "3672": {name: "Electronic Components", effective_from: "2026-10-25"}
+  "3721": {name: "Industrial Machinery", effective_from: "2026-10-25"}
+  "3845": {name: "Medical Devices", effective_from: "2026-10-25"}
+  "4011": {name: "Transportation & Logistics", effective_from: "2026-10-25"}
+  "4833": {name: "Entertainment & Leisure", effective_from: "2026-10-25"}
+  "4941": {name: "Electric & Other Utilities", effective_from: "2026-10-25"}
+  "4953": {name: "Business Services", effective_from: "2026-10-25"}
+  "5411": {name: "Specialty Retail", effective_from: "2026-10-25"}
+  "5940": {name: "Specialty Retail", effective_from: "2026-10-25"}
+  "6361": {name: "Insurance", effective_from: "2026-10-25"}
+  "7900": {name: "Entertainment & Leisure", effective_from: "2026-10-25"}
+  "8742": {name: "Business Services", effective_from: "2026-10-25"}
 peer_groups:
   "7372": Application Software
   "2821": Chemicals
@@ -257,3 +276,7 @@ peer_groups:
   "6500": REITs
   "6798": REITs
   "1531": Homebuilders
+  "2810": {name: "Chemicals", effective_from: "2026-10-25"}
+  "3845": {name: "Medical Appliances", effective_from: "2026-10-25"}
+  "5411": {name: "Retail Stores", effective_from: "2026-10-25"}
+  "5940": {name: "Retail Stores", effective_from: "2026-10-25"}

@@ -45,6 +45,14 @@ def _load_sic_descriptions(path: Path | None = None) -> dict[str, str]:
     return descriptions
 
 
+def _entry_name_effective(value: Any) -> tuple[str | None, Any]:
+    """Normalize a mapping entry: scalar name (effective -inf) or
+    {name, effective_from} dict (P3.6 effective-dated entries)."""
+    if isinstance(value, dict):
+        return value.get("name"), value.get("effective_from")
+    return value, None
+
+
 class SectorClassifier:
     def __init__(self, path: Path | None = None) -> None:
         self._cfg = _load_config(path)
@@ -53,6 +61,18 @@ class SectorClassifier:
         self._industries = self._cfg.get("industries", {})
         self._peer_groups = self._cfg.get("peer_groups", {})
         self._descriptions = _load_sic_descriptions()
+
+    @staticmethod
+    def _visible(value: Any, as_of: Any) -> bool:
+        """An entry is visible at as_of when effective_from <= as_of;
+        legacy scalar entries (effective_from=None) are always visible.
+        as_of=None means 'latest' — all entries visible."""
+        if as_of is None:
+            return True
+        _, eff = _entry_name_effective(value)
+        if eff is None:
+            return True
+        return str(eff) <= str(as_of)
 
     def _description_key(self, sic: str) -> str:
         s = str(sic).strip()
@@ -66,20 +86,32 @@ class SectorClassifier:
             return None
         return self._descriptions.get(self._description_key(sic))
 
-    def lookup_peer_group(self, sic: str | None) -> str | None:
+    def lookup_peer_group(self, sic: str | None, as_of: Any = None) -> str | None:
         if not sic:
             return None
         s = str(sic).strip().zfill(4)
-        return _normalize_description(self._peer_groups.get(s))
+        value = self._peer_groups.get(s)
+        if not self._visible(value, as_of):
+            return None
+        return _normalize_description(_entry_name_effective(value)[0])
 
-    def lookup_industry(self, sic: str | None) -> str | None:
+    def lookup_industry(self, sic: str | None, as_of: Any = None) -> str | None:
         if not sic:
             return None
         s = str(sic).strip().zfill(4)
-        return _normalize_description(self._industries.get(s))
+        value = self._industries.get(s)
+        if not self._visible(value, as_of):
+            return None
+        return _normalize_description(_entry_name_effective(value)[0])
 
-    def classify(self, sic: str | None) -> tuple[str, str, str]:
-        """Return (investment_sector, investment_industry, peer_group) for a 4-digit SIC code."""
+    def classify(self, sic: str | None, as_of: Any = None) -> tuple[str, str, str]:
+        """Return (investment_sector, investment_industry, peer_group) for a 4-digit SIC code.
+
+        ``as_of`` (a date or YYYY-MM-DD string) resolves effective-dated
+        entries: an entry whose ``effective_from`` is after ``as_of`` is
+        invisible, so queries at older dates reproduce the prior
+        classification. ``as_of=None`` means latest — all entries apply.
+        """
         if not sic:
             return "Unknown", "Unknown", "Unknown"
         s = str(sic).strip().zfill(4)
@@ -89,7 +121,8 @@ class SectorClassifier:
             return "Unknown", "Unknown", "Unknown"
 
         # Explicit sector override takes precedence over ranges
-        sector = self._sector_overrides.get(s)
+        sector_v = self._sector_overrides.get(s)
+        sector = _entry_name_effective(sector_v)[0] if self._visible(sector_v, as_of) else None
 
         # Sector from ranges
         if not sector:
@@ -105,7 +138,7 @@ class SectorClassifier:
 
         # Investment industry and peer group come from the documented taxonomy only.
         # They never fall back to raw SIC descriptions.
-        industry = _normalize_description(self._industries.get(s)) or "Unknown"
-        peer_group = _normalize_description(self._peer_groups.get(s)) or "Unknown"
+        industry = self.lookup_industry(s, as_of) or "Unknown"
+        peer_group = self.lookup_peer_group(s, as_of) or "Unknown"
 
         return sector, industry, peer_group

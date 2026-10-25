@@ -630,10 +630,10 @@ class MetricsEngine:
         # Fetch company names and sector/industry/peer labels.
         # Merge on ticker because companies may contain multiple share classes
         # (different tickers) for the same cik.
-        companies = self.db.query_df("SELECT cik, ticker, company_name, sic, sic_description, sector, industry, peer_group FROM companies")
+        companies = self.db.query_df("SELECT cik, ticker, company_name, sic, sic_description FROM companies")
         if not companies.empty:
             # Keep only the metadata columns we need; cik is already in metrics.
-            companies = companies[["ticker", "company_name", "sic", "sic_description", "sector", "industry", "peer_group"]]
+            companies = companies[["ticker", "company_name", "sic", "sic_description"]]
             metrics = metrics.merge(companies, on="ticker", how="left", suffixes=("", "_comp"))
             if "company_name_comp" in metrics.columns and "company_name" in metrics.columns:
                 metrics["company_name"] = (
@@ -642,11 +642,24 @@ class MetricsEngine:
                     .fillna(metrics["company_name_comp"])
                 )
                 metrics = metrics.drop(columns=["company_name_comp"])
-            for col in ("sic", "sic_description", "sector", "industry", "peer_group"):
+            for col in ("sic", "sic_description"):
                 if col not in metrics.columns:
                     metrics[col] = "Unknown"
                 else:
                     metrics[col] = metrics[col].fillna("Unknown")
+
+        # P3.6: sector/industry/peer_group resolve through the effective-
+        # dated classifier as-of analysis_date — never the timeless
+        # companies cache, so backdated reruns reproduce the labels valid
+        # at D (classify defaults all entries visible → identical to the
+        # prior cache for mappings predating any effective_from).
+        from .sector import SectorClassifier
+        clf = SectorClassifier()
+        resolved = metrics["sic"].apply(
+            lambda s: clf.classify(s, as_of=self.analysis_date))
+        metrics["sector"] = resolved.str[0]
+        metrics["industry"] = resolved.str[1]
+        metrics["peer_group"] = resolved.str[2]
 
         # Data quality: percentage of ranking factors with non-missing values,
         # then adjusted downward for shorter-than-desired histories

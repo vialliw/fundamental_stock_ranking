@@ -1,0 +1,115 @@
+# P3.6 — curated equivalence table (reviewed artifact).
+# Maps a Yahoo/yfinance classification label to an EXISTING
+# sic_sectors.yaml vocabulary value per dimension. Only defensible
+# equivalents are listed; absent keys leave the disposition
+# NEW_TAXONOMY_CANDIDATE / REVIEW_REQUIRED — never guessed.
+equivalences:
+  # --- Yahoo sectors -> existing sector vocabulary ---
+  "Basic Materials": {sector: Materials}
+  "Communication Services": {sector: Communication Services}
+  "Consumer Cyclical": {sector: Consumer Discretionary}
+  "Consumer Defensive": {sector: Consumer Staples}
+  "Energy": {sector: Energy}
+  "Financial Services": {sector: Financials}
+  "Healthcare": {sector: Healthcare}
+  "Industrials": {sector: Industrials}
+  "Real Estate": {sector: Real Estate}
+  "Technology": {sector: Technology}
+  "Utilities": {sector: Utilities}
+  # --- Yahoo industries -> existing industry / peer_group ---
+  "Aerospace & Defense": {industry: Industrial Machinery}
+  "Airlines": {industry: Airlines, peer_group: Airlines}
+  "Agricultural Inputs": {industry: Chemicals, peer_group: Chemicals}
+  "Aluminum": {industry: Metals & Mining}
+  "Asset Management": {industry: Asset Management}
+  "Auto & Truck Dealerships": {industry: Automotive Retail, peer_group: Auto Dealers}
+  "Auto Manufacturers": {industry: Automotive}
+  "Auto Parts": {industry: Auto Parts}
+  "Banks - Diversified": {industry: Banks, peer_group: National Banks}
+  "Banks - Regional": {industry: Banks, peer_group: Commercial Banks}
+  "Biotechnology": {industry: Biotechnology, peer_group: Biotechnology}
+  "Capital Markets": {industry: Investment Banking}
+  "Chemicals": {industry: Chemicals, peer_group: Chemicals}
+  "Specialty Chemicals": {industry: Chemicals, peer_group: Chemicals}
+  "Communication Equipment": {industry: Communications Equipment, peer_group: Communications Equipment}
+  "Computer Hardware": {industry: Technology Hardware}
+  "Consumer Electronics": {industry: Technology Hardware}
+  "Conglomerates": {industry: Other Investment}
+  "Consulting Services": {industry: Business Services}
+  "Copper": {industry: Metals & Mining}
+  "Department Stores": {industry: Variety Stores, peer_group: Discount Stores}
+  "Diagnostics & Research": {industry: Laboratory Instruments, peer_group: Laboratory Instruments}
+  "Discount Stores": {industry: Variety Stores, peer_group: Discount Stores}
+  "Drug Manufacturers - General": {industry: Pharmaceuticals, peer_group: Pharmaceuticals}
+  "Drug Manufacturers - Specialty & Generic": {industry: Pharmaceuticals, peer_group: Pharmaceuticals}
+  "Electronic Components": {industry: Electronic Components}
+  "Electronic Gaming & Multimedia": {industry: Entertainment & Leisure}
+  "Entertainment": {industry: Entertainment & Leisure}
+  "Farm & Heavy Construction Machinery": {industry: Industrial Machinery, peer_group: Construction Machinery}
+  "Financial Conglomerates": {industry: Other Investment}
+  "Financial Data & Stock Exchanges": {industry: Other Investment}
+  "Gambling": {industry: Entertainment & Leisure}
+  "Gold": {industry: Metals & Mining}
+  "Grocery Stores": {industry: Specialty Retail, peer_group: Retail Stores}
+  "Healthcare Plans": {industry: Healthcare Services}
+  "Home Improvement Retail": {industry: Specialty Retail, peer_group: Retail Stores}
+  "Information Technology Services": {industry: Technology Services, peer_group: Computer Services}
+  "Insurance - Diversified": {industry: Insurance}
+  "Insurance - Life": {industry: Insurance, peer_group: Life Insurance}
+  "Insurance - Property & Casualty": {industry: Insurance, peer_group: Property & Casualty Insurance}
+  "Insurance - Reinsurance": {industry: Insurance}
+  "Insurance - Specialty": {industry: Insurance}
+  "Insurance Brokers": {industry: Insurance, peer_group: Insurance Agencies}
+  "Integrated Freight & Logistics": {industry: Transportation & Logistics, peer_group: Trucking}
+  "Internet Content & Information": {industry: Internet & Information Services, peer_group: Internet Services}
+  "Internet Retail": {industry: Specialty Retail, peer_group: Retail Stores}
+  "Leisure": {industry: Entertainment & Leisure}
+  "Lodging": {industry: Hotels & Resorts, peer_group: Hotels}
+  "Marine Shipping": {industry: Marine Transportation, peer_group: Water Transportation}
+  "Medical Care Facilities": {industry: Healthcare Services}
+  "Medical Devices": {industry: Medical Devices, peer_group: Medical Appliances}
+  "Medical Instruments & Supplies": {industry: Medical Equipment, peer_group: Medical Appliances}
+  "Oil & Gas Drilling": {industry: Oilfield Services, peer_group: Oilfield Services}
+  "Oil & Gas E&P": {industry: Oil & Gas Exploration, peer_group: Exploration & Production}
+  "Oil & Gas Equipment & Services": {industry: Oilfield Services, peer_group: Oilfield Services}
+  "Oil & Gas Integrated": {industry: Oil & Gas Exploration}
+  "Oil & Gas Midstream": {industry: Oilfield Services}
+  "Oil & Gas Refining & Marketing": {industry: Oil & Gas Refining, peer_group: Refining}
+  "Other Industrial Metals & Mining": {industry: Metals & Mining}
+  "Other Precious Metals & Mining": {industry: Metals & Mining}
+  "Personal Services": {industry: Personal Services}
+  "Pollution & Treatment Controls": {industry: Business Services}
+  "Railroads": {industry: Transportation & Logistics}
+  "REIT - Diversified": {industry: REITs, peer_group: REITs}
+  "REIT - Healthcare Facilities": {industry: REITs, peer_group: REITs}
+  "REIT - Hotel & Motel": {industry: REITs, peer_group: REITs}
+  "REIT - Industrial": {industry: REITs, peer_group: REITs}
+  "REIT - Mortgage": {industry: REITs, peer_group: REITs}
+  "REIT - Office": {industry: REITs, peer_group: REITs}
+  "REIT - Residential": {industry: REITs, peer_group: REITs}
+  "REIT - Retail": {industry: REITs, peer_group: REITs}
+  "REIT - Specialty": {industry: REITs, peer_group: REITs}
+  "Residential Construction": {industry: Homebuilders, peer_group: Homebuilders}
+  "Resorts & Casinos": {industry: Hotels & Resorts, peer_group: Hotels}
+  "Restaurants": {industry: Restaurants, peer_group: Restaurants}
+  "Scientific & Technical Instruments": {industry: Laboratory Instruments, peer_group: Laboratory Instruments}
+  "Security & Protection Services": {industry: Business Services}
+  "Semiconductor Equipment & Materials": {industry: Semiconductors, peer_group: Semiconductors}
+  "Semiconductors": {industry: Semiconductors, peer_group: Semiconductors}
+  "Software - Application": {industry: Software, peer_group: Application Software}
+  "Software - Infrastructure": {industry: Software}
+  "Specialty Business Services": {industry: Business Services}
+  "Specialty Industrial Machinery": {industry: Industrial Machinery}
+  "Specialty Retail": {industry: Specialty Retail, peer_group: Retail Stores}
+  "Staffing & Employment Services": {industry: Business Services}
+  "Steel": {industry: Metals & Mining}
+  "Thermal Coal": {industry: Metals & Mining}
+  "Travel Services": {industry: Entertainment & Leisure}
+  "Trucking": {industry: Transportation & Logistics, peer_group: Trucking}
+  "Uranium": {industry: Metals & Mining}
+  "Utilities - Diversified": {industry: Electric & Other Utilities, peer_group: Integrated Utilities}
+  "Utilities - Regulated Electric": {industry: Electric Utilities, peer_group: Electric Utilities}
+  "Utilities - Regulated Gas": {industry: Gas Utilities, peer_group: Gas Utilities}
+  "Utilities - Regulated Water": {industry: Electric & Other Utilities}
+  "Utilities - Renewable": {industry: Electric & Other Utilities}
+  "Waste Management": {industry: Business Services}

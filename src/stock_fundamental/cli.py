@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import sys
 from datetime import date, datetime
@@ -627,6 +628,81 @@ def _cmd_pipeline(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_classification_import(args: argparse.Namespace) -> int:
+    """P3.6: snapshot flight company_metadata into
+    classification_observations (append-only batch)."""
+    from .fundamentals.classification import import_observations
+    app = load_app_config()
+    db = DuckDBManager(app.storage.database)
+    rep = import_observations(db)
+    db.close()
+    print(
+        f"classification-import: {rep['inserted']} observations "
+        f"(batch {rep['batch_id']}, {rep['source_detail']})"
+        + (f"; unresolved identity: {rep['identity_unresolved']}"
+           if rep["identity_unresolved"] else "")
+    )
+    return 0
+
+
+def _cmd_classification_audit(args: argparse.Namespace) -> int:
+    """P3.6: per-SIC audit/remediation queue + YAML additions."""
+    from .fundamentals.classification import (
+        apply_remediation, build_audit, load_equivalence)
+    from .fundamentals.sector import DEFAULT_SIC_PATH
+    app = load_app_config()
+    db = DuckDBManager(app.storage.database)
+    obs = db.latest_classification_observations()
+    if obs.empty:
+        print("classification-audit: no observations; run "
+              "classification-import first")
+        db.close()
+        return 1
+    audit = build_audit(db, obs, load_equivalence())
+    out_dir = Path(app.storage.output_directory)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    audit_path = out_dir / "classification_audit.csv"
+    audit.to_csv(audit_path, index=False)
+    rep = {"audit_path": str(audit_path), "sics": len(audit)}
+    if args.apply:
+        rem = apply_remediation(audit, DEFAULT_SIC_PATH, date.today())
+        report_path = out_dir / "classification_remediation_report.json"
+        report_path.write_text(json.dumps(rem, indent=2), encoding="utf-8")
+        rep["remediation"] = rem
+    print(json.dumps(rep, indent=2) if args.apply else
+          f"classification-audit: {len(audit)} SICs -> {audit_path} "
+          f"(pass --apply to write remediation entries)")
+    db.close()
+    return 0
+
+
+def _cmd_reclassify(args: argparse.Namespace) -> int:
+    """P3.6: refresh companies labels to current classify() output."""
+    from .fundamentals.classification import reclassify
+    app = load_app_config()
+    db = DuckDBManager(app.storage.database)
+    changed = reclassify(db)
+    db.close()
+    print(f"reclassify: {changed}")
+    return 0
+
+
+def _cmd_valuation_gate(args: argparse.Namespace) -> int:
+    """P3.6/P3.5-OD4: measure-only activation-gate telemetry."""
+    from .fundamentals.classification import measure_valuation_gate
+    app = load_app_config()
+    db = DuckDBManager(app.storage.database)
+    rep = measure_valuation_gate(
+        db, args.date, Path(app.storage.output_directory))
+    db.close()
+    print(f"valuation-gate {rep['snapshot']}: coverage={rep['coverage']:.1%} "
+          f"NO_GROUP={rep['nogroup_share']:.1%} "
+          f"sector_fails={sum(1 for s in rep['sector_buckets'] if not s['pass'])} "
+          f"two_consecutive={rep['cond_d_two_consecutive']} "
+          f"OD4={'PASS' if rep['od4_pass'] else 'FAIL'}")
+    return 0
+
+
 def _cmd_prices(args: argparse.Namespace) -> int:
     """P3.1: fetch + reconstruct + persist market prices.
 
@@ -842,6 +918,19 @@ def build_parser() -> argparse.ArgumentParser:
     prices.add_argument("--revalidate", action="store_true", default=False,
                         help="Recompute factor sets/policy resolution for the window (idempotent)")
 
+    sub.add_parser("classification-import",
+                   help="Import flight yfinance classification snapshot (P3.6)")
+    cl_audit = sub.add_parser("classification-audit",
+                              help="Per-SIC audit/remediation queue (P3.6)")
+    cl_audit.add_argument("--apply", action="store_true", default=False,
+                          help="Write MECHANICAL_MAP entries to sic_sectors.yaml")
+    sub.add_parser("reclassify",
+                   help="Refresh companies labels to current classify() (P3.6)")
+    gate = sub.add_parser("valuation-gate",
+                          help="Measure-only OD4 activation telemetry (P3.6)")
+    gate.add_argument("--date", type=str, default=None,
+                      help="Snapshot date YYYY-MM-DD (default: latest)")
+
     return parser
 
 
@@ -869,6 +958,10 @@ def main(argv: list[str] | None = None) -> int:
         "pipeline": _cmd_pipeline,
         "historical": _cmd_historical,
         "prices": _cmd_prices,
+        "classification-import": _cmd_classification_import,
+        "classification-audit": _cmd_classification_audit,
+        "reclassify": _cmd_reclassify,
+        "valuation-gate": _cmd_valuation_gate,
     }
     try:
         return handlers[args.command](args)
