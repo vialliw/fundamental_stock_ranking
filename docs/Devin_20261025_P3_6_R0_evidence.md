@@ -68,17 +68,16 @@ up. Documented fallback: direct read of the underlying DuckDB file
 `C:\Intel\parquet\stock_ingestion.duckdb` (same table, same content)
 if the service is down at implementation time.
 
-## R0.8 — Resolver parity (baseline) — PASS, 0 mismatches
+## R0.8 — Resolver parity: **baseline parity PASS / as-of parity
+pending implementation proof** (per reviewer correction)
 
 Ran the current `SectorClassifier().classify(sic)` across all 1,133
 `companies` rows and compared to the persisted labels:
-**1,133/1,133 exact match — 0 mismatches**. Since new remediation
-entries carry `effective_from`, a resolver at `D < effective_from`
-behaves identically to today's classify, and today's classify ≡
-persisted labels — the parity contract holds by construction.
-The required pre-seam-swap parity check (R0.8 in the spec) is
-re-executed in the implementation tests/AC4 against the as-of
-resolver.
+**1,133/1,133 exact match — 0 mismatches** — sufficient to establish
+the pre-change baseline. The actual v3 contract (the new
+`classify(sic, as_of)` resolver at `D < effective_from` reproducing
+those same labels) can only be proven after R4 is implemented — it
+is re-executed in the implementation tests/AC4.
 
 ## Supplementary — provider identity — PASS
 
