@@ -1970,3 +1970,19 @@ Cycle: writer drafts via `/spec-draft` → commits → reviewer runs
 `/spec-review` → writes `.reviewN.md` → writer runs `/spec-intake` →
 repeats until APPROVE → implementation proceeds under the same
 AC-verbatim completion-report discipline.
+
+---
+
+## P3.6 accepted (2026-10-26)
+
+`docs/tasks/P3.6_classification_remediation_telemetry.md` v3 APPROVED →
+implementation `STATUS: APPROVED` after 5 report rounds
+(`Devin_20261025_P3_6_implementation.md`): classification_observations
+append-only import (1,118 Yahoo rows), audit 583→277 SICs, 23 exact-key
+effective-dated sic_sectors additions, classify(sic, as_of) overlay +
+metrics as-of resolver, valuation-gate measure-only telemetry, read-only
+challenger (Yahoo-industry benchmark: 588/1,125 = 52.3% vs 29.5%,
+corr 0.895 — evidence for a future peer_group-basis methodology gate),
+583/583 tests. AC4 snapshot-content waiver confirmed for 08-23/24/10-20
+(08-29 closed via pre-P3.6 parquet equality, 0 cell diffs).
+P3.5 remains DORMANT pending OD4 re-measurement on new snapshots.
