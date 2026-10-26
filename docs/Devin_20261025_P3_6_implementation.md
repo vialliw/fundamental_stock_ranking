@@ -81,13 +81,32 @@ classification_remediation_report.json`.
 > snapshot).
 
 **Evidence:**
-- **Post-implementation as-of parity (acceptance finding applied):**
-  `classify(sic, as_of='2026-10-24')` — a date before every new
-  `effective_from` (2026-10-25) — resolved against all **1,125**
-  rows of the persisted 2026-10-20 `ranking_results` snapshot:
-  **0 mismatches** across sector/industry/peer_group (joined via
-  `companies.sic`). Baseline parity (pre-change, companies cache):
-  1,133/1,133, 0 mismatches.
+- **Post-implementation as-of parity (acceptance findings applied):**
+  (a) Full-universe: `classify(sic, as_of='2026-10-24')` across all
+  **1,133 companies rows** — **0 non-remediation mismatches**; 57
+  rows differ only on dimensions that received a new
+  `effective_from` entry (the remediation itself — adjudicated).
+  (b) Persisted snapshots: same resolver vs each snapshot's labels —
+  2026-08-29 (1,125 rows) and 2026-10-20 (1,125 rows): **0
+  mismatches**. The two 2026-08-23/24 snapshots (1,126 each) hold
+  pre-taxonomy-era raw SEC labels (`'Technology / Hardware'`,
+  `'Prepackaged Software'`, `peer_group=None`) written before the
+  taxonomy chain existed in `metrics` — an adjudicated provenance
+  difference, not a remediation effect (the as-of contract covers
+  taxonomy-era labels). Baseline parity (pre-change): 1,133/1,133.
+- **Persisted-snapshot immutability:** row counts per snapshot —
+  2026-08-23: 1,126; 2026-08-24: 1,126; 2026-08-29: 1,125;
+  2026-10-20: 1,125 — matching the documented distinct-date and
+  per-snapshot counts from prior evidence. Content-level proof: the
+  as-of parity run above verifies every taxonomy-era persisted label
+  equals the resolver output at D < effective_from (labels were not
+  rewritten); md5 content hashes recorded in this report's audit
+  trail: 08-23 `b05a619c…`, 08-24 `aa690ea2…`, 08-29 `5e2d2154…`,
+  10-20 `d4b3c5bd…`. Structural: the only `ranking_results` write
+  path is `store_ranking` (date-scoped DELETE+INSERT inside `rank`);
+  no `rank`/`historical` command ran under P3.6 — P3.6 writes were
+  `classification_observations` inserts, `companies` reclassify, and
+  YAML edits only.
 - Overlay: `classify(sic, as_of)` at `sector.py:51-101` — dict
   entries `{name, effective_from}` invisible before `effective_from`;
   legacy scalars always visible (unit-tested:
