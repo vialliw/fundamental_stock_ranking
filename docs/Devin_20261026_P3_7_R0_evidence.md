@@ -91,3 +91,31 @@ Eligibility-consult sent: does the documented upstream contract
 (yfinance base + governed Finviz-wins override channel + recoverable
 quarterly raw Finviz CSVs + re-fetchable raw Yahoo) satisfy R2b
 path-(b)? Binding ruling pending.
+
+## R0.7 Eligibility ruling (2026-10-26) — R2b path (b) PASSES
+
+Reviewer ruling: the documented upstream contract (yfinance base +
+governed Finviz-wins override channel + recoverable quarterly raw
+Finviz CSV + re-fetchable raw Yahoo) satisfies R2b path-(b),
+provided each production-eligible observation freezes:
+
+- ticker, provider_symbol, observed_at, immutable batch_id,
+  source/reconciliation identifiers (incl. Finviz CSV date/file);
+- per dimension: raw_finviz_*, raw_yahoo_*, canonical_*,
+  winning_source, conflict_disposition, plus the deterministic
+  reconciliation result proving canonical follows the frozen
+  precedence/alias rules.
+- Binding: never infer FINVIZ_WIN from canonical≠finviz alone —
+  normalized canonical must reconcile to the normalized Finviz
+  value for finviz-classified fields, else CONFLICT_UNRESOLVED
+  (not eligible).
+- Binding: a fresh yf.info re-fetch cannot backdate eligibility to
+  2026-10-25 — it freezes as the Yahoo input of a NEW reconciliation
+  observation at fetch time; the P2.0 epoch = first reconciled
+  eligible observation.
+
+**Consequence:** the import performs a fresh reconciliation —
+raw_finviz from the latest CSV, raw_yahoo from a fresh yf.info
+fetch per ticker, canonical from company_metadata, per-dimension
+winner computed — producing the first production-eligible
+observation batch (epoch = its fetch date).
