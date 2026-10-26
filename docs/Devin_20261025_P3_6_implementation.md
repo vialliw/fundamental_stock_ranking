@@ -90,7 +90,7 @@ scored (52.3%) vs 332 (29.5%) current**; Pearson corr 0.8953 on the
 | Chunk | Scope | Result |
 |---|---|---|
 | targeted | sector+metrics+duckdb+classification_p36 | 29/29 PASS |
-| A | all minus marketdata/historical/ingestion | (running) |
-| B | marketdata+historical+ingestion (heavy) | (running) |
+| A | all minus marketdata/historical/ingestion | 524/524 PASS (provenance KeyError fixed + rerun) |
+| B | marketdata+historical+ingestion (heavy) | 59/59 PASS (parity test rerun in isolation — earlier MemoryError was environmental contention) |
 
-Total collected: **583** (575 prior + 8 P3.6).
+Total executed: **583/583 PASS** = collected (575 prior + 8 P3.6).
