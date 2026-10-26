@@ -21,6 +21,7 @@ import pandas as pd
 import yaml
 
 from .sector import SectorClassifier
+from ..config.loader import load_ranking_config
 
 logger = logging.getLogger(__name__)
 
@@ -299,23 +300,29 @@ def measure_valuation_gate(db, analysis_date: str | None = None,
     (d) two DISTINCT consecutive production snapshot dates must both
         satisfy (a)-(c) — repeat/ad-hoc reruns never count.
     """
+    # P3.7: telemetry is version-scoped — computes under the active
+    # methodology_version basis only (P2.0 after activation).
+    mv = load_ranking_config().methodology_version
     if analysis_date is None:
         analysis_date = db.query_df(
-            "SELECT MAX(analysis_date) AS d FROM ranking_results"
-        ).iloc[0]["d"]
+            "SELECT MAX(analysis_date) AS d FROM ranking_results "
+            "WHERE methodology_version = ?", [mv]).iloc[0]["d"]
     analysis_date = str(analysis_date)[:10]
     r = db.query_df(
         "SELECT COUNT(*) n FROM ranking_results WHERE analysis_date = ? "
-        "AND valuation_evaluated", [str(analysis_date)]).iloc[0]
+        "AND methodology_version = ? AND valuation_evaluated",
+        [str(analysis_date), mv]).iloc[0]
     evaluated = int(r["n"])
     scored = int(db.query_df(
         "SELECT COUNT(*) n FROM ranking_results WHERE analysis_date = ? "
-        "AND valuation_evaluated AND valuation_score IS NOT NULL",
-        [str(analysis_date)]).iloc[0]["n"])
+        "AND methodology_version = ? AND valuation_evaluated AND "
+        "valuation_score IS NOT NULL",
+        [str(analysis_date), mv]).iloc[0]["n"])
     nogroup = int(db.query_df(
         "SELECT COUNT(*) n FROM ranking_results WHERE analysis_date = ? "
-        "AND valuation_evaluated AND (peer_group IS NULL OR "
-        "peer_group = 'Unknown')", [str(analysis_date)]).iloc[0]["n"])
+        "AND methodology_version = ? AND valuation_evaluated AND "
+        "(peer_group IS NULL OR peer_group = 'Unknown')",
+        [str(analysis_date), mv]).iloc[0]["n"])
     cov = scored / evaluated if evaluated else 0.0
     ng_share = nogroup / evaluated if evaluated else 0.0
 
@@ -323,17 +330,19 @@ def measure_valuation_gate(db, analysis_date: str | None = None,
         "SELECT COALESCE(sector,'Unknown') AS sector, COUNT(*) n, "
         "SUM(CASE WHEN valuation_score IS NOT NULL THEN 1 ELSE 0 END) s "
         "FROM ranking_results WHERE analysis_date = ? AND "
+        "methodology_version = ? AND "
         "valuation_evaluated GROUP BY sector HAVING COUNT(*) >= 20 "
-        "ORDER BY n DESC", [str(analysis_date)])
+        "ORDER BY n DESC", [str(analysis_date), mv])
     sector_rows = [{
         "sector": t.sector, "evaluated": int(t.n), "scored": int(t.s),
         "coverage": round(t.s / t.n, 4), "pass": bool(t.s / t.n >= 0.5),
     } for t in secs.itertuples()]
     sector_fails = [s for s in sector_rows if not s["pass"]]
 
-    dates = [str(d[0]) for d in db.query_df(
+    dates = [str(d[0])[:10] for d in db.query_df(
         "SELECT DISTINCT analysis_date FROM ranking_results "
-        "ORDER BY analysis_date").itertuples()]
+        "WHERE methodology_version = ? ORDER BY analysis_date",
+        [mv]).itertuples()]
     consecutive = len(dates) >= 2 and dates[-1] == str(analysis_date)
 
     report = {
@@ -379,3 +388,180 @@ def measure_valuation_gate(db, analysis_date: str | None = None,
         (out_dir / f"valuation_gate_{stamp}.md").write_text(
             "\n".join(md), encoding="utf-8")
     return report
+
+
+# ----------------------------------------------------------------------
+# P3.7 — consolidated classification (methodology P2.0)
+
+TAXONOMY_PATH = (
+    Path(__file__).parent.parent.parent.parent
+    / "config" / "canonical_taxonomy.yaml"
+)
+FINVIZ_CSV_GLOB = r"C:\Intel\parquet\finviz_sector_industry_*.csv"
+
+
+def load_taxonomy(path: Path | None = None) -> dict[str, Any]:
+    with open(path or TAXONOMY_PATH, "r", encoding="utf-8") as f:
+        return yaml.safe_load(f) or {}
+
+
+def _canon(value: str | None, aliases: dict[str, str]) -> str | None:
+    if value is None or (isinstance(value, float) and value != value):
+        return None
+    v = str(value).strip()
+    if not v or v.lower() == "nan":
+        return None
+    return aliases.get(v, v)
+
+
+def reconcile_import(
+    db,
+    observed_at: datetime | None = None,
+    delay_s: float = 0.25,
+    limit: int | None = None,
+    progress=None,
+) -> dict[str, Any]:
+    """P3.7 production-eligible reconciliation import (v5 R2/R2b).
+
+    Freezes per observation: canonical (company_metadata), raw_finviz_*
+    (latest quarterly CSV), raw_yahoo_* (fresh yf.info fetch at
+    observation time — never backdates an earlier batch), per-dimension
+    winning_source + conflict_disposition, source_finviz_snapshot, and
+    the production-eligibility flag. Precedence: FINVIZ wins where it
+    classified; canonical must reconcile to the winner's normalized
+    value else CONFLICT_UNRESOLVED (ineligible).
+    """
+    import glob as _glob
+    import json as _json
+    import pyarrow.flight as fl
+    import yfinance as yf
+
+    tax = load_taxonomy()
+    sec_alias = tax.get("sector_aliases", {}) or {}
+    ind_alias = tax.get("industry_aliases", {}) or {}
+    csv_path = sorted(_glob.glob(FINVIZ_CSV_GLOB))[-1]
+    fv = pd.read_csv(csv_path)[["ticker", "sector", "industry"]].rename(
+        columns={"sector": "fv_sector", "industry": "fv_industry"})
+
+    client = fl.FlightClient(FLIGHT_URL)
+    meta = client.do_get(fl.Ticket(_json.dumps(
+        {"sql": "SELECT ticker, company_name, sector, industry, "
+                "quote_type FROM company_metadata"}).encode()
+        )).read_all().to_pandas()
+    meta = meta[meta["quote_type"].eq("EQUITY")].copy()
+    if limit:
+        meta = meta.head(limit)
+
+    obs_at = observed_at or datetime.utcnow()
+    batch_id = obs_at.strftime("recon-%Y%m%dT%H%M%S")
+
+    # provider identity via market_prices (verified, not assumed)
+    idmap = db.query_df(
+        "SELECT ticker, provider_symbol FROM market_prices "
+        "QUALIFY row_number() OVER (PARTITION BY ticker ORDER BY "
+        "price_date DESC) = 1")
+    idmap = dict(zip(idmap["ticker"], idmap["provider_symbol"]))
+    meta["provider_symbol"] = meta["ticker"].map(idmap)
+    meta["provider_symbol"] = meta["provider_symbol"].fillna(meta["ticker"])
+
+    # fresh raw yahoo per ticker (frozen at observation time)
+    y_sec, y_ind = [], []
+    for i, t in enumerate(meta["ticker"]):
+        try:
+            info = yf.Ticker(t).info or {}
+            y_sec.append(info.get("sector"))
+            y_ind.append(info.get("industry"))
+        except Exception:
+            y_sec.append(None); y_ind.append(None)
+        if progress and (i + 1) % 100 == 0:
+            progress(i + 1, len(meta))
+        if delay_s:
+            import time as _t
+            _t.sleep(delay_s)
+    meta["raw_yahoo_sector"] = y_sec
+    meta["raw_yahoo_industry"] = y_ind
+
+    meta = meta.merge(fv, on="ticker", how="left")
+    meta["raw_finviz_sector"] = meta["fv_sector"]
+    meta["raw_finviz_industry"] = meta["fv_industry"]
+
+    def _disp(raw_fv, raw_yh, canon_val, alias):
+        fv_c = _canon(raw_fv, alias)
+        yh_c = _canon(raw_yh, alias)
+        cn = _canon(canon_val, alias)
+        if fv_c is None and yh_c is None:
+            return "SINGLE_SOURCE", "none", False
+        if fv_c is None:
+            return ("SINGLE_SOURCE", "yahoo",
+                    cn == yh_c or cn is None and yh_c is None)
+        if yh_c is None:
+            return ("SINGLE_SOURCE", "finviz",
+                    cn == fv_c or cn is None and fv_c is None)
+        if fv_c == yh_c:
+            return "AGREE", "both", cn == fv_c
+        return "FINVIZ_WIN", "finviz", cn == fv_c
+
+    sec_res = [_disp(fv, yh, cn, sec_alias) for fv, yh, cn in
+               zip(meta["raw_finviz_sector"], meta["raw_yahoo_sector"],
+                   meta["sector"])]
+    ind_res = [_disp(fv, yh, cn, ind_alias) for fv, yh, cn in
+               zip(meta["raw_finviz_industry"], meta["raw_yahoo_industry"],
+                   meta["industry"])]
+    meta["sector_conflict_disposition"] = [r[0] for r in sec_res]
+    meta["sector_winning_source"] = [r[1] for r in sec_res]
+    meta["industry_conflict_disposition"] = [r[0] for r in ind_res]
+    meta["industry_winning_source"] = [r[1] for r in ind_res]
+    meta["eligible"] = [
+        bool(s[2]) and bool(i[2])
+        and s[0] != "CONFLICT_UNRESOLVED"
+        and i[0] != "CONFLICT_UNRESOLVED"
+        for s, i in zip(sec_res, ind_res)]
+    # A reconciled canonical that does NOT equal the winner's value is a
+    # contradiction — mark CONFLICT_UNRESOLVED and ineligible.
+    for dim, res in (("sector", sec_res), ("industry", ind_res)):
+        bad = [t for t, r, cn in
+               zip(meta["ticker"], res, meta[dim]) if not r[2]]
+        if bad:
+            col = f"{dim}_conflict_disposition"
+            meta.loc[meta["ticker"].isin(bad), col] = "CONFLICT_UNRESOLVED"
+            meta.loc[meta["ticker"].isin(bad), "eligible"] = False
+
+    meta["source"] = "consolidated"
+    meta["observed_at"] = obs_at
+    meta["batch_id"] = batch_id
+    meta["source_finviz_snapshot"] = csv_path
+    meta = meta.drop(columns=["fv_sector", "fv_industry", "company_name"],
+                     errors="ignore")
+
+    inserted = db.store_classification_observations(meta)
+    return {
+        "batch_id": batch_id,
+        "inserted": inserted,
+        "eligible": int(meta["eligible"].sum()),
+        "finviz_snapshot": csv_path,
+        "sector_dispositions": meta["sector_conflict_disposition"]
+        .value_counts().to_dict(),
+        "industry_dispositions": meta["industry_conflict_disposition"]
+        .value_counts().to_dict(),
+    }
+
+
+def p2_labels(db, tickers: list[str], as_of) -> pd.Series:
+    """P2.0 resolver: latest observation ≤ as_of per ticker; ineligible
+    latest fails closed to Unknown (never falls back to an older
+    eligible value). Returns {ticker: (sector, industry)}."""
+    as_of = str(as_of)[:10]
+    obs = db.query_df(
+        "SELECT ticker, sector, industry, eligible, observed_at "
+        "FROM classification_observations WHERE observed_at <= ? "
+        "QUALIFY row_number() OVER (PARTITION BY ticker ORDER BY "
+        "observed_at DESC) = 1", [as_of])
+    m = obs.set_index("ticker").to_dict("index")
+    out = {}
+    for t in tickers:
+        r = m.get(t)
+        if r is None or not r["eligible"]:
+            out[t] = ("Unknown", "Unknown")
+        else:
+            out[t] = (r["sector"] or "Unknown", r["industry"] or "Unknown")
+    return out

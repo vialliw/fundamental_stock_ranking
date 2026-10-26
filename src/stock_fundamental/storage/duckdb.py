@@ -731,6 +731,9 @@ class DuckDBManager:
         # P3.6: append-only classification observation snapshots from
         # external classification sources (e.g. yfinance via the flight
         # service). Never updated; each import is an immutable batch_id.
+        # P3.7: per-dimension provider provenance + production-eligibility
+        # flag (v5 spec R2/R2b — raw inputs + canonical + winner +
+        # disposition frozen per observation).
         self._con.execute(
             """
             CREATE TABLE IF NOT EXISTS classification_observations (
@@ -742,10 +745,33 @@ class DuckDBManager:
                 quote_type VARCHAR,
                 observed_at TIMESTAMP NOT NULL,
                 batch_id VARCHAR NOT NULL,
+                raw_finviz_sector VARCHAR,
+                raw_finviz_industry VARCHAR,
+                raw_yahoo_sector VARCHAR,
+                raw_yahoo_industry VARCHAR,
+                sector_winning_source VARCHAR,
+                industry_winning_source VARCHAR,
+                sector_conflict_disposition VARCHAR,
+                industry_conflict_disposition VARCHAR,
+                source_finviz_snapshot VARCHAR,
+                eligible BOOLEAN DEFAULT FALSE,
                 PRIMARY KEY (ticker, batch_id)
             )
             """
         )
+        for _col, _typ in [
+            ("raw_finviz_sector", "VARCHAR"), ("raw_finviz_industry", "VARCHAR"),
+            ("raw_yahoo_sector", "VARCHAR"), ("raw_yahoo_industry", "VARCHAR"),
+            ("sector_winning_source", "VARCHAR"),
+            ("industry_winning_source", "VARCHAR"),
+            ("sector_conflict_disposition", "VARCHAR"),
+            ("industry_conflict_disposition", "VARCHAR"),
+            ("source_finviz_snapshot", "VARCHAR"),
+            ("eligible", "BOOLEAN DEFAULT FALSE"),
+        ]:
+            self._con.execute(
+                f"ALTER TABLE classification_observations "
+                f"ADD COLUMN IF NOT EXISTS {_col} {_typ}")
 
     def store_classification_observations(self, df: pd.DataFrame) -> int:
         """Append a batch of classification observations (P3.6).
@@ -758,10 +784,19 @@ class DuckDBManager:
         cols = [
             "ticker", "provider_symbol", "source", "sector", "industry",
             "quote_type", "observed_at", "batch_id",
+            "raw_finviz_sector", "raw_finviz_industry",
+            "raw_yahoo_sector", "raw_yahoo_industry",
+            "sector_winning_source", "industry_winning_source",
+            "sector_conflict_disposition",
+            "industry_conflict_disposition",
+            "source_finviz_snapshot", "eligible",
         ]
-        self._con.register("obs_df", df[cols])
+        present = [c for c in cols if c in df.columns]
+        self._con.register("obs_df", df[present])
+        col_list = ", ".join(present)
         self._con.execute(
-            "INSERT INTO classification_observations SELECT * FROM obs_df"
+            f"INSERT INTO classification_observations ({col_list}) "
+            f"SELECT {col_list} FROM obs_df"
         )
         return len(df)
 
@@ -886,12 +921,16 @@ class DuckDBManager:
         if "snapshot_date" in df.columns:
             df["snapshot_date"] = pd.to_datetime(df["snapshot_date"], errors="coerce").dt.date
 
-        # Clear existing rows for the snapshot dates being inserted
+        # Clear existing rows for the snapshot dates being inserted —
+        # P3.7: version-scoped so P2.0 writes never delete P1.0 rows
+        # (and vice versa) on the same snapshot_date.
         dates = df["snapshot_date"].unique().tolist()
         placeholders = ", ".join(["?"] * len(dates))
+        versions = df["methodology_version"].unique().tolist()
         self._con.execute(
-            f"DELETE FROM historical_scores WHERE snapshot_date IN ({placeholders})",
-            [str(d) for d in dates],
+            f"DELETE FROM historical_scores WHERE snapshot_date IN "
+            f"({placeholders}) AND methodology_version = ?",
+            [*map(str, dates), str(versions[0])],
         )
         self._con.register("historical_df", df)
         self._con.execute(

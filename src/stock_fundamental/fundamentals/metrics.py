@@ -648,23 +648,35 @@ class MetricsEngine:
                 else:
                     metrics[col] = metrics[col].fillna("Unknown")
 
-        # P3.6: sector/industry/peer_group resolve through the effective-
-        # dated classifier as-of analysis_date — never the timeless
-        # companies cache, so backdated reruns reproduce the labels valid
-        # at D (classify defaults all entries visible → identical to the
-        # prior cache for mappings predating any effective_from).
-        from .sector import SectorClassifier
-        clf = SectorClassifier()
-        if "sic" in metrics.columns:
-            resolved = metrics["sic"].apply(
-                lambda s: clf.classify(s, as_of=self.analysis_date))
-            metrics["sector"] = resolved.str[0]
-            metrics["industry"] = resolved.str[1]
-            metrics["peer_group"] = resolved.str[2]
+        # P3.6/P3.7: labels resolve by methodology_version — P2.0 uses
+        # the consolidated ticker-based observation resolver (latest
+        # eligible observation ≤ analysis_date, fail-closed on
+        # ineligible); P1.0 uses the effective-dated SIC classifier.
+        # Either way: labels are never read from the timeless companies
+        # cache for production resolution.
+        ranking_cfg = load_ranking_config()
+        if getattr(ranking_cfg, "methodology_version", "P1.0") == "P2.0":
+            from .classification import p2_labels
+            _map = p2_labels(self.db, metrics["ticker"].tolist(),
+                             self.analysis_date)
+            metrics["sector"] = metrics["ticker"].map(
+                lambda t: _map.get(t, ("Unknown", "Unknown"))[0])
+            metrics["industry"] = metrics["ticker"].map(
+                lambda t: _map.get(t, ("Unknown", "Unknown"))[1])
+            metrics["peer_group"] = metrics["industry"]
         else:
-            metrics["sector"] = "Unknown"
-            metrics["industry"] = "Unknown"
-            metrics["peer_group"] = "Unknown"
+            from .sector import SectorClassifier
+            clf = SectorClassifier()
+            if "sic" in metrics.columns:
+                resolved = metrics["sic"].apply(
+                    lambda s: clf.classify(s, as_of=self.analysis_date))
+                metrics["sector"] = resolved.str[0]
+                metrics["industry"] = resolved.str[1]
+                metrics["peer_group"] = resolved.str[2]
+            else:
+                metrics["sector"] = "Unknown"
+                metrics["industry"] = "Unknown"
+                metrics["peer_group"] = "Unknown"
 
         # Data quality: percentage of ranking factors with non-missing values,
         # then adjusted downward for shorter-than-desired histories

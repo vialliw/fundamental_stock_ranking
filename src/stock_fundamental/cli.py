@@ -676,14 +676,46 @@ def _cmd_classification_audit(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_classification_reconcile(args: argparse.Namespace) -> int:
+    """P3.7: production-eligible reconciliation import — freezes raw
+    finviz + raw yahoo + canonical + per-dimension winner."""
+    from .fundamentals.classification import reconcile_import
+    app = load_app_config()
+    db = DuckDBManager(app.storage.database)
+    rep = reconcile_import(
+        db,
+        delay_s=args.delay,
+        limit=args.limit,
+        progress=lambda i, n: print(f"  yf fetch {i}/{n}", flush=True),
+    )
+    db.close()
+    print(json.dumps(rep, indent=2))
+    return 0
+
+
 def _cmd_reclassify(args: argparse.Namespace) -> int:
-    """P3.6: refresh companies labels to current classify() output."""
+    """P3.6/P3.7: refresh companies labels — consolidated canonical
+    values under P2.0, SIC classify() output under P1.0."""
+    from .config.loader import load_ranking_config
     from .fundamentals.classification import reclassify
     app = load_app_config()
     db = DuckDBManager(app.storage.database)
-    changed = reclassify(db)
-    db.close()
-    print(f"reclassify: {changed}")
+    if load_ranking_config().methodology_version == "P2.0":
+        obs = db.latest_classification_observations(source="consolidated")
+        obs = obs[obs["eligible"] == True][  # noqa: E712
+            ["ticker", "sector", "industry"]]
+        db._con.register("canon_df", obs)
+        n = db._con.execute(
+            "UPDATE companies c SET sector = o.sector, "
+            "industry = o.industry, peer_group = o.industry "
+            "FROM canon_df o WHERE c.ticker = o.ticker").rowcount
+        db._con.unregister("canon_df")
+        db.close()
+        print(f"reclassify(p2): {n} companies updated to canonical labels")
+    else:
+        changed = reclassify(db)
+        db.close()
+        print(f"reclassify: {changed}")
     return 0
 
 
@@ -924,6 +956,12 @@ def build_parser() -> argparse.ArgumentParser:
                               help="Per-SIC audit/remediation queue (P3.6)")
     cl_audit.add_argument("--apply", action="store_true", default=False,
                           help="Write MECHANICAL_MAP entries to sic_sectors.yaml")
+    cl_rec = sub.add_parser("classification-reconcile",
+                            help="Production-eligible reconciliation import (P3.7)")
+    cl_rec.add_argument("--delay", type=float, default=0.25,
+                        help="Seconds between yf.info fetches")
+    cl_rec.add_argument("--limit", type=int, default=None,
+                        help="Cap tickers (smoke test)")
     sub.add_parser("reclassify",
                    help="Refresh companies labels to current classify() (P3.6)")
     gate = sub.add_parser("valuation-gate",
@@ -960,6 +998,7 @@ def main(argv: list[str] | None = None) -> int:
         "prices": _cmd_prices,
         "classification-import": _cmd_classification_import,
         "classification-audit": _cmd_classification_audit,
+        "classification-reconcile": _cmd_classification_reconcile,
         "reclassify": _cmd_reclassify,
         "valuation-gate": _cmd_valuation_gate,
     }

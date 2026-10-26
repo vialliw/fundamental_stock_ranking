@@ -5,7 +5,7 @@ ranking:
   missing_factor_policy: "neutral"
   normalization: "cross_sectional_percentile"
   min_meaningful_group_size: 5
-  methodology_version: "P1.0"
+  methodology_version: "P2.0"
 
   groups:
     growth:

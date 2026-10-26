@@ -1,0 +1,42 @@
+# P3.7 canonical taxonomy contract (methodology P2.0).
+# Frozen sector + industry vocabularies, alias map, and the
+# deterministic source-precedence rule governing consolidated
+# classification. Unmapped label = fail-fast, never silent Unknown.
+
+precedence:
+  # Deterministic winner per field (per-dimension):
+  # Finviz wins wherever it classified the ticker (quarterly
+  # finviz_sector_industry_YYYYMMDD.csv); Yahoo fills only where
+  # Finviz did not classify. Never last-loaded-wins.
+  rule: FINVIZ_WINS_WHERE_CLASSIFIED
+  sources: [finviz, yahoo]
+
+sector_vocabulary:
+  - Basic Materials
+  - Communication Services
+  - Consumer Cyclical
+  - Consumer Defensive
+  - Energy
+  - Financial
+  - Healthcare
+  - Industrials
+  - Real Estate
+  - Technology
+  - Utilities
+
+sector_aliases:
+  "Financial Services": Financial   # yahoo alias -> finviz canonical
+
+# Industry vocabulary is the observed union (finviz/yahoo names
+# coincide at industry level in the consolidated feed). Aliases
+# appended as discovered; each entry must resolve to a name above.
+industry_vocabulary_source: consolidated_company_metadata
+industry_aliases: {}
+
+dispositions:
+  - AGREE              # raw sources normalize to the same value
+  - FINVIZ_WIN         # both present, differ; finviz wins by rule
+  - YAHOO_WIN          # never under the pinned rule (reserved)
+  - SINGLE_SOURCE      # only one raw value present
+  - CONFLICT_UNRESOLVED# normalized canonical != winner value
+  - PROVENANCE_UNAVAILABLE

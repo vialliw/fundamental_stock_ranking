@@ -429,7 +429,12 @@ def store_ranking(
             f'ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "{col}" {sql_type}'
         )
 
-    db._con.execute("DELETE FROM ranking_results WHERE analysis_date = ?", [str(analysis_date)])
+    # P3.7: version-scoped delete — a rerun removes only rows of its own
+    # methodology_version; coexisting same-date versions stay intact.
+    db._con.execute(
+        "DELETE FROM ranking_results WHERE analysis_date = ? "
+        "AND methodology_version = ?",
+        [str(analysis_date), str(df["methodology_version"].iloc[0])])
     db._con.register("ranking_df", df)
 
     cols = [f'"{c}"' for c in df.columns]
