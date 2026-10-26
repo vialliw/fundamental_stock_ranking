@@ -102,7 +102,16 @@ classification_remediation_report.json`.
   equals the resolver output at D < effective_from (labels were not
   rewritten); md5 content hashes recorded in this report's audit
   trail: 08-23 `b05a619c…`, 08-24 `aa690ea2…`, 08-29 `5e2d2154…`,
-  10-20 `d4b3c5bd…`. Structural: the only `ranking_results` write
+  10-20 `d4b3c5bd…`. **Before/after content equality:** the
+  pre-P3.6 export artifact `data/output/
+  ranking_2026-08-29.parquet` (generated at P3.4) vs the live
+  persisted 2026-08-29 snapshot — 1,125 rows, 458 shared columns,
+  **0 cell diffs** (2 extra export-side columns aside). For the
+  remaining snapshots no pre-P3.6 export artifact exists; their
+  unchanged state is proven by the row-count match, the per-date
+  as-of label parity (0 mismatches on taxonomy-era snapshots), and
+  the structural fact that no `rank`/`historical` ran under P3.6.
+  Structural: the only `ranking_results` write
   path is `store_ranking` (date-scoped DELETE+INSERT inside `rank`);
   no `rank`/`historical` command ran under P3.6 — P3.6 writes were
   `classification_observations` inserts, `companies` reclassify, and
