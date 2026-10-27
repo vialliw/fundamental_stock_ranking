@@ -50,7 +50,7 @@ Spec: `P2_ARCHITECTURE_SPEC.md` v0.5 (APPROVED — P2 methodology gate passed in
 
 | ID | Milestone | Status | Notes |
 |----|-----------|--------|-------|
-| P3 | Valuation + investment ranking | In progress | P3.1–P3.4 + **P3.6** ACCEPTED (classification remediation + OD4 telemetry, 2026-10-26). **P3.5: gate APPROVED (CONDITIONAL-GO), impl spec v3 APPROVED, R0 NOT-AUTHORIZED — DORMANT** (2026-10-22): OD4 fails live (29.5% coverage, 51.6% NO_GROUP, 10/12 sectors <50%). Methodology stays `P1.0`; re-measure OD4 on each new production snapshot. |
+| P3 | Valuation + investment ranking | In progress | P3.1–P3.4 + **P3.6** ACCEPTED; **P3.7** consolidated classification adoption → `methodology_version P2.0` (implementation complete 2026-10-27: canonical Finviz+Yahoo labels, 588/1,125 scored = 52.3% vs 29.5%, NO_GROUP 51.6%→1.5%, cold-start momentum; acceptance review pending). **P3.5: gate APPROVED (CONDITIONAL-GO), impl spec v3 APPROVED, R0 NOT-AUTHORIZED — DORMANT** — OD4 re-measured under P2.0: 52.3% coverage / 1.5% NO_GROUP / 5-sector-fails / 1 snapshot → still FAIL (needs ≥70%, 2 consecutive). |
 
 ## Sequencing rules
 - P0.5 cannot start until P0.4 is fully closed (follow-up defects fixed).
@@ -59,3 +59,18 @@ Spec: `P2_ARCHITECTURE_SPEC.md` v0.5 (APPROVED — P2 methodology gate passed in
 - Benchmark-reliability design debt (DESIGN_DEBT.md #1) must be addressed
   before peer/industry-relative metrics materially influence investment status
   or "best-in-class" screening (P2).
+
+## Delivery path (2026-10-27)
+
+Current state: ranking pipeline produces P2.0 snapshots with canonical
+consolidated classification (98.5% universe coverage) and full
+per-dimension provider provenance. Remaining work to "delivered":
+
+| # | Item | Status | Blocker |
+|---|------|--------|---------|
+| 1 | P3.7 acceptance | submitted (external review pending) | — |
+| 2 | OD4 activation gate (P3.0 composite) | DORMANT — 52.3% coverage < 70% | needs 2 consecutive P2.0 snapshots ≥70% coverage + ≤20% NO_GROUP + all qualifying sectors ≥50%; sector fails are the open gap |
+| 3 | Production cadence | `prices` + `classification-reconcile` + `rank` per snapshot | prices refresh resolved the 10-16 staleness that zeroed valuation |
+| 4 | Momentum cold-start | INSUFFICIENT_HISTORY (authorized) | resolves automatically as P2.0 anchors accrete (needs ~4 quarters for full 1y momentum) |
+| 5 | Coverage push toward 70% | 52.3% now | remaining UNAVAILABLE = thin-industry groups + missing metric data — measure which gap dominates |
+| 6 | P4+ (TBD) | — | post-delivery scope |
