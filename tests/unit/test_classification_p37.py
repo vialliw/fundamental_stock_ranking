@@ -94,6 +94,16 @@ def test_ranking_results_version_scoped_delete(db):
         "methodology_version=?", ["2026-10-26", "P2.0"])
     left = db.query_df("SELECT methodology_version FROM ranking_results")
     assert left["methodology_version"].tolist() == ["P1.0"]
+    # reverse direction: P1.0-scoped delete leaves P2.0 intact
+    db._con.execute(
+        "INSERT INTO ranking_results (ticker, analysis_date, "
+        "methodology_version, composite_score) "
+        "VALUES ('AAA','2026-10-26','P2.0',50.0)")
+    db._con.execute(
+        "DELETE FROM ranking_results WHERE analysis_date=? AND "
+        "methodology_version=?", ["2026-10-26", "P1.0"])
+    left = db.query_df("SELECT methodology_version FROM ranking_results")
+    assert left["methodology_version"].tolist() == ["P2.0"]
 
 
 def test_historical_scores_version_scoped_delete(db):

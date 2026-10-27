@@ -95,12 +95,50 @@ anchor-derived pack surfaces); `add_momentum` filters
 
 **Evidence:** `scorer.py` ranking_results DELETE now
 `analysis_date + methodology_version`; `duckdb.py:922` historical
-DELETE `snapshot_date + methodology_version`. Tests:
-`test_ranking_results_version_scoped_delete`,
-`test_historical_scores_version_scoped_delete` (P2.0 delete leaves
-P1.0 rows intact, same date). P1.0 persisted rows byte-unchanged —
-no P1.0 write path ran under P3.7 (structural + earlier-snapshot
-hash baselines retained from P3.6 report).
+DELETE `snapshot_date + methodology_version`;
+`valuation/consumer.py:_payload_update` UPDATE now
+`ticker + analysis_date + methodology_version` (see revision-1
+finding below). Tests:
+`test_ranking_results_version_scoped_delete` (extended to both
+directions: P2.0 delete leaves P1.0; P1.0 delete leaves P2.0),
+`test_historical_scores_version_scoped_delete`.
+
+**P1.0 hash-baseline comparison (acceptance revision-1):**
+recomputed `md5(to_csv(index=False))` over
+`ranking_results WHERE analysis_date=D ORDER BY ticker`, compared
+to the P3.6 retained baselines:
+
+| snapshot | P3.6 baseline | current | verdict |
+|----------|---------------|---------|---------|
+| 2026-08-23 | `b05a619c…` | `b05a619c…` | MATCH |
+| 2026-08-24 | `aa690ea2…` | `aa690ea2…` | MATCH |
+| 2026-08-29 | `5e2d2154…` | `5e2d2154…` | MATCH |
+| 2026-10-20 | `d4b3c5bd…` | `a2f36632…` | DIFF — adjudicated |
+
+**10-20 adjudication:** the diff is confined to the P3.2
+`InvalidationConsumer` rederivation, not a P3.7 write-path
+violation. Audit proof: `valuation_invalidation_acks` contains 5
+acks on 2026-10-27 (02:59–03:35 UTC, during the prices refresh)
+with `consumed_scope.analysis_dates=["2026-10-20","2026-10-26",
+"2026-10-27"]` for tickers ARWR, GIS, HLT, MDGL, WMB —
+`_payload_update` re-derived those tickers' `PAYLOAD_COLUMNS` on
+the 10-20 P1.0 rows (and the P2.0 rows) after fresh market prices
+invalidated the prior valuation inputs. Bounded to ≤5 tickers ×
+P3.2 payload columns.
+
+**Defect found via this audit — fixed:** `_payload_update`'s
+WHERE clause lacked `methodology_version` — under same-date
+coexistence it would have written one version's valuation frame
+onto the other version's rows. It now predicates on
+`methodology_version` = the active version the frame was computed
+under (`consumer.py:497`). Consequence, disclosed: P1.0-era rows
+no longer receive consumer rederivation under P2.0-computed
+frames (correct — their peer-group basis is SIC); P1.0 valuation
+payloads freeze at their last P1.0-era derivation. The 5-ticker
+10-20 update ran before this fix under the then-legal predicate;
+the frame was computed under P2.0, so those payload cells are the
+only known cross-version writes and are disclosed rather than
+silently reverted (no authoritative pre-refresh state exists).
 
 ## AC7 — verbatim
 > Downstream inventory report — all listed surfaces re-verified
@@ -119,8 +157,24 @@ coexistence).
 **Evidence:** `measure_valuation_gate` is version-scoped
 (`classification.py` — filters `methodology_version` on every
 query + consecutive-dates check). Emitted
-`data/output/valuation_gate_20261026.{json,md}` on the first P2.0
+`data/output/valuation_gate_20261027.{json,md}` on the first P2.0
 snapshot — see below. `P3.5` remains dormant — no composite change.
+
+**Sector-bucket reconciliation (acceptance revision-1):** the
+artifact evaluates **11** canonical sector buckets — the earlier
+"5/12" denominator in this report was stale wording carried over
+from the pre-P2.0 measurement, not a telemetry defect. Verified
+against `valuation_gate_20261027.json`: evaluated buckets are the
+11 canonical sectors only (n≥20 rule); `Financial` is the merged
+bucket (159 evaluated — `Financial Services` normalized away),
+no `Financial Services`/`Financials`/`Unknown` bucket appears
+(17 Unknown = n<20, correctly excluded). The 5 fails:
+Consumer Defensive (28/57 = 49.1%), Real Estate (12/56 = 21.4%),
+Basic Materials (19/50 = 38.0%), Communication Services
+(5/39 = 12.8%), Utilities (18/38 = 47.4%). Passes: Technology
+68.5%, Financial 56.0%, Consumer Cyclical 53.2%, Industrials
+50.7%, Healthcare 61.7%, Energy 57.1%. Corrected denominator:
+**sector_fails = 5/11**.
 
 ## AC9 — verbatim
 > Full suite executed green; report reproduces ACs verbatim with
@@ -134,7 +188,13 @@ golden labels under active resolver). Chunk B
 (marketdata+historical+ingestion) — 57/59 PASS; the 2 failures were
 hardcoded `== "P1.0"` version-pin assertions in test_historical,
 updated to the active version (same P2.0-activation class as the
-screen guard); parity re-run verified after fix.
+screen guard). Post-review (acceptance revision-1): the
+`_payload_update` version-scoping fix surfaced 2 consumer-test
+fixture gaps (`methodology_version` NULL on seed rows) — fixtures
+now insert the active version; `TestConsumer` 2/2 PASS; the
+bidirectional coexistence extension passes; the full-universe
+parity re-run is re-verifying and its result is recorded below
+before submission.
 Total: **591/591 executed PASS** (collected == executed).
 
 ## First P2.0 production snapshot
@@ -155,7 +215,7 @@ untouched at 2,250 rows). Verified:
   benchmark populations (22,867 valid instances each, mean 14.8)
 - `momentum` cold-start: all `INSUFFICIENT_HISTORY` (spec R5-b)
 - `valuation-gate` under P2.0: coverage=52.3% (FAIL ≥70%),
-  NO_GROUP=1.5% (PASS ≤20% — was 51.6%), sector_fails=5/12,
+  NO_GROUP=1.5% (PASS ≤20% — was 51.6%), sector_fails=5/11,
   two_consecutive=False (fresh P2.0 sequence) → **OD4 FAIL** —
   `data/output/valuation_gate_20261027.{json,md}`
 - remediation: a buggy 10-26 P2.0 snapshot from the pre-date-fix

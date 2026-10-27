@@ -10,6 +10,7 @@ from typing import Any
 import pandas as pd
 import pytest
 
+from stock_fundamental.config.loader import load_ranking_config
 from stock_fundamental.storage.duckdb import DuckDBManager
 from stock_fundamental.valuation import reasons as R
 from stock_fundamental.valuation.calendar import session_close
@@ -1933,9 +1934,9 @@ class TestConsumer:
         # seed a ranking_results row for ticker AAA at analysis date D
         db.execute(
             "INSERT INTO ranking_results (ticker, analysis_date, "
-            "valuation_evaluated, price_asof_date) VALUES "
-            "('AAA', ?, TRUE, ?)",
-            [str(D), str(PRICE_DATE)],
+            "valuation_evaluated, price_asof_date, methodology_version) "
+            "VALUES ('AAA', ?, TRUE, ?, ?)",
+            [str(D), str(PRICE_DATE), load_ranking_config().methodology_version],
         )
         db.execute(
             "INSERT INTO valuation_invalidation_events (invalidation_id, "
@@ -1974,9 +1975,9 @@ class TestConsumer:
         db = _db(tmp_path)
         db.execute(
             "INSERT INTO ranking_results (ticker, analysis_date, "
-            "valuation_evaluated, price_asof_date) VALUES "
-            "('AAA', ?, TRUE, ?)",
-            [str(D), str(PRICE_DATE)],
+            "valuation_evaluated, price_asof_date, methodology_version) "
+            "VALUES ('AAA', ?, TRUE, ?, ?)",
+            [str(D), str(PRICE_DATE), load_ranking_config().methodology_version],
         )
         db.execute(
             "INSERT INTO valuation_invalidation_events (invalidation_id, "

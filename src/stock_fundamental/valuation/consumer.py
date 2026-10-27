@@ -465,10 +465,16 @@ class InvalidationConsumer:
         """UPDATE ranking_results P3.2 columns for the given analysis
         date from a valuation frame; never writes skipped markers."""
         from .engine import PAYLOAD_COLUMNS
+        from ..config.loader import load_ranking_config
 
         df = valuation_df[valuation_df["valuation_evaluated"] == True]
         if df.empty:
             return
+        # P3.7: the frame is computed under the active methodology
+        # version; scope the write so coexisting same-date rows of
+        # other versions are never overwritten.
+        active_version = str(
+            getattr(load_ranking_config(), "methodology_version", "P1.0"))
         cols = [c for c in PAYLOAD_COLUMNS if c != "valuation_evaluated"]
         sets = ", ".join(f"{c} = ?" for c in ["valuation_evaluated"] + cols)
         con = self.db._con
@@ -485,8 +491,9 @@ class InvalidationConsumer:
                 params.append(v)
             con.execute(
                 f"UPDATE ranking_results SET {sets} "
-                "WHERE ticker = ? AND analysis_date = ?",
-                params + [r["ticker"], analysis_date],
+                "WHERE ticker = ? AND analysis_date = ? "
+                "AND methodology_version = ?",
+                params + [r["ticker"], analysis_date, active_version],
             )
 
     def _recompute(
