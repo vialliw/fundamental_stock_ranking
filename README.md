@@ -2,6 +2,49 @@
 
 A Python CLI pipeline that ingests authoritative, point-in-time SEC XBRL data for a configurable universe of US equities, derives multi-year and TTM financial metrics, and produces a cross-sectional quality ranking. Outputs include CSV/Parquet/JSON rankings and capped, per-sector JSON packs ready for LLM interpretation.
 
+## Delivery status
+
+### Phase 1 — delivered (2026-10-27)
+
+Production ranking under **methodology `P2.0`** — canonical consolidated
+classification (Finviz + Yahoo, served by the `company_metadata` Flight
+table) replaces SIC labels for sector / industry / peer_group:
+
+- First P2.0 snapshot `2026-10-27`: 1,125 ranked rows, canonical labels
+  on 98.5% of the universe, full per-dimension provider provenance
+  (raw Finviz / raw Yahoo / winner) stored in
+  `classification_observations`.
+- Valuation score coverage **52.3%** (588/1,125) vs 29.5% under P1.0
+  SIC peer groups; NO_GROUP share 1.5% (was 51.6%).
+- P1.0 snapshots remain immutable and coexist: same-date cross-version
+  rows are preserved by version-scoped write paths on
+  `ranking_results`, `historical_scores`, and the valuation
+  invalidation consumer.
+- Cold-start by design: momentum/trend fields are
+  `INSUFFICIENT_HISTORY` until P2.0 history accretes (no backfill of
+  today's labels into pre-observation dates — point-in-time rule).
+- OD4 telemetry under P2.0: coverage 52.3%, 5/11 qualifying sectors
+  below the 50% floor — **not yet activated** (needs two consecutive
+  qualifying snapshots).
+- Daily cadence: `prices` refresh → `classification-reconcile` → `rank`
+  → `export` / `stock-profile` / `valuation-gate`.
+
+### Phase 2 — open items
+
+- **OD4 activation / P3.0 composite**: valuation enters
+  `composite_score` (0.90 core + 0.10 valuation) only after two
+  consecutive P2.0 snapshots pass ≥70% coverage, ≤20% NO_GROUP, ≥50%
+  per qualifying sector. Currently blocked on coverage (52.3%) and 5
+  weak sector buckets (Consumer Defensive, Real Estate, Basic
+  Materials, Communication Services, Utilities).
+- **Coverage push toward 70%**: remaining `UNAVAILABLE` names are thin
+  industry groups + missing metric data; requires more fundamental-data
+  coverage over ingestion cycles.
+- **Momentum baseline rebuild**: resolves automatically as consecutive
+  P2.0 snapshots accumulate (~4 quarters for full 1y momentum).
+- **P3.5 methodology integration**: spec v3 approved, dormant until the
+  OD4 gate passes (see `docs/tasks/`).
+
 ## Features
 
 - **Authoritative source** — pulls `submissions` and `companyfacts` JSON directly from `data.sec.gov`.
@@ -10,7 +53,7 @@ A Python CLI pipeline that ingests authoritative, point-in-time SEC XBRL data fo
 - **Multi-year annual metrics** — revenue, margins, ROE/ROA/ROIC, cash flow, balance sheet, and dilution across up to 5+ years.
 - **TTM / quarterly metrics** — when the latest 10-K is more than 6 months stale, the pipeline derives trailing-twelve-month values from `Q1`, `Q2 YTD`, `Q3 YTD`, and `FY` facts.
 - **Multi-year stability factors** — coefficient-of-variation based consistency scores for revenue growth, operating margin, and free cash flow margin.
-- **SIC sector and industry labels** — sector classification is added to company and ranking rows but is used for labels/packs only, not for within-sector scoring.
+- **Canonical sector/industry/peer-group labels** — under `P2.0`, classification resolves from the consolidated Finviz+Yahoo `company_metadata` feed (peer_group = industry); SIC labels remain for `P1.0` reruns and audit only.
 - **LLM interpretation packs** — capped at `max_companies` (default 25), produces an overall pack plus one pack per sector, each with prompts, metadata, and per-company strengths/weaknesses.
 - **Bulk SEC foundation** — `ingest-bulk` downloads and extracts the SEC quarterly Financial Statement Data Sets (DERA).
 - **Offline unit tests** — sanitized real AAPL `submissions` and `companyfacts` fixtures plus DuckDB fixtures for fast, network-free tests.
