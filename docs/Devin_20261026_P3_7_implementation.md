@@ -193,8 +193,11 @@ screen guard). Post-review (acceptance revision-1): the
 fixture gaps (`methodology_version` NULL on seed rows) — fixtures
 now insert the active version; `TestConsumer` 2/2 PASS; the
 bidirectional coexistence extension passes; the full-universe
-parity re-run is re-verifying and its result is recorded below
-before submission.
+parity re-run **PASSED** (1 test, 60:10 — reconstruction parity
+across all 6 stages at the current date under `P2.0`; two earlier
+attempts were aborted by an orphaned process lock and an
+environmental pandas segfault under memory pressure, not by
+assertion failures).
 Total: **591/591 executed PASS** (collected == executed).
 
 ## First P2.0 production snapshot
