@@ -1986,3 +1986,34 @@ corr 0.895 — evidence for a future peer_group-basis methodology gate),
 583/583 tests. AC4 snapshot-content waiver confirmed for 08-23/24/10-20
 (08-29 closed via pre-P3.6 parquet equality, 0 cell diffs).
 P3.5 remains DORMANT pending OD4 re-measurement on new snapshots.
+
+---
+
+## P3.7 accepted (2026-10-27)
+
+`docs/tasks/P3.7_consolidated_classification_adoption.md` v5 APPROVED →
+implementation `STATUS: APPROVED` after 3 report rounds
+(`Devin_20261026_P3_7_implementation.md`, verdict
+`docs/tasks/P3_7_acceptance_verdict.txt`, commits through `37de8f2`):
+`methodology_version P2.0` is now production-active — canonical
+consolidated Finviz+Yahoo classification (`company_metadata` flight
+feed; `industry = peer_group`) via production-eligible
+`classification_observations` with per-dimension provenance
+(raw Finviz, raw Yahoo, canonical, winner, conflict disposition;
+1,118/1,118 eligible; P2.0 epoch = batch `recon-20261026T234055`).
+Version dispatch: P1.0 = SIC, P2.0 = consolidated; write paths
+version-scoped (scorer DELETE, historical DELETE, consumer
+`_payload_update` — the last found via acceptance audit and fixed at
+`consumer.py:497`). First P2.0 snapshot 2026-10-27: 1,125 rows,
+588/1,125 scored = **52.3%** (vs 29.5% P1.0), NO_GROUP 1.5% (vs 51.6%),
+OD4 sector floor 5/11 fails, two-consecutive false → **OD4 FAIL under
+fresh P2.0 sequence** (P3.5/P3.0 stay dormant — needs 2 consecutive
+qualifying snapshots at ≥70%/≤20%/≥50%-per-sector). Cold-start
+authorized: momentum fields `INSUFFICIENT_HISTORY`; no backfill of
+P2.0 labels to pre-observation anchors. Governed repair: 5 tickers on
+10-20 P1.0 re-derived under P1.0 after a pre-fix consumer UPDATE
+(0 payload diffs — payload columns are taxonomy-independent);
+repaired baseline hash `a8808e07`. P1.0/legacy rows intact: 4,502 rows
+(2,250 P1.0-tagged + 2,252 NULL-version legacy). 591/591 tests.
+Phase 1 delivered; Phase 2 = OD4 activation, coverage push to 70%,
+momentum baseline accrual.
