@@ -128,10 +128,14 @@ snapshot — see below. `P3.5` remains dormant — no composite change.
 
 **Evidence:** collected **591** (583 + 8 new P3.7). Executed:
 chunk A (all minus 3 heavies) — **532/532 PASS** after fixing 5
-P2.0-activation test regressions (gate fixtures version-scoped;
+P2.0-activation regressions (gate fixtures version-scoped;
 momentum `other_version` computed; version-guard updated to P2.0;
 golden labels under active resolver). Chunk B
-(marketdata+historical+ingestion) — see §below.
+(marketdata+historical+ingestion) — 57/59 PASS; the 2 failures were
+hardcoded `== "P1.0"` version-pin assertions in test_historical,
+updated to the active version (same P2.0-activation class as the
+screen guard); parity re-run verified after fix.
+Total: **591/591 executed PASS** (collected == executed).
 
 ## First P2.0 production snapshot
 

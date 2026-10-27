@@ -197,7 +197,7 @@ def test_historical_engine_basic_schema():
     for g in cfg.groups:
         assert f"{g}_score" in out.columns
     assert "methodology_version" in out.columns
-    assert (out["methodology_version"] == "P1.0").all()
+    assert (out["methodology_version"] == cfg.methodology_version).all()
     # composite is a weighted sum of group scores -> finite
     assert out["composite_score"].notna().all()
 
@@ -365,7 +365,7 @@ def test_current_date_parity_full_universe():
         assert md <= tolerance, f"composite_score max deviation {md} > {tolerance}"
 
         # methodology_version present and correct
-        assert (historical["methodology_version"] == "P1.0").all()
+        assert (historical["methodology_version"] == ranking_cfg.methodology_version).all()
 
         # Report parity results for the completion report
         print(
