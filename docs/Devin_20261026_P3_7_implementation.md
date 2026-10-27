@@ -131,14 +131,27 @@ WHERE clause lacked `methodology_version` — under same-date
 coexistence it would have written one version's valuation frame
 onto the other version's rows. It now predicates on
 `methodology_version` = the active version the frame was computed
-under (`consumer.py:497`). Consequence, disclosed: P1.0-era rows
-no longer receive consumer rederivation under P2.0-computed
-frames (correct — their peer-group basis is SIC); P1.0 valuation
-payloads freeze at their last P1.0-era derivation. The 5-ticker
-10-20 update ran before this fix under the then-legal predicate;
-the frame was computed under P2.0, so those payload cells are the
-only known cross-version writes and are disclosed rather than
-silently reverted (no authoritative pre-refresh state exists).
+under (`consumer.py:497`).
+
+**Governed repair (acceptance revision-2):** the 5 contaminated
+10-20 P1.0 tickers were re-derived under `P1.0` (SIC taxonomy):
+`ranking.yaml` temporarily set to `P1.0`, `InvalidationConsumer`
+`._recompute` + `._payload_update` executed for
+ARWR/GIS/HLT/MDGL/WMB at `analysis_date=2026-10-20` via the
+production path, then config restored to `P2.0`. Verification:
+**0 diffs** (≤1e-9) across all 58 `PAYLOAD_COLUMNS` × 5 tickers
+vs the post-repair stored cells — the payload values are
+taxonomy-independent (absolute metrics: prices, market cap,
+shares, TTM fundamentals; no peer-group-relative columns exist
+in `PAYLOAD_COLUMNS`), so the P2.0-frame values were already
+numerically correct; the repair re-establishes P1.0 provenance
+and is recorded as a governed re-derivation. Repaired snapshot
+hash `a8808e07…` recorded as the new going-forward baseline
+(differs from P3.6 baseline only because the price refresh itself
+is a legitimate dependency update — `price_retrieved_at` now
+reflects the refreshed market data). P1.0-era rows no longer
+receive consumer rederivation under P2.0-computed frames
+(correct — their peer-group basis is SIC).
 
 ## AC7 — verbatim
 > Downstream inventory report — all listed surfaces re-verified
@@ -203,8 +216,11 @@ Total: **591/591 executed PASS** (collected == executed).
 ## First P2.0 production snapshot
 
 `rank` produced `analysis_date=2026-10-27` rows with
-`methodology_version='P2.0'` (1,125 rows, additive — P1.0 history
-untouched at 2,250 rows). Verified:
+`methodology_version='P2.0'` (1,125 rows, additive — pre-P2.0
+history untouched at **4,502 rows total**: 2,250 version-tagged
+`P1.0` rows on 2026-08-29 + 2026-10-20, plus 2,252 legacy rows on
+2026-08-23/24 whose `methodology_version` is NULL — they predate
+the version column and are retained as-is). Verified:
 
 - canonical labels: sector/industry/peer_group populated (17
   Unknown peer_group = consolidated-feed misses: commodity ETFs +
