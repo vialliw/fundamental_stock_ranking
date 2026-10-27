@@ -135,5 +135,28 @@ golden labels under active resolver). Chunk B
 
 ## First P2.0 production snapshot
 
-`rank` run produced `analysis_date=2026-10-26` rows with
-`methodology_version='P2.0'`: see verification section.
+`rank` produced `analysis_date=2026-10-27` rows with
+`methodology_version='P2.0'` (1,125 rows, additive — P1.0 history
+untouched at 2,250 rows). Verified:
+
+- canonical labels: sector/industry/peer_group populated (17
+  Unknown peer_group = consolidated-feed misses: commodity ETFs +
+  edge equities, categorized)
+- `valuation_score`: **588/1,125 = 52.3%** (vs 29.5% P1.0) —
+  matching the benchmark-impact study
+- `valuation_status` distribution: OK 105 / PARTIAL 483 /
+  UNAVAILABLE 537 (fail-closed on stale prices; a `prices` refresh
+  restored market_prices past 10-16)
+- `peer_group=industry` canonical rule: PEER_GROUP == INDUSTRY
+  benchmark populations (22,867 valid instances each, mean 14.8)
+- `momentum` cold-start: all `INSUFFICIENT_HISTORY` (spec R5-b)
+- `valuation-gate` under P2.0: coverage=52.3% (FAIL ≥70%),
+  NO_GROUP=1.5% (PASS ≤20% — was 51.6%), sector_fails=5/12,
+  two_consecutive=False (fresh P2.0 sequence) → **OD4 FAIL** —
+  `data/output/valuation_gate_20261027.{json,md}`
+- remediation: a buggy 10-26 P2.0 snapshot from the pre-date-fix
+  resolver run was removed (version-scoped cleanup, disclosed)
+
+One defect found & fixed during implementation: `p2_labels`
+as_of compared TIMESTAMP vs bare DATE, excluding same-day
+eligible batches → cast to DATE (commit recorded).
