@@ -444,7 +444,7 @@ def test_methodology_version_isolation():
     cfg = _cfg()
     # Active version is P1.0 (from config)
     active_version = cfg.methodology_version
-    other_version = "P2.0"
+    other_version = "P1.0" if active_version == "P2.0" else "P2.0"
 
     dates = _expected_dates(cfg)
     rows = []

@@ -128,11 +128,12 @@ def test_valuation_gate_synthetic(db):
         "ticker", "sector", "peer_group", "valuation_score"])
     df["analysis_date"] = "2026-10-20"
     df["valuation_evaluated"] = True
+    df["methodology_version"] = "P2.0"   # telemetry is version-scoped
     db._con.register("rr", df)
     db._con.execute(
         "INSERT INTO ranking_results (ticker, sector, peer_group, "
-        "valuation_score, analysis_date, valuation_evaluated) "
-        "SELECT * FROM rr")
+        "valuation_score, analysis_date, valuation_evaluated, "
+        "methodology_version) SELECT * FROM rr")
     rep = measure_valuation_gate(db, "2026-10-20")
     assert rep["evaluated"] == 68
     assert rep["cond_a_coverage_ge_70"] is False       # 41/68 = 60%
@@ -150,11 +151,12 @@ def test_gate_nogroup_counts_null_and_unknown(db):
         "ticker", "sector", "peer_group", "valuation_score"])
     df["analysis_date"] = "2026-10-20"
     df["valuation_evaluated"] = True
+    df["methodology_version"] = "P2.0"   # telemetry is version-scoped
     db._con.register("rr", df)
     db._con.execute(
         "INSERT INTO ranking_results (ticker, sector, peer_group, "
-        "valuation_score, analysis_date, valuation_evaluated) "
-        "SELECT * FROM rr")
+        "valuation_score, analysis_date, valuation_evaluated, "
+        "methodology_version) SELECT * FROM rr")
     rep = measure_valuation_gate(db, "2026-10-20")
     assert rep["nogroup_share"] == pytest.approx(2 / 20, abs=1e-4)
 

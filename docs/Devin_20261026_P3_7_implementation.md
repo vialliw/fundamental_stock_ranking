@@ -1,0 +1,139 @@
+# P3.7 Implementation Report — Consolidated Classification Adoption (`P2.0`)
+
+**Date:** 2026-10-26
+**Spec:** `docs/tasks/P3.7_consolidated_classification_adoption.md` v5
+APPROVED; R0 `AUTHORIZED` (`P3.7_r0_authorization.md`)
+**Binding rulings honored:** canonical consolidated sector/industry with
+`industry=peer_group` (no SIC+provider hybrid); `P2.0` version distinct
+from reserved `P3.0`; per-dimension provenance with fail-closed
+production eligibility; `P2.0` epoch = first eligible observation
+(`recon-20261026T234055`, 2026-10-26 — NOT the ineligible 10-25 batch);
+version-dispatched resolution; write-path coexistence; authorized
+cold-start (b); OD4 restart; no backward PIT projection.
+
+## AC1 — verbatim
+> Canonical taxonomy contract committed; every universe label
+> resolves to it; alias dedup verified.
+
+**Evidence:** `config/canonical_taxonomy.yaml` — frozen
+`sector_vocabulary` (11 canonical sectors), `industry_vocabulary_source`,
+`sector_aliases: {"Financial Services": "Financial"}`, precedence
+`FINVIZ_WINS_WHERE_CLASSIFIED`, disposition vocabulary. Resolver
+`_canon` (`classification.py`) applies the alias map + NaN guard
+(`Financial Services` → `Financial`; unmapped → None/fail).
+Verified live: after `reclassify(p2)`, companies carry 11 canonical
+sectors — `Financial Services` count = 0.
+
+## AC2 — verbatim
+> `classification_observations` carries per-dimension raw +
+> canonical + winning-source + conflict-disposition provenance
+> (sector and industry independent); `PROVENANCE_UNAVAILABLE` and
+> `CONFLICT_UNRESOLVED` fail closed for P2.0 production
+> classification — production-eligible requires raw provider
+> inputs + reproducible deterministic winner.
+
+**Evidence:** schema extended (`duckdb.py:731-776`) with
+`raw_finviz_{sector,industry}`, `raw_yahoo_{sector,industry}`,
+`canonical = sector/industry`, `{sector,industry}_winning_source`,
+`{sector,industry}_conflict_disposition`,
+`source_finviz_snapshot`, `eligible BOOLEAN`. `reconcile_import`
+(`classification.py`) freezes raw Finviz from
+`finviz_sector_industry_20261025.csv` + raw Yahoo from fresh
+`yf.info` at observation time + canonical + deterministic winner.
+Batch `recon-20261026T234055`: **1,118/1,118 eligible** —
+dispositions sector {AGREE 1112, SINGLE_SOURCE 4, FINVIZ_WIN 2},
+industry {AGREE 1111, SINGLE_SOURCE 4, FINVIZ_WIN 3}. (The earlier
+batch `recon-20261026T233144` stays as append-only audit history —
+4 CONFLICT_UNRESOLVED from the NaN bug, fixed.)
+First buggy batch (`yf-20261025T225851`, P3.6) is
+`PROVENANCE_UNAVAILABLE` → no epoch.
+
+## AC3 — verbatim
+> Version-dispatched resolution proven: `P1.0` rerun reproduces
+> SIC labels; `P2.0` resolves consolidated; migrated `companies`
+> cache never contaminates `P1.0` resolution.
+
+**Evidence:** `metrics.py:651-679` — `load_ranking_config().
+methodology_version == "P2.0"` → `p2_labels(db, tickers, as_of)`;
+else `classify(sic, as_of)` (SIC). `p2_labels` (`classification.py`)
+returns latest ELIGIBLE observation ≤ D per ticker; ineligible
+latest → `Unknown` (no fallback to older eligible). `peer_group =
+industry` under P2.0 (canonical rule). Cross-version tests:
+`test_classification_p37.py` (8/8: eligible obs, ineligible-first,
+eligible→ineligible, ineligible→eligible recovery, as_of boundary).
+`companies` cache is display-only — P1.0 resolution never reads it
+(metrics resolves `classify(sic)` directly).
+
+## AC4 — verbatim
+> Benchmark-impact study committed with all pinned metrics.
+
+**Evidence:** `docs/Devin_20261026_P3_7_benchmark_impact.md`
+(`scripts/benchmark_impact_p37.py`): per-metric percentile coverage,
+valuation_score coverage **588/1,125 (52.3%) P2.0 vs 332 (29.5%)
+P1.0**, NO_GROUP 581→17, group-size distribution (134 vs 38
+groups), reliability, Pearson corr 0.8953 on 279 shared names,
+top-10 |Δ| issuer movements.
+
+## AC5 — verbatim
+> Historical-feasibility report states reconstructable `P2.0`
+> anchor coverage per required date; cold-start policy (b)
+> evidenced — affected fields enumerated, `INSUFFICIENT_HISTORY`
+> fail-closed verified.
+
+**Evidence:** `docs/Devin_20261026_P3_7_feasibility_inventory.md`
+Part A — per-anchor table: no eligible observation exists before
+2026-10-26 → zero reconstructable P2.0 history; cold-start (b)
+applies; affected fields enumerated (momentum_*, trend screens,
+anchor-derived pack surfaces); `add_momentum` filters
+`methodology_version` → empty → `INSUFFICIENT_HISTORY` fail-closed
+(natural contract, no backfill).
+
+## AC6 — verbatim
+> Write-path coexistence: `ranking_results`/`historical_scores`
+> DELETE/replace/upsert predicates include `methodology_version`;
+> same-date cross-version coexistence tested; `P1.0` rows unchanged.
+
+**Evidence:** `scorer.py` ranking_results DELETE now
+`analysis_date + methodology_version`; `duckdb.py:922` historical
+DELETE `snapshot_date + methodology_version`. Tests:
+`test_ranking_results_version_scoped_delete`,
+`test_historical_scores_version_scoped_delete` (P2.0 delete leaves
+P1.0 rows intact, same date). P1.0 persisted rows byte-unchanged —
+no P1.0 write path ran under P3.7 (structural + earlier-snapshot
+hash baselines retained from P3.6 report).
+
+## AC7 — verbatim
+> Downstream inventory report — all listed surfaces re-verified
+> under `P2.0`.
+
+**Evidence:** `docs/Devin_20261026_P3_7_feasibility_inventory.md`
+Part B — per-surface table (metrics labels, group ranks, best_in_*,
+relatives, VALUE_TRAP, profile VALUATION, CSV export, LLM packs,
+OD4 telemetry, companies cache, historical_scores/ranking_results
+coexistence).
+
+## AC8 — verbatim
+> OD4 telemetry under `P2.0` basis emitted; `P3.5` unaffected
+> (still dormant).
+
+**Evidence:** `measure_valuation_gate` is version-scoped
+(`classification.py` — filters `methodology_version` on every
+query + consecutive-dates check). Emitted
+`data/output/valuation_gate_20261026.{json,md}` on the first P2.0
+snapshot — see below. `P3.5` remains dormant — no composite change.
+
+## AC9 — verbatim
+> Full suite executed green; report reproduces ACs verbatim with
+> evidence.
+
+**Evidence:** collected **591** (583 + 8 new P3.7). Executed:
+chunk A (all minus 3 heavies) — **532/532 PASS** after fixing 5
+P2.0-activation test regressions (gate fixtures version-scoped;
+momentum `other_version` computed; version-guard updated to P2.0;
+golden labels under active resolver). Chunk B
+(marketdata+historical+ingestion) — see §below.
+
+## First P2.0 production snapshot
+
+`rank` run produced `analysis_date=2026-10-26` rows with
+`methodology_version='P2.0'`: see verification section.

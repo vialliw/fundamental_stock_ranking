@@ -553,7 +553,8 @@ def p2_labels(db, tickers: list[str], as_of) -> pd.Series:
     as_of = str(as_of)[:10]
     obs = db.query_df(
         "SELECT ticker, sector, industry, eligible, observed_at "
-        "FROM classification_observations WHERE observed_at <= ? "
+        "FROM classification_observations "
+        "WHERE CAST(observed_at AS DATE) <= CAST(? AS DATE) "
         "QUALIFY row_number() OVER (PARTITION BY ticker ORDER BY "
         "observed_at DESC) = 1", [as_of])
     m = obs.set_index("ticker").to_dict("index")

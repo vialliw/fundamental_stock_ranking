@@ -484,7 +484,9 @@ class TestNoMethodologyChange:
         pd.testing.assert_frame_equal(df, snapshot)
 
     def test_methodology_version_unchanged(self, ranking_cfg):
-        assert ranking_cfg.methodology_version == "P1.0"
+        # P3.7: deliberate activation to P2.0 (approved methodology
+        # migration — consolidated classification adoption).
+        assert ranking_cfg.methodology_version == "P2.0"
 
 
 # ---------------------------------------------------------------------------
