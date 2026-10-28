@@ -705,13 +705,16 @@ def _cmd_reclassify(args: argparse.Namespace) -> int:
         obs = obs[obs["eligible"] == True][  # noqa: E712
             ["ticker", "sector", "industry"]]
         db._con.register("canon_df", obs)
-        n = db._con.execute(
+        db._con.execute(
             "UPDATE companies c SET sector = o.sector, "
             "industry = o.industry, peer_group = o.industry "
-            "FROM canon_df o WHERE c.ticker = o.ticker").rowcount
+            "FROM canon_df o WHERE c.ticker = o.ticker")
+        n = db._con.execute(
+            "SELECT COUNT(*) FROM companies c JOIN canon_df o "
+            "ON c.ticker = o.ticker").fetchone()[0]
         db._con.unregister("canon_df")
         db.close()
-        print(f"reclassify(p2): {n} companies updated to canonical labels")
+        print(f"reclassify(p2): {n} companies carry canonical labels")
     else:
         changed = reclassify(db)
         db.close()
