@@ -30,6 +30,13 @@ def load_app_config(path: Path | None = None) -> AppConfig:
         path = Path(os.environ.get("STOCK_FUNDAMENTAL_CONFIG", DEFAULT_CONFIG_DIR / "config.yaml"))
     data = _load_yaml(path)
     app = AppConfig.model_validate(data)
+    # the database path must resolve against the repo root, not the
+    # caller's cwd — a relative path opened from another directory
+    # silently creates a fresh empty DB (observed: `prices` run from
+    # src/ produced a stray src/data/fundamentals.duckdb with 0 rows)
+    dbp = Path(app.storage.database)
+    if not dbp.is_absolute():
+        object.__setattr__(app.storage, "database", DEFAULT_CONFIG_DIR.parent / dbp)
     if app.valuation is not None:
         # the issuer map must exist, parse, and pass integrity checks at
         # config load (R4); relative paths resolve against the repo root
