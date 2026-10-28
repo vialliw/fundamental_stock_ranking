@@ -1,72 +1,130 @@
-# Stock Fundamental — SEC XBRL Fundamental Ranking Pipeline
+# Stock Fundamental — Company Quality Ranking Pipeline
 
-A Python CLI pipeline that ingests authoritative, point-in-time SEC XBRL data for a configurable universe of US equities, derives multi-year and TTM financial metrics, and produces a cross-sectional quality ranking. Outputs include CSV/Parquet/JSON rankings and capped, per-sector JSON packs ready for LLM interpretation.
+## Introduction
+
+**What this project does:** it ranks U.S. listed companies by the quality
+of their financial fundamentals — how fast they grow, how profitable they
+are, how much cash they generate, how healthy their balance sheet is, and
+whether they treat shareholders well.
+
+**Where the data comes from:** the official filings that companies submit
+to the U.S. Securities and Exchange Commission (SEC). The SEC publishes
+every company's financial statements in a structured, machine-readable
+format called eXtensible Business Reporting Language (XBRL). This project
+downloads those filings directly from `data.sec.gov` — not from paid data
+vendors — so every number is authoritative and traceable to a filed
+document.
+
+**How it works, in plain terms:**
+
+1. **Collect** — download each company's filing history from the SEC.
+2. **Translate** — convert the raw filing data into clean financial
+   metrics (revenue, profit margins, free cash flow, debt ratios, and so
+   on), covering multiple years plus a trailing-twelve-month view.
+3. **Score** — compare every company against all the others on each
+   metric, then combine the metric scores into one composite quality
+   score using fixed, reviewed weights.
+4. **Classify** — assign each company a sector, industry, and peer group
+   using a consolidated Finviz + Yahoo Finance classification feed, so
+   companies are also compared against their real peers.
+5. **Explain and export** — write the ranking to files (spreadsheet and
+   data formats), run saved stock screens, produce per-company profiles,
+   and build compact summary packs that a large language model (LLM)
+   can interpret.
+
+**The rule that makes it trustworthy:** *point-in-time correctness*.
+Every ranking is produced "as of" a specific date and uses only
+information that was publicly filed on or before that date. Rankings
+from the past are never silently rewritten, and two generations of the
+methodology (`P1.0` and `P2.0`, described below) coexist in the database
+without overwriting each other.
 
 ## Delivery status
 
 ### Phase 1 — delivered (2026-10-27)
 
-Production ranking under **methodology `P2.0`** — canonical consolidated
-classification (Finviz + Yahoo, served by the `company_metadata` Flight
-table) replaces SIC labels for sector / industry / peer_group:
+The pipeline now runs under **methodology version `P2.0`**: sector,
+industry, and peer-group labels come from the consolidated
+Finviz + Yahoo Finance feed (the `company_metadata` table on a local
+Apache Arrow Flight data server) instead of the older Standard Industrial
+Classification (SIC) code mappings:
 
-- First P2.0 snapshot `2026-10-27`: 1,125 ranked rows, canonical labels
-  on 98.5% of the universe, full per-dimension provider provenance
-  (raw Finviz / raw Yahoo / winner) stored in
-  `classification_observations`.
-- Valuation score coverage **52.3%** (588/1,125) vs 29.5% under P1.0
-  SIC peer groups; NO_GROUP share 1.5% (was 51.6%).
-- P1.0 snapshots remain immutable and coexist: same-date cross-version
-  rows are preserved by version-scoped write paths on
-  `ranking_results`, `historical_scores`, and the valuation
-  invalidation consumer.
-- Cold-start by design: momentum/trend fields are
-  `INSUFFICIENT_HISTORY` until P2.0 history accretes (no backfill of
-  today's labels into pre-observation dates — point-in-time rule).
-- OD4 telemetry under P2.0: coverage 52.3%, 5/11 qualifying sectors
-  below the 50% floor — **not yet activated** (needs two consecutive
-  qualifying snapshots).
-- Daily cadence: `prices` refresh → `classification-reconcile` → `rank`
-  → `export` / `stock-profile` / `valuation-gate`.
+- First `P2.0` snapshot `2026-10-27`: 1,125 companies ranked, canonical
+  labels on 98.5% of the universe, and every label carries its full
+  provenance trail (which provider supplied it and who won on
+  disagreements).
+- Valuation score coverage rose to **52.3%** (588 of 1,125 companies)
+  versus 29.5% under `P1.0` peer groups; companies without a peer group
+  dropped to 1.5% (was 51.6%).
+- `P1.0` snapshots remain untouched and coexist in the same tables — new
+  `P2.0` rows are added alongside them, never replacing them.
+- Trend/momentum fields intentionally report `INSUFFICIENT_HISTORY` for
+  now: by design we do not backfill today's labels into dates before the
+  new feed existed, so history rebuilds as new snapshots accumulate.
+- The valuation activation gate (called "OD4" in project docs — a set of
+  objective pass/fail conditions) is **not yet passed**: coverage is
+  52.3% (needs 70%) and 5 of 11 sectors are below their coverage floor.
+- Daily routine: `prices` → `classification-reconcile` → `reclassify` →
+  `rank` → `export` / `stock-profile` / `valuation-gate`.
 
 ### Phase 2 — open items
 
-- **OD4 activation / P3.0 composite**: valuation enters
-  `composite_score` (0.90 core + 0.10 valuation) only after two
-  consecutive P2.0 snapshots pass ≥70% coverage, ≤20% NO_GROUP, ≥50%
-  per qualifying sector. Currently blocked on coverage (52.3%) and 5
-  weak sector buckets (Consumer Defensive, Real Estate, Basic
-  Materials, Communication Services, Utilities).
-- **Coverage push toward 70%**: remaining `UNAVAILABLE` names are thin
-  industry groups + missing metric data; requires more fundamental-data
-  coverage over ingestion cycles.
-- **Momentum baseline rebuild**: resolves automatically as consecutive
-  P2.0 snapshots accumulate (~4 quarters for full 1y momentum).
-- **P3.5 methodology integration**: spec v3 approved, dormant until the
-  OD4 gate passes (see `docs/tasks/`).
+- **Valuation inside the composite score** (planned weight: 10%): only
+  after two consecutive `P2.0` snapshots meet the activation gate —
+  at least 70% of companies scored, at most 20% without a peer group,
+  and at least 50% coverage inside every large sector. Currently held
+  back by overall coverage (52.3%) and five thin sectors: Consumer
+  Defensive, Real Estate, Basic Materials, Communication Services, and
+  Utilities.
+- **Coverage push toward 70%**: the remaining unscored companies are
+  mostly thin industry groups and names missing metric data — this
+  improves as more fundamental data accumulates.
+- **Momentum baseline rebuild**: resolves automatically once enough
+  consecutive `P2.0` snapshots exist (about four quarters of data).
+- **P3.5 methodology integration**: design approved, dormant until the
+  activation gate passes (see `docs/tasks/`).
 
 ## Features
 
-- **Authoritative source** — pulls `submissions` and `companyfacts` JSON directly from `data.sec.gov`.
-- **Point-in-time** — every ranking is produced as of a specific `analysis_date`; only facts available on or before that date are used.
-- **XBRL concept mapping with fallback** — `config/xbrl_mapping.yaml` maps standard labels to XBRL concepts; a keyword-based `ConceptMatcher` falls back when issuers use non-standard labels.
-- **Multi-year annual metrics** — revenue, margins, ROE/ROA/ROIC, cash flow, balance sheet, and dilution across up to 5+ years.
-- **TTM / quarterly metrics** — when the latest 10-K is more than 6 months stale, the pipeline derives trailing-twelve-month values from `Q1`, `Q2 YTD`, `Q3 YTD`, and `FY` facts.
-- **Multi-year stability factors** — coefficient-of-variation based consistency scores for revenue growth, operating margin, and free cash flow margin.
-- **Canonical sector/industry/peer-group labels** — under `P2.0`, classification resolves from the consolidated Finviz+Yahoo `company_metadata` feed (peer_group = industry); SIC labels remain for `P1.0` reruns and audit only.
-- **LLM interpretation packs** — capped at `max_companies` (default 25), produces an overall pack plus one pack per sector, each with prompts, metadata, and per-company strengths/weaknesses.
-- **Bulk SEC foundation** — `ingest-bulk` downloads and extracts the SEC quarterly Financial Statement Data Sets (DERA).
-- **Offline unit tests** — sanitized real AAPL `submissions` and `companyfacts` fixtures plus DuckDB fixtures for fast, network-free tests.
-- **DuckDB persistence** — normalized facts, metrics, and rankings are versioned in DuckDB; raw SEC JSON is cached immutably.
+- **Authoritative source** — filings come straight from the SEC website;
+  no third-party data vendor in between.
+- **Point-in-time discipline** — a ranking for a date uses only facts
+  filed on or before that date.
+- **Concept mapping with fallback** — companies don't all use the same
+  XBRL field names; the mapping table plus a keyword matcher translates
+  each company's own labels into standard metrics.
+- **Multi-year annual metrics** — revenue, margins, returns (return on
+  equity, return on assets, return on invested capital), cash flow,
+  balance sheet, and share dilution across 5+ years.
+- **Trailing-twelve-month (TTM) metrics** — when a company's latest
+  annual report is more than six months old, recent quarterly figures
+  are combined into a TTM value so the data stays current.
+- **Stability factors** — consistency scores built from how steady
+  revenue growth, operating margin, and free-cash-flow margin have been
+  over the years.
+- **Canonical sector/industry/peer-group labels** — under `P2.0`,
+  labels come from the consolidated Finviz + Yahoo feed (peer group
+  equals industry); the old SIC labels remain for `P1.0` reruns and
+  audits only.
+- **Interpretation packs** — a capped list of top companies overall and
+  per sector, each with prompts, metadata, and per-company strengths and
+  weaknesses, ready for a large language model to summarize.
+- **Bulk download foundation** — can fetch the SEC's quarterly bulk
+  financial-statement datasets.
+- **Offline unit tests** — sanitized real Apple Inc. (ticker `AAPL`)
+  fixtures allow fast tests without network access.
+- **Local database** — all facts, metrics, and rankings are stored
+  versioned in a DuckDB file (a fast embedded analytics database); raw
+  SEC files are cached permanently.
 
 ## Quick start
 
-1. Activate the project virtual environment:
+1. Activate the project's Python environment:
    ```powershell
    C:\Users\user\.devin\venvs\fundamental_stock_ranking\Scripts\Activate.ps1
    ```
 
-2. Install in editable mode with dev dependencies:
+2. Install the project in editable mode with developer dependencies:
    ```powershell
    python -m pip install -e ".[dev]"
    ```
@@ -82,12 +140,12 @@ table) replaces SIC labels for sector / industry / peer_group:
    ```
    or open the file directly:
    ```powershell
-   Get-Content C:\Intel\parquet\Fundamental_stock_ranking\output\ranking_2026-08-22.csv
+   Get-Content C:\Intel\parquet\Fundamental_stock_ranking\output\ranking_2026-10-27.csv
    ```
 
 ## Installation & setup
 
-The project is configured as a Python package with `pyproject.toml`.
+The project is a standard Python package (`pyproject.toml`):
 
 ```powershell
 python -m venv venv
@@ -95,187 +153,211 @@ python -m venv venv
 python -m pip install -e ".[dev]"
 ```
 
-### SEC User-Agent
+### SEC identification
 
-The SEC requires a responsible `User-Agent` for all API calls. Update `config/config.yaml`:
+The SEC asks automated tools to identify themselves with a contact
+`User-Agent` on every request. Set it in `config/config.yaml`:
 
 ```yaml
 sec:
   user_agent: "StockFundamentalAnalyzer your-email@example.com"
 ```
 
-A rate limiter is built into the client to respect `requests_per_second`, `max_retries`, and `backoff_seconds`.
+A built-in rate limiter respects the configured requests-per-second,
+retry, and backoff settings.
 
 ## Configuration
 
-All YAML files are validated against Pydantic models on load.
+All configuration lives in YAML files (YAML = a human-readable
+settings format) and is validated on load.
 
 | File | Purpose |
 |------|---------|
-| `config/config.yaml` | SEC settings, storage paths, analysis parameters, LLM-pack settings |
-| `config/universe.yaml` | Ticker universe and universe display name |
-| `config/ranking.yaml` | Factor groups, weights, winsorization, missing-factor policy |
-| `config/xbrl_mapping.yaml` | Metric name → preferred XBRL concepts + keyword fallbacks |
-| `config/sic_sectors.yaml` | 4-digit SIC code → sector and industry labels |
-| `config/llm_prompt.txt` | Overall and per-sector prompt templates for LLM packs |
+| `config/config.yaml` | SEC settings, storage paths, analysis parameters, pack settings |
+| `config/universe.yaml` | Which tickers make up the universe |
+| `config/ranking.yaml` | Score groups, weights, outlier-clipping, missing-data policy, active methodology version |
+| `config/xbrl_mapping.yaml` | Standard metric name → which XBRL fields to read, plus keyword fallbacks |
+| `config/sic_sectors.yaml` | SIC code → sector and industry labels (legacy `P1.0` taxonomy) |
+| `config/canonical_taxonomy.yaml` | Allowed sector/industry vocabulary + aliases (`P2.0`) |
+| `config/llm_prompt.txt` | Prompt templates for the interpretation packs |
 
 ### Ranking configuration
 
-`config/ranking.yaml` defines six groups with weights and factors:
+`config/ranking.yaml` defines six scoring groups with weights and factors:
 
-- **Growth** (25%): `revenue_growth`, `revenue_cagr`, `eps_growth`, `fcf_growth`
-- **Profitability** (30%): `gross_margin`, `operating_margin`, `net_margin`, `roe`, `roa`, `roic`
-- **Cash generation** (20%): `fcf_margin`, `ocf_to_net_income`, `fcf_growth`
-- **Balance sheet** (15%): `current_ratio`, `debt_to_equity`, `net_debt_to_ebitda`, `net_debt`
-- **Shareholder quality** (5%): `share_dilution`
-- **Stability** (5%): `revenue_growth_consistency`, `operating_margin_stability`, `fcf_consistency`
+- **Growth** (25%): revenue growth, revenue compound annual growth rate, earnings-per-share growth, free-cash-flow growth
+- **Profitability** (30%): gross margin, operating margin, net margin, return on equity, return on assets, return on invested capital
+- **Cash generation** (20%): free-cash-flow margin, operating cash flow relative to net income, free-cash-flow growth
+- **Balance sheet** (15%): current ratio, debt to equity, net debt to EBITDA (earnings before interest, taxes, depreciation, and amortization), net debt
+- **Shareholder quality** (5%): share dilution (how much new stock is issued)
+- **Stability** (5%): consistency of revenue growth, operating margin, and free cash flow
 
-Missing values are scored as **neutral** (50th percentile) by default. Inverse factors (`share_dilution`, `debt_to_equity`, `net_debt_to_ebitda`, `net_debt`) are inverted so lower raw values score higher.
+Missing values score **neutral** (50th percentile) by default. Factors
+where lower is better (dilution, debt ratios) are inverted so smaller
+raw values still score higher.
 
-## CLI commands
+## Commands
 
 ```powershell
 python -m stock_fundamental.cli <command> [options]
 ```
 
-| Command | Purpose | Example |
+| Command | What it does | Example |
 |---------|---------|---------|
-| `validate-config` | Validate all YAML configs | `python -m stock_fundamental.cli validate-config` |
-| `universe` | Print configured universe | `python -m stock_fundamental.cli universe` |
-| `ingest` | Ingest SEC data for one or all tickers | `python -m stock_fundamental.cli ingest` |
-| `ingest --ticker AAPL` | Ingest a single ticker | `python -m stock_fundamental.cli ingest --ticker AAPL` |
-| `ingest-bulk` | Download a SEC quarterly bulk ZIP | `python -m stock_fundamental.cli ingest-bulk --year 2024 --quarter 3` |
-| `normalize` | Normalize raw facts and store in DuckDB | `python -m stock_fundamental.cli normalize` |
-| `metrics` | Calculate fundamental metrics | `python -m stock_fundamental.cli metrics` |
-| `rank` | Run the ranking for today or a historical date | `python -m stock_fundamental.cli rank --date 2025-06-30` |
-| `export` | Export the latest or a historical ranking | `python -m stock_fundamental.cli export --date 2025-06-30` |
-| `screen` | Apply configured screens to a stored snapshot (P2.2) | `python -m stock_fundamental.cli screen --date 2026-10-27` |
-| `stock-profile` | Per-ticker profile from a stored snapshot (P2.3) | `python -m stock_fundamental.cli stock-profile --ticker AAPL` |
-| `historical` | Reconstruct historical composite scores (P1.1) | `python -m stock_fundamental.cli historical` |
-| `prices` | Fetch market prices + reconstruct canonical closes (P3.1) | `python -m stock_fundamental.cli prices` |
-| `classification-reconcile` | Provenanced classification import (P3.7) | `python -m stock_fundamental.cli classification-reconcile` |
-| `reclassify` | Refresh `companies` labels to the active taxonomy (P3.6) | `python -m stock_fundamental.cli reclassify` |
-| `valuation-gate` | OD4 activation telemetry — measure-only (P3.6) | `python -m stock_fundamental.cli valuation-gate` |
-| `pipeline` | Run the full workflow end-to-end | `python -m stock_fundamental.cli pipeline` |
+| `validate-config` | Check all YAML config files | `python -m stock_fundamental.cli validate-config` |
+| `universe` | Print the configured ticker universe | `python -m stock_fundamental.cli universe` |
+| `ingest` | Download SEC data for the universe | `python -m stock_fundamental.cli ingest` |
+| `ingest --ticker AAPL` | Download SEC data for one ticker | `python -m stock_fundamental.cli ingest --ticker AAPL` |
+| `ingest-bulk` | Download a SEC quarterly bulk data archive | `python -m stock_fundamental.cli ingest-bulk --year 2024 --quarter 3` |
+| `normalize` | Convert raw filings into standard metrics | `python -m stock_fundamental.cli normalize` |
+| `metrics` | Calculate per-company financial metrics | `python -m stock_fundamental.cli metrics` |
+| `rank` | Produce a ranking for a date | `python -m stock_fundamental.cli rank --date 2025-06-30` |
+| `export` | Write a ranking to CSV/Parquet/JSON files | `python -m stock_fundamental.cli export --date 2025-06-30` |
+| `screen` | Run saved stock screens on a snapshot | `python -m stock_fundamental.cli screen --date 2026-10-27` |
+| `stock-profile` | Full per-ticker profile from a snapshot | `python -m stock_fundamental.cli stock-profile --ticker AAPL` |
+| `historical` | Rebuild past composite scores | `python -m stock_fundamental.cli historical` |
+| `prices` | Fetch market prices and reconstruct official closes | `python -m stock_fundamental.cli prices` |
+| `classification-reconcile` | Import classification with full provenance | `python -m stock_fundamental.cli classification-reconcile` |
+| `reclassify` | Refresh the company label cache | `python -m stock_fundamental.cli reclassify` |
+| `valuation-gate` | Measure activation-gate conditions (read-only) | `python -m stock_fundamental.cli valuation-gate` |
+| `pipeline` | Run the whole workflow end-to-end | `python -m stock_fundamental.cli pipeline` |
 
-The `pipeline` command is equivalent to:
-`validate-config` → `ingest` (all universe tickers) → `normalize` → `metrics` → `rank` → `export`.
+`pipeline` is equivalent to:
+`validate-config` → `ingest` → `normalize` → `metrics` → `rank` → `export`.
 
-## Usage — daily production cadence
+## Usage — daily production routine
 
-The current `P2.0` methodology requires fresh market prices and a
-current consolidated-classification snapshot before each ranking run.
-The daily sequence is:
+The `P2.0` methodology needs fresh market prices and a current
+classification snapshot before each ranking run:
 
 ```powershell
-# 1. refresh market prices (fundamental valuation needs a recent close)
+# 1. refresh market prices (valuation needs a recent close)
 python -m stock_fundamental.cli prices
 
-# 2. reconcile classification provenance (Finviz CSV + fresh yf.info +
-#    canonical company_metadata; writes classification_observations)
+# 2. reconcile classification provenance (raw Finviz file + fresh Yahoo
+#    Finance lookup + consolidated feed → classification_observations)
 python -m stock_fundamental.cli classification-reconcile
 
-# 3. refresh the companies label cache (canonical labels under P2.0)
+# 3. refresh the company label cache
 python -m stock_fundamental.cli reclassify
 
-# 4. produce the ranking snapshot (version-scoped write — P1.0 history
-#    is never touched)
+# 4. produce the ranking snapshot (adds a P2.0 row per ticker; history
+#    is never overwritten)
 python -m stock_fundamental.cli rank
 
-# 5. outputs + analysis
+# 5. outputs and analysis
 python -m stock_fundamental.cli export
 python -m stock_fundamental.cli screen --date <date>
 python -m stock_fundamental.cli stock-profile --ticker <TICKER>
-python -m stock_fundamental.cli valuation-gate   # OD4 telemetry
+python -m stock_fundamental.cli valuation-gate   # activation-gate report
 ```
 
-`classification-reconcile` needs the raw Finviz CSV
+`classification-reconcile` needs the raw Finviz export
 (`C:\Intel\parquet\finviz_sector_industry_*.csv`) and reaches the
-`company_metadata` Flight server at `grpc://localhost:8815` for
-canonical values. `rank` fails closed on stale prices — if valuation
-metrics are empty, re-run `prices` first.
+`company_metadata` Flight server at `grpc://localhost:8815`. `rank`
+stops safely when prices are stale — if valuation metrics come back
+empty, re-run `prices` first.
 
 ## Data flow
 
 ```text
-config/              ← YAML configuration
+config/              ← YAML configuration files
 src/stock_fundamental/
-  sec/client.py      → HTTP client for data.sec.gov
+  sec/client.py      → HTTP client for data.sec.gov (HTTP = web protocol)
   sec/mappings.py    → ticker → CIK, name, SIC, sector, industry
   ingestion/pipeline.py      → orchestrates ingest → normalize → metrics → rank → export
-  ingestion/bulk.py          → bulk-SEC quarterly ZIP download/extraction
-  fundamentals/normalize.py  → flatten and map XBRL facts to metric names
-  fundamentals/periods.py    → period classification and TTM derivation
-  fundamentals/metrics.py    → calculate per-ticker, point-in-time metrics
-  fundamentals/sector.py     → SIC → sector / industry classifier
-  ranking/scorer.py          → percentile, weighting, composite scoring
-  reporting/export.py        → CSV/Parquet/JSON ranking exports
-  reporting/llm_pack.py      → capped, per-sector LLM packs
+  ingestion/bulk.py          → SEC quarterly bulk archive download/extraction
+  fundamentals/normalize.py  → flatten filings and map them to metric names
+  fundamentals/periods.py    → fiscal-period classification + TTM derivation
+  fundamentals/metrics.py    → per-company, point-in-time metrics
+  fundamentals/classification.py → consolidated (P2.0) + SIC (P1.0) resolvers
+  ranking/scorer.py          → percentile ranks, weights, composite score
+  valuation/                 → price/cash/debt valuation + cheap-vs-peers scores
+  reporting/export.py        → CSV / Parquet / JSON ranking exports
+  reporting/llm_pack.py      → capped, per-sector interpretation packs
   storage/duckdb.py          → DuckDB schema and persistence
-  cli.py                     → argparse CLI
-tests/               → pytest unit tests + AAPL fixtures
+  cli.py                     → command-line interface
+tests/               → unit tests + Apple (AAPL) fixtures
 ```
 
 ### Storage layout
 
-Runtime data is kept outside the source tree under `C:\Intel\parquet\Fundamental_stock_ranking`:
+Runtime data is kept outside the source tree under
+`C:\Intel\parquet\Fundamental_stock_ranking` (the database itself lives
+in `data/fundamentals.duckdb` inside the repo):
 
-- `raw/sec/submissions/` — CIK `submissions` JSON
-- `raw/sec/companyfacts/` — CIK `companyfacts` JSON
-- `raw/sec/bulk/` — SEC bulk quarterly ZIPs and extracted TSVs
-- `normalized/` — Parquet of normalized facts
-- `fundamentals.duckdb` — analytical DuckDB database with tables:
-  - `companies` — CIK, ticker, name, SIC, sector, industry
-  - `raw_facts` — flattened every XBRL fact
-  - `normalized_facts` — mapped to `metric_name` with `fy`, `fp`, `form`, `start_date`, `end_date`, `filed`
-  - `fundamental_metrics` — one row per `cik/analysis_date` with all metrics and `available_date`
-  - `ranking_results` — one row per ticker per `analysis_date`
-- `output/` — `ranking_YYYY-MM-DD.{csv,parquet,json}`, `llm_pack_YYYY-MM-DD_*.json`
+- `raw/sec/submissions/` — each company's filing index (a JSON document)
+- `raw/sec/companyfacts/` — each company's reported facts (JSON)
+- `raw/sec/bulk/` — SEC quarterly bulk archives and extracted files
+- `normalized/` — normalized facts as Parquet files (a compact columnar
+  data format)
+- `fundamentals.duckdb` — the analytics database, with tables:
+  - `companies` — identity and current labels per company
+  - `raw_facts` — every reported fact, flattened
+  - `normalized_facts` — facts mapped to standard metric names with
+    fiscal period and filing dates
+  - `fundamental_metrics` — one row per company per analysis date
+  - `ranking_results` — one row per ticker per ranking snapshot,
+    tagged by methodology version
+  - `classification_observations` — append-only classification
+    observations with raw-provider provenance
+- `output/` — `ranking_YYYY-MM-DD.{csv,parquet,json}` and
+  interpretation packs
 
-## Ranking methodology
+## How the ranking score is built
 
-1. **Winsorization** — each factor is clipped at the 5th/95th percentiles before scoring.
-2. **Cross-sectional percentile** — every factor is converted to a 0–100 score across the universe.
-3. **Inverse factors** — factors where lower is better are inverted.
-4. **Missing-factor policy** — missing values receive a neutral 50 score.
-5. **Group scoring** — each group is the weighted mean of its factor percentiles.
-6. **Composite** — weighted sum of groups.
-7. **Data quality** — percentage of ranking factors that are non-missing, penalized when fewer than `min_historical_years` of annual data are available.
-8. **Ranking** — sort by composite score, ties broken by data quality.
+1. **Outlier clipping (winsorization)** — extreme values are trimmed at
+   the 5th/95th percentiles so one outlier can't dominate.
+2. **Percentile scoring** — every metric is converted into a 0–100
+   score by comparing it against all other companies.
+3. **Inversion** — metrics where lower is better are flipped.
+4. **Missing-data policy** — missing metrics get a neutral 50.
+5. **Group scores** — each group's score is the weighted mean of its
+   metric percentiles.
+6. **Composite score** — the weighted sum of the six groups.
+7. **Data quality** — the share of metrics actually available; too
+   little history penalizes the score.
+8. **Ranking** — companies are sorted by composite score; ties break
+   on data quality.
 
-## TTM (trailing twelve months)
+## Trailing twelve months (TTM)
 
 `src/stock_fundamental/fundamentals/periods.py` implements:
 
-- `classify_period(...)` — classifies a fact as `annual`, `quarterly`, `ytd_q2`, `ytd_q3`, or `instant`.
-- `derive_quarter(...)` — derives a single quarter from YTD and prior-YTD values.
-- `build_ttm(...)` — builds a TTM value from the last four valid fiscal quarters.
+- `classify_period(...)` — labels a reported figure as annual,
+  quarterly, year-to-date, or a point-in-time balance.
+- `derive_quarter(...)` — recovers a single quarter from year-to-date
+  and prior year-to-date figures.
+- `build_ttm(...)` — combines the last four valid fiscal quarters into
+  a trailing-twelve-month value.
 
-`MetricsEngine` uses TTM for `revenue`, `operating_income`, `net_income`, `operating_cash_flow`, and `capital_expenditure` when the latest annual 10-K for a ticker was filed more than 6 months before the `analysis_date`. TTM `revenue_growth` is computed against the prior-year TTM.
+The metrics engine uses TTM for revenue, operating income, net income,
+operating cash flow, and capital expenditure when a company's latest
+annual report (Form 10-K) is more than six months old relative to the
+analysis date.
 
 ## Sector and industry labels
 
-SIC codes from `submissions` are mapped to sector/industry via `config/sic_sectors.yaml`. The labels are stored in the `companies` and `ranking_results` tables and used for:
+Under `P2.0`, each company's sector, industry, and peer group come from
+the consolidated Finviz + Yahoo feed (peer group equals industry). The
+labels are stored in `companies` and `ranking_results` and are used for
+exports, per-sector packs, peer-relative valuation, and screens. The
+older SIC-based labels remain available for `P1.0` reruns and audits.
 
-- Ranking CSV/JSON exports
-- Per-sector LLM packs
+Scoring itself is cross-sectional across the whole universe; sectors
+are not used to rescale the composite score.
 
-Within-sector ranking is **not** applied; scoring is cross-sectional across the whole universe.
+## Interpretation packs
 
-## LLM packs
+Each run writes:
 
-For every run, the pipeline writes:
+- `output/llm_pack_YYYY-MM-DD_all.json` — top companies overall
+- `output/llm_pack_YYYY-MM-DD_<sector>.json` — top companies per sector
 
-- `output/llm_pack_YYYY-MM-DD_all.json` — top `max_companies` overall
-- `output/llm_pack_YYYY-MM-DD_<sector>.json` — top `max_companies` within each sector
-
-Each pack contains:
-
-- `system_prompt` and `user_prompt`
-- `metadata` (date, sector, universe, ranking weights, max companies)
-- `companies` array with rank, scores, latest filing date, and `strengths`/`weaknesses` (top/bottom 3 group scores)
-
-Prompt templates are read from `config/llm_prompt.txt`.
+Each pack contains a system prompt, a user prompt, run metadata (date,
+sector, universe, weights, cap), and a company list with rank, scores,
+latest filing date, and the top/bottom three group scores as strengths
+and weaknesses. Templates live in `config/llm_prompt.txt`.
 
 ## Testing
 
@@ -285,39 +367,70 @@ Run the offline unit tests:
 python -m pytest tests/unit -v
 ```
 
-The suite includes:
-
-- Configuration validation
-- Raw-store roundtrip
-- SEC filings parsing
-- Fact normalization against real AAPL fixtures
-- Metric calculation against real AAPL fixtures
-- TTM period classification and derivation
-- Bulk-SEC download/extraction with a mocked client
-- Ranking scoring with missing factors
+The suite covers configuration validation, the raw-store roundtrip,
+filing parsing, normalization and metric calculation against real Apple
+fixtures, TTM derivation, bulk-archive handling, ranking with missing
+factors, and the classification/version-coexistence contracts.
 
 Sanitized fixtures live in `tests/fixtures/`:
-
-- `aapl_submissions.json`
-- `aapl_companyfacts.json`
+`aapl_submissions.json`, `aapl_companyfacts.json`.
 
 ## Development workflow
 
 1. Edit config, source, or tests.
-2. Run `python -m stock_fundamental.cli validate-config`.
-3. Run `python -m pytest tests/unit -v`.
-4. Run `python -m stock_fundamental.cli pipeline`.
-5. Commit locally.
+2. `python -m stock_fundamental.cli validate-config`
+3. `python -m pytest tests/unit -v`
+4. `python -m stock_fundamental.cli pipeline`
+5. Commit.
 
 ## Limitations and caveats
 
-- **SIC sector labels are coarse** — they are based on the 4-digit SIC code and may not match current GICS or company descriptions.
-- **XBRL mapping is best-effort** — many non-tech companies report under different concept names. The `ConceptMatcher` fallback handles common alternatives but is not exhaustive.
-- **TTM is derived from fiscal quarters** — it requires `Q1`, `Q2 YTD`, `Q3 YTD`, and `FY` facts. Companies with incomplete or non-standard fiscal calendars may fall back to the latest annual value.
-- **Gross profit** is missing for some companies (e.g., banks) because they do not report a separate gross profit line.
-- **Bulk-SEC** is a foundation only — the TSVs are downloaded and extracted, but not yet loaded into the pipeline.
-- **Point-in-time** is enforced by `filed` dates, not event dates. The `analysis_date` should be interpreted as "after market close on this date".
+- **Classification depends on the feed** — companies absent from the
+  consolidated Finviz + Yahoo feed keep `Unknown` labels rather than
+  being guessed.
+- **XBRL mapping is best-effort** — companies report under different
+  field names; the keyword fallback covers common cases but not all.
+- **TTM needs quarterly data** — companies with incomplete or unusual
+  fiscal calendars fall back to the latest annual value.
+- **Gross profit** is missing for some companies (e.g., banks) because
+  they don't report a separate gross-profit line.
+- **Bulk-SEC** downloads are a foundation; the extracted tables are not
+  yet loaded into the pipeline.
+- **Point-in-time** is enforced by *filed* dates, not event dates — an
+  analysis date means "after market close on that date".
+
+## Abbreviations
+
+| Term | Full name |
+|------|-----------|
+| SEC | U.S. Securities and Exchange Commission |
+| XBRL | eXtensible Business Reporting Language — the structured format companies file in |
+| CIK | Central Index Key — the SEC's unique company identifier |
+| SIC | Standard Industrial Classification — a legacy industry code system |
+| TTM | trailing twelve months — the most recent four quarters combined |
+| YTD | year-to-date — cumulative figures since the fiscal year began |
+| FY | fiscal year |
+| ROE / ROA / ROIC | return on equity / return on assets / return on invested capital |
+| EPS | earnings per share |
+| EBITDA | earnings before interest, taxes, depreciation, and amortization |
+| FCF | free cash flow |
+| P/E, EV/EBITDA, P/FCF | price-to-earnings, enterprise-value-to-EBITDA, price-to-free-cash-flow valuation ratios |
+| CSV / TSV | comma-separated / tab-separated values files |
+| JSON | JavaScript Object Notation — a structured text data format |
+| YAML | a human-readable configuration-file format |
+| Parquet | a compact columnar data-file format |
+| DuckDB | an embedded analytical database engine |
+| LLM | large language model |
+| API | application programming interface |
+| HTTP | hypertext transfer protocol — the web's request/response protocol |
+| Arrow Flight | a fast binary data-transfer protocol (Apache Arrow) used by the classification feed server |
+| ETF | exchange-traded fund |
+| GICS | Global Industry Classification Standard — a modern industry taxonomy (for comparison) |
+| P1.0 / P2.0 | methodology versions 1.0 (SIC-based labels) and 2.0 (consolidated feed labels) |
+| OD4 | "objective decision gate 4" — the project's named activation checklist for turning valuation on inside the composite score |
+| AAPL | ticker symbol for Apple Inc. (used in test fixtures) |
 
 ## License
 
-This project is for research and educational use. Respect SEC access policies and rate limits.
+This project is for research and educational use. Respect SEC access
+policies and rate limits.
