@@ -546,6 +546,99 @@ def reconcile_import(
     }
 
 
+def sync_consolidated(
+    db,
+    observed_at: datetime | None = None,
+    flight_url: str = FLIGHT_URL,
+    flight_db_path: str | None = r"C:\Intel\parquet\stock_ingestion.duckdb",
+) -> dict[str, Any]:
+    """Light daily sync: snapshot canonical company_metadata labels as
+    production-eligible observations (user-directed; the upstream
+    Finviz+Yahoo consolidation is the evidenced basis, no per-ticker
+    provider reconciliation). The provenance-rich recon-* epoch remains
+    the first eligible batch; sync batches are canonical refreshes."""
+    try:
+        import pyarrow.flight as fl
+        import json as _json
+        client = fl.FlightClient(flight_url)
+        meta = client.do_get(
+            fl.Ticket(_json.dumps(
+                {"sql": "SELECT ticker, company_name, sector, industry, "
+                        "quote_type FROM company_metadata"}).encode()
+            )).read_all().to_pandas()
+        source_detail = "flight:" + flight_url
+    except Exception as exc:
+        if not flight_db_path:
+            raise
+        logger.warning("flight unreachable (%s); reading %s directly",
+                       exc, flight_db_path)
+        import duckdb as _d
+        con = _d.connect(flight_db_path, read_only=True)
+        meta = con.execute(
+            "SELECT ticker, company_name, sector, industry, quote_type "
+            "FROM company_metadata").df()
+        con.close()
+        source_detail = "duckdb:" + flight_db_path
+
+    obs_at = observed_at or datetime.utcnow()
+    batch_id = obs_at.strftime("sync-%Y%m%dT%H%M%S")
+    meta = meta[meta["quote_type"].eq("EQUITY")].copy()
+
+    idmap = db.query_df(
+        "SELECT ticker, provider_symbol FROM market_prices "
+        "QUALIFY row_number() OVER (PARTITION BY ticker ORDER BY "
+        "price_date DESC) = 1")
+    idmap = dict(zip(idmap["ticker"], idmap["provider_symbol"]))
+    meta["provider_symbol"] = meta["ticker"].map(idmap)
+    unresolved = meta[meta["provider_symbol"].isna()]["ticker"].tolist()
+    meta["provider_symbol"] = meta["provider_symbol"].fillna(meta["ticker"])
+
+    # canonical taxonomy validation (binding condition): aliases
+    # normalize; unrecognized sector labels fail closed (ineligible)
+    tax = load_taxonomy()
+    sec_alias = tax.get("sector_aliases", {}) or {}
+    ind_alias = tax.get("industry_aliases", {}) or {}
+    sec_vocab = set(tax.get("sector_vocabulary", []) or [])
+    meta["sector"] = meta["sector"].map(lambda v: _canon(v, sec_alias))
+    meta["industry"] = meta["industry"].map(lambda v: _canon(v, ind_alias))
+    meta["eligible"] = meta["sector"].isin(sec_vocab) & meta[
+        "industry"].notna()
+    unrecognized = meta.loc[~meta["eligible"], "ticker"].tolist()
+
+    # user-directed light sync: provenance = upstream consolidation
+    # (ruling: explicit source, no manufactured per-provider raws)
+    meta["raw_finviz_sector"] = None
+    meta["raw_finviz_industry"] = None
+    meta["raw_yahoo_sector"] = None
+    meta["raw_yahoo_industry"] = None
+    meta["sector_winning_source"] = "upstream_consolidated"
+    meta["industry_winning_source"] = "upstream_consolidated"
+    meta["sector_conflict_disposition"] = "UPSTREAM_CONSOLIDATED"
+    meta["industry_conflict_disposition"] = "UPSTREAM_CONSOLIDATED"
+    # upstream snapshot identifier + deterministic content hash
+    import hashlib
+    content_h = hashlib.sha256(
+        meta[["ticker", "sector", "industry"]].to_csv(
+            index=False).encode()).hexdigest()[:16]
+    meta["source_finviz_snapshot"] = (
+        f"company_metadata@{source_detail} sha256:{content_h}")
+    meta["source"] = "upstream_consolidated"
+    meta["observed_at"] = obs_at
+    meta["batch_id"] = batch_id
+    meta = meta.drop(columns=["company_name"], errors="ignore")
+
+    inserted = db.store_classification_observations(meta)
+    return {
+        "batch_id": batch_id,
+        "inserted": inserted,
+        "eligible": int(meta["eligible"].sum()),
+        "ineligible": unrecognized,
+        "content_hash": content_h,
+        "identity_unresolved": unresolved,
+        "source_detail": source_detail,
+    }
+
+
 def p2_labels(db, tickers: list[str], as_of) -> pd.Series:
     """P2.0 resolver: latest observation ≤ as_of per ticker; ineligible
     latest fails closed to Unknown (never falls back to an older

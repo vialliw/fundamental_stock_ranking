@@ -64,8 +64,9 @@ Classification (SIC) code mappings:
 - The valuation activation gate (called "OD4" in project docs — a set of
   objective pass/fail conditions) is **not yet passed**: coverage is
   52.3% (needs 70%) and 5 of 11 sectors are below their coverage floor.
-- Daily routine: `prices` → `classification-reconcile` → `reclassify` →
-  `rank` → `export` / `stock-profile` / `valuation-gate`.
+- Daily routine: one orchestrated command — `daily`
+  (prices → classification-sync → reclassify → metrics → rank → export),
+  then `screen` / `stock-profile` / `valuation-gate` for analysis.
 
 ### Phase 2 — open items
 
@@ -227,36 +228,48 @@ python -m stock_fundamental.cli <command> [options]
 
 ## Usage — daily production routine
 
-The `P2.0` methodology needs fresh market prices and a current
-classification snapshot before each ranking run:
+One command runs the whole daily cycle:
 
 ```powershell
-# 1. refresh market prices (valuation needs a recent close)
-python -m stock_fundamental.cli prices
-
-# 2. reconcile classification provenance (raw Finviz file + fresh Yahoo
-#    Finance lookup + consolidated feed → classification_observations)
-python -m stock_fundamental.cli classification-reconcile
-
-# 3. refresh the company label cache
-python -m stock_fundamental.cli reclassify
-
-# 4. produce the ranking snapshot (adds a P2.0 row per ticker; history
-#    is never overwritten)
-python -m stock_fundamental.cli rank
-
-# 5. outputs and analysis
-python -m stock_fundamental.cli export
-python -m stock_fundamental.cli screen --date <date>
-python -m stock_fundamental.cli stock-profile --ticker <TICKER>
-python -m stock_fundamental.cli valuation-gate   # activation-gate report
+python -m stock_fundamental.cli daily
 ```
 
-`classification-reconcile` needs the raw Finviz export
-(`C:\Intel\parquet\finviz_sector_industry_*.csv`) and reaches the
-`company_metadata` Flight server at `grpc://localhost:8815`. `rank`
-stops safely when prices are stale — if valuation metrics come back
-empty, re-run `prices` first.
+`daily` executes, in order: `prices` (refresh market closes) →
+`classification-sync` (pull canonical sector/industry labels from the
+consolidated `company_metadata` feed) → `reclassify` (refresh the
+company label cache) → `metrics` (persist the metrics store) → `rank`
+(write today's `P2.0` snapshot) → `export` (CSV/Parquet/JSON files). It
+finishes with a run summary that states each step's result plus the
+actual **data-as-of dates** (latest price date, classification batch,
+snapshot date), and writes a machine-readable copy to
+`output/daily_run_<run_id>.json`.
+
+**Staleness is a warning, not an error.** If the newest data is a day
+or two old, the run completes and the summary reports the effective
+as-of date — fundamental analysis isn't a live-trading signal, so an
+outdated-but-valid ranking is more useful than a dead one. Only real
+failures (no snapshot produced, corrupt data, schema problems) stop the
+run.
+
+Useful options:
+
+- `daily --skip-prices` — skip the ~20-minute price refresh when prices
+  are already current.
+- `daily --date 2026-10-27` — produce the snapshot for a specific date.
+
+Then analyze the output:
+
+```powershell
+python -m stock_fundamental.cli export                       # latest files
+python -m stock_fundamental.cli screen --date <date>          # saved screens
+python -m stock_fundamental.cli stock-profile --ticker AAPL   # one company
+python -m stock_fundamental.cli valuation-gate                # activation-gate report
+```
+
+Individual commands remain available for manual control (see the
+commands table). The heavyweight `classification-reconcile` — the deep
+per-provider provenance reconciliation — is now a manual/audit tool,
+not part of the daily run.
 
 ## Data flow
 

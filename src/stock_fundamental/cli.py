@@ -693,6 +693,127 @@ def _cmd_classification_reconcile(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_classification_sync(args: argparse.Namespace) -> int:
+    """Light daily sync of canonical company_metadata labels
+    (user-directed; no per-provider reconciliation — the upstream
+    consolidation is the evidenced basis)."""
+    from .fundamentals.classification import sync_consolidated
+    app = load_app_config()
+    db = DuckDBManager(app.storage.database)
+    try:
+        rep = sync_consolidated(db)
+    except Exception as exc:
+        print(f"classification-sync: failed — {exc}")
+        db.close()
+        return 1
+    db.close()
+    print(f"classification-sync: {rep['inserted']} observations "
+          f"(batch {rep['batch_id']}, {rep['eligible']} eligible, "
+          f"{rep['source_detail']})")
+    if rep["identity_unresolved"]:
+        print(f"  identity unresolved: {rep['identity_unresolved']}")
+    return 0
+
+
+def _cmd_daily(args: argparse.Namespace) -> int:
+    """Orchestrated daily run (P2.0 cadence): prices → metrics →
+    classification-sync → reclassify → rank → export. Data staleness
+    degrades to warnings with an as-of summary; only a missing
+    snapshot is a hard failure (user directive — a working ranking
+    beats a dead one)."""
+    steps: list[tuple[str, int | None]] = []
+
+    def _step(name: str, fn, **kw) -> bool:
+        print(f"\n===== daily: {name} =====", flush=True)
+        try:
+            rc = fn(argparse.Namespace(**kw))
+            steps.append((name, rc))
+            if rc:
+                print(f"daily: {name} returned {rc} — continuing "
+                      f"(degraded)", flush=True)
+            return rc == 0
+        except Exception as exc:
+            steps.append((name, -1))
+            print(f"daily: {name} failed — {exc} (continuing)",
+                  flush=True)
+            return False
+
+    version = load_ranking_config().methodology_version
+    run_id = datetime.now().strftime("daily-%Y%m%dT%H%M%S")
+    print(f"daily {run_id}: methodology_version={version}", flush=True)
+
+    # ruling-pinned order: classification BEFORE metrics, because the
+    # P2.0 metrics resolver consumes classification observations
+    # 1. market prices (stale prices degrade valuation, never block)
+    if not getattr(args, "skip_prices", False):
+        _step("prices", _cmd_prices, ticker=None, start=None, end=None,
+              max_tickers=None, revalidate=False)
+    # 2. classification sync + label cache (flight down → old labels)
+    if not getattr(args, "skip_classification", False):
+        _step("classification-sync", _cmd_classification_sync)
+        _step("reclassify", _cmd_reclassify)
+    # 3. persist metrics store (required by the data-quality gate)
+    _step("metrics", _cmd_metrics)
+    # 4. ranking snapshot
+    _step("rank", _cmd_rank, date=args.date, skip_valuation=False)
+    # 5. export latest snapshot
+    _step("export", _cmd_export, date=args.date)
+
+    # ---- as-of summary (ruling: run date vs data date explicit) ----
+    app = load_app_config()
+    db = DuckDBManager(app.storage.database)
+    snap = db.query_df(
+        "SELECT MAX(analysis_date) d, COUNT(*) n FROM ranking_results "
+        "WHERE analysis_date = (SELECT MAX(analysis_date) FROM "
+        "ranking_results WHERE methodology_version = ?)",
+        [version])
+    latest_price = db.query_df(
+        "SELECT MAX(price_date) d FROM market_prices").iloc[0]["d"]
+    latest_obs = db.query_df(
+        "SELECT MAX(observed_at) d, MAX(batch_id) b FROM "
+        "classification_observations").iloc[0]
+    metrics_rows = db.query_df(
+        "SELECT COUNT(*) n FROM fundamental_metrics").iloc[0]["n"]
+    db.close()
+    rows = int(snap.iloc[0]["n"]) if snap.iloc[0]["n"] else 0
+    degraded = [n for n, rc in steps if rc not in (0, None)]
+    summary = {
+        "run_id": run_id,
+        "methodology_version": version,
+        "steps": {n: ("ok" if rc == 0 else f"rc={rc}")
+                  for n, rc in steps},
+        "snapshot_date": str(snap.iloc[0]["d"]),
+        "snapshot_rows": rows,
+        "market_data_asof": str(latest_price),
+        "classification_asof": str(latest_obs["d"]),
+        "classification_batch": str(latest_obs["b"]),
+        "metrics_store_rows": int(metrics_rows),
+        "verdict": ("FAIL" if rows == 0
+                    else ("WARNING" if degraded else "PASS")),
+    }
+    out_dir = Path(app.storage.output_directory)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    summary_path = out_dir / f"daily_run_{run_id}.json"
+    summary_path.write_text(json.dumps(summary, indent=2))
+    print("\n===== daily summary =====")
+    for name, rc in steps:
+        status = "ok" if rc == 0 else ("FAILED" if rc == -1 else f"rc={rc}")
+        print(f"  {name}: {status}")
+    print(f"  snapshot: {summary['snapshot_date']} — {rows} rows ({version})")
+    print(f"  market data as-of: {latest_price}")
+    print(f"  classification as-of: {latest_obs['d']} ({latest_obs['b']})")
+    print(f"  metrics store rows: {metrics_rows}")
+    print(f"  summary written: {summary_path}")
+    if rows == 0:
+        print("daily: NO snapshot produced — hard failure")
+        return 1
+    if degraded:
+        print(f"daily: completed with degraded steps: {degraded}")
+    else:
+        print("daily: all steps ok")
+    return 0
+
+
 def _cmd_reclassify(args: argparse.Namespace) -> int:
     """P3.6/P3.7: refresh companies labels — consolidated canonical
     values under P2.0, SIC classify() output under P1.0."""
@@ -701,7 +822,14 @@ def _cmd_reclassify(args: argparse.Namespace) -> int:
     app = load_app_config()
     db = DuckDBManager(app.storage.database)
     if load_ranking_config().methodology_version == "P2.0":
-        obs = db.latest_classification_observations(source="consolidated")
+        # latest batch across consolidated provenance sources
+        # ('consolidated' recon epoch + 'upstream_consolidated' syncs)
+        obs = db.query_df(
+            "SELECT * FROM classification_observations "
+            "WHERE source IN ('consolidated', 'upstream_consolidated') "
+            "AND batch_id = (SELECT MAX(batch_id) FROM "
+            "classification_observations WHERE source IN "
+            "('consolidated', 'upstream_consolidated'))")
         obs = obs[obs["eligible"] == True][  # noqa: E712
             ["ticker", "sector", "industry"]]
         db._con.register("canon_df", obs)
@@ -965,8 +1093,20 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Seconds between yf.info fetches")
     cl_rec.add_argument("--limit", type=int, default=None,
                         help="Cap tickers (smoke test)")
+    sub.add_parser("classification-sync",
+                   help="Daily canonical company_metadata sync (P3.7 light)")
     sub.add_parser("reclassify",
                    help="Refresh companies labels to current classify() (P3.6)")
+    daily = sub.add_parser(
+        "daily", help="Orchestrated daily run: prices→metrics→sync→"
+                      "reclassify→rank→export (staleness = warning)")
+    daily.add_argument("--date", type=str, default=None,
+                       help="Analysis date YYYY-MM-DD (default: today)")
+    daily.add_argument("--skip-prices", action="store_true", default=False,
+                       help="Skip the prices refresh step")
+    daily.add_argument("--skip-classification", action="store_true",
+                       default=False,
+                       help="Skip classification-sync and reclassify")
     gate = sub.add_parser("valuation-gate",
                           help="Measure-only OD4 activation telemetry (P3.6)")
     gate.add_argument("--date", type=str, default=None,
@@ -1002,7 +1142,9 @@ def main(argv: list[str] | None = None) -> int:
         "classification-import": _cmd_classification_import,
         "classification-audit": _cmd_classification_audit,
         "classification-reconcile": _cmd_classification_reconcile,
+        "classification-sync": _cmd_classification_sync,
         "reclassify": _cmd_reclassify,
+        "daily": _cmd_daily,
         "valuation-gate": _cmd_valuation_gate,
     }
     try:
