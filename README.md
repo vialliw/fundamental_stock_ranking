@@ -149,10 +149,51 @@ python -m stock_fundamental.cli <command> [options]
 | `metrics` | Calculate fundamental metrics | `python -m stock_fundamental.cli metrics` |
 | `rank` | Run the ranking for today or a historical date | `python -m stock_fundamental.cli rank --date 2025-06-30` |
 | `export` | Export the latest or a historical ranking | `python -m stock_fundamental.cli export --date 2025-06-30` |
+| `screen` | Apply configured screens to a stored snapshot (P2.2) | `python -m stock_fundamental.cli screen --date 2026-10-27` |
+| `stock-profile` | Per-ticker profile from a stored snapshot (P2.3) | `python -m stock_fundamental.cli stock-profile --ticker AAPL` |
+| `historical` | Reconstruct historical composite scores (P1.1) | `python -m stock_fundamental.cli historical` |
+| `prices` | Fetch market prices + reconstruct canonical closes (P3.1) | `python -m stock_fundamental.cli prices` |
+| `classification-reconcile` | Provenanced classification import (P3.7) | `python -m stock_fundamental.cli classification-reconcile` |
+| `reclassify` | Refresh `companies` labels to the active taxonomy (P3.6) | `python -m stock_fundamental.cli reclassify` |
+| `valuation-gate` | OD4 activation telemetry — measure-only (P3.6) | `python -m stock_fundamental.cli valuation-gate` |
 | `pipeline` | Run the full workflow end-to-end | `python -m stock_fundamental.cli pipeline` |
 
 The `pipeline` command is equivalent to:
 `validate-config` → `ingest` (all universe tickers) → `normalize` → `metrics` → `rank` → `export`.
+
+## Usage — daily production cadence
+
+The current `P2.0` methodology requires fresh market prices and a
+current consolidated-classification snapshot before each ranking run.
+The daily sequence is:
+
+```powershell
+# 1. refresh market prices (fundamental valuation needs a recent close)
+python -m stock_fundamental.cli prices
+
+# 2. reconcile classification provenance (Finviz CSV + fresh yf.info +
+#    canonical company_metadata; writes classification_observations)
+python -m stock_fundamental.cli classification-reconcile
+
+# 3. refresh the companies label cache (canonical labels under P2.0)
+python -m stock_fundamental.cli reclassify
+
+# 4. produce the ranking snapshot (version-scoped write — P1.0 history
+#    is never touched)
+python -m stock_fundamental.cli rank
+
+# 5. outputs + analysis
+python -m stock_fundamental.cli export
+python -m stock_fundamental.cli screen --date <date>
+python -m stock_fundamental.cli stock-profile --ticker <TICKER>
+python -m stock_fundamental.cli valuation-gate   # OD4 telemetry
+```
+
+`classification-reconcile` needs the raw Finviz CSV
+(`C:\Intel\parquet\finviz_sector_industry_*.csv`) and reaches the
+`company_metadata` Flight server at `grpc://localhost:8815` for
+canonical values. `rank` fails closed on stale prices — if valuation
+metrics are empty, re-run `prices` first.
 
 ## Data flow
 
