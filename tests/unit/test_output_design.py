@@ -644,13 +644,29 @@ class TestParquetContents:
         assert len(r) > 0
         assert set(r["reliability"]) == {"INVALID"}
 
-    def test_fundamentals_multi_date_raises(
+    def test_fundamentals_multi_date_filters(
         self, temp_duckdb, tmp_path, monkeypatch
     ):
+        """Multi-date stores are legal (daily cadence): export filters
+        fundamentals to the requested analysis_date."""
         _no_llm(monkeypatch)
         _seed_ranking(temp_duckdb, [_row("A", 1)])
         _seed_metrics(temp_duckdb, extra_dates=[OLDER])
-        with pytest.raises(ValueError, match="distinct analysis_dates"):
+        _seed_hist(temp_duckdb)
+        paths = _exporter(temp_duckdb, tmp_path / "o").export_all(str(DATE))
+        got = pd.read_parquet(paths["fundamentals_latest"])
+        assert set(got["analysis_date"].astype(str)) == {str(DATE)}
+
+    def test_fundamentals_missing_date_raises(
+        self, temp_duckdb, tmp_path, monkeypatch
+    ):
+        """Exporting a ranking date with no metrics rows fails closed."""
+        _no_llm(monkeypatch)
+        _seed_ranking(temp_duckdb, [_row("A", 1)])
+        # metrics only for a different date — DATE's rows are absent
+        _seed_metrics(temp_duckdb, d=OLDER)
+        _seed_hist(temp_duckdb)
+        with pytest.raises(ValueError, match="no rows for"):
             _exporter(temp_duckdb, tmp_path / "o").export_all(str(DATE))
 
     def test_staging_failure_leaves_latest_untouched(

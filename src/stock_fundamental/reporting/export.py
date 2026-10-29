@@ -286,28 +286,19 @@ class RankingExporter:
         return non_null.iloc[0]
 
     def _fundamentals_df(self, analysis_date: str) -> pd.DataFrame:
-        check = self.db.query_df(
-            "SELECT COUNT(DISTINCT analysis_date) AS n_dates, "
-            "MAX(analysis_date) AS max_date FROM fundamental_metrics"
-        ).iloc[0]
-        if int(check["n_dates"]) != 1:
-            raise ValueError(
-                "fundamental_metrics holds "
-                f"{int(check['n_dates'])} distinct analysis_dates; "
-                "fundamentals_latest.parquet requires exactly one"
-            )
-        max_date = check["max_date"]
-        date_str = (
-            max_date.strftime("%Y-%m-%d")
-            if hasattr(max_date, "strftime")
-            else str(max_date)[:10]
+        # the metrics store now accrues one snapshot per date (daily
+        # cadence) — export the rows matching the ranking snapshot
+        # date rather than requiring a single global snapshot.
+        df = self.db.query_df(
+            "SELECT * FROM fundamental_metrics WHERE analysis_date = ?",
+            [analysis_date],
         )
-        if date_str != analysis_date:
+        if df.empty:
             raise ValueError(
-                f"fundamental_metrics snapshot {date_str} does not match "
-                f"exported ranking date {analysis_date}"
+                f"fundamental_metrics has no rows for {analysis_date}; "
+                "run `metrics` for that date before export"
             )
-        return self.db.query_df("SELECT * FROM fundamental_metrics")
+        return df
 
     def _historical_df(self) -> pd.DataFrame:
         return self.db.query_df("SELECT * FROM historical_scores")

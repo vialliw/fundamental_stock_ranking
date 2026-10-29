@@ -770,8 +770,8 @@ def _cmd_daily(args: argparse.Namespace) -> int:
     latest_price = db.query_df(
         "SELECT MAX(price_date) d FROM market_prices").iloc[0]["d"]
     latest_obs = db.query_df(
-        "SELECT MAX(observed_at) d, MAX(batch_id) b FROM "
-        "classification_observations").iloc[0]
+        "SELECT observed_at d, batch_id b FROM classification_observations "
+        "QUALIFY row_number() OVER (ORDER BY observed_at DESC) = 1").iloc[0]
     metrics_rows = db.query_df(
         "SELECT COUNT(*) n FROM fundamental_metrics").iloc[0]["n"]
     db.close()
