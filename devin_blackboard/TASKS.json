@@ -93,7 +93,7 @@
     "id": "PERF-T6",
     "title": "Critic re-verify of PERF-T5 parity harness (independent re-verification)",
     "role": "critic",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "PERF-T5"
     ],
