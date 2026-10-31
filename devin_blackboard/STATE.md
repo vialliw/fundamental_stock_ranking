@@ -1,6 +1,26 @@
 # Project State — Canonical Source
-Last Updated: 2026-10-31 (PERF-T8 Challenger-C APPROVED; PERF-T9 critic pending)
+Last Updated: 2026-10-31 (PERF-T9 Critic-D PASS; PERF-T8 cycle complete)
 Current Branch: main
+
+## PERF-T8 — Critic D final verification — PASS (2026-10-31)
+
+**CRITIC-D verdict: PASS** (commit 8482c5d; done commit 2f0f4e7).
+Independent re-verification — B/C self-reports not trusted; every AC
+re-verified. Scope: 8482c5d = store.py+engine.py (declared) +
+test_price_rows_asof.py (disclosed, advisory A1) + blackboard only.
+Semantics: WHERE parity (store.py:153-155 vs 183-186), identical
+`source or self.active_source` (:151/:177); PK (ticker,price_date,
+source) duckdb.py:293 => row_number()=1 ≡ LIMIT 1; NULL-close/
+UNAVAILABLE selected identically; missing ticker -> None both paths.
+Prefetch complete: only call sites engine.py:480 + 826, both inside
+_want (:461-465); FakePriceStore keeps per-ticker path (hasattr
+dispatch honest). Gates re-run: test_price_rows_asof.py 4/4 PASS;
+tests/unit -k "valuation or marketdata" 177/177 PASS (44.15s). Parity
+test uses pd.testing.assert_frame_equal on real DuckDB — full-frame,
+non-vacuous (OK/STALE/MISSING asserted). Param-limit advisory
+dismissed empirically: 2000-param IN executes fine on duckdb 1.5.5
+(~1133 has ~2x headroom). Advisories A1-A3 non-blocking.
+PERF-T8 chain B->C(APPROVED)->D(PASS) complete. Next: orchestrator.
 
 ## PERF-T8 — Challenger C adversarial review — APPROVED (2026-10-31)
 
