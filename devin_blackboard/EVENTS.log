@@ -5885,3 +5885,5 @@ Verdict: **PASS**. Marking PERF-T6 done; perf cycle B/C/D chain complete.
 [ORCHESTRATOR] Live parity probe (prod DB, 4 tickers APH/KLAC/LESL/O): 9122 common rows, 0 hard divergences, 0 metrics mismatches; 933 'missing in full' = pre-window 2013 legacy bars retained by delta (baseline artifact, not defect). Delta path parity PROVEN; residual = documented 14d window limit (weekly --revalidate backstop). PERF cycle B->C(APPROVED)->D(PASS) complete.
 
 [ORCHESTRATOR] Round-2 external review: picks G (parallel fetch) + D (batch price_row_asof); WATCH: thread-safe global rate limiting, deterministic order, parity validation before ship. PERF-T7/T8 registered.
+
+[2026-10-31T17:40:32.691172+00:00] [EXECUTOR] claimed PERF-T7
