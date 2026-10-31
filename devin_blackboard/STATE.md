@@ -1,6 +1,40 @@
 # Project State — Canonical Source
-Last Updated: 2026-10-31 (PERF-T11 Challenger-C APPROVED; cycle complete)
+Last Updated: 2026-10-31 (P38-T1 Challenger-C APPROVED w/ advisories; critic gate P38-T2 open)
 Current Branch: main
+
+## P38-T1 — Challenger C adversarial review — APPROVED (2026-10-31)
+
+**CHALLENGER-C verdict: APPROVED** (commit 8d94174) with 4 non-blocking
+prose advisories. Independent per-row re-verification vs
+data/fundamentals.duckdb (read_only) — B self-report NOT trusted.
+
+Re-derived all 1,125 primary causes from ranking_results under the
+ledger's documented precedence: distribution 103/97/10/199/221/398/5/
+82/10 sums to 1,125 exactly; **0/1,125 per-row mismatches vs Appendix
+A**; scored-by-bucket + status flags identical. Headline verified at
+full-97 level: 0 raw ECS/CSSO rows at cik level (sibling-ticker safe),
+0 normalized shares_outstanding; alternates present are only
+WeightedAverage*/PreferredStock/TemporaryEquity/Issued concepts (no
+outstanding-equivalent; R1 forbids substitutes anyway). 48-empty:
+8/8 absolute metrics non-NULL, INSUFFICIENT_BENCHMARK, coverage<0.5,
+obs data exact. FOX/FOXA cap=119.44 confirmed (63.24+56.20 × 1.0sh).
+(c) events UNKNOWN/UNVERIFIED exact; (g) 186/10/3 exact, all 199
+EV:MISSING_DENOMINATOR; stale-10 lag≥8d; adr 16 rows/15 issuers;
+min normalized facts=136; NPD 472/778 exact. EV formula verbatim
+match (arch §4.1:798 == engine.py:1069); R2 5-component has no
+snapshot inputs → amend-spec verdict correct.
+
+Advisories (prose, non-blocking): C-A1 ISRG mis-cited in §7 as
+"stopped tagging capex" — raw has mapped capex through 2026-06-30,
+it is a normalization divergence (436-class example attribution
+wrong); MNST eps is a map-name gap (ProForma variants only). C-A2 §9
+"all six peer percentiles NULL" false on 7/48 (CART/ITIC/CTAS/CPRT/
+ETSY/VMC/MLM) — mechanism itself verified. C-A3 7/97 tickers have
+zero dei rows (incl. cited JD/YMM). C-A4 "18 metric names"→19;
+EV reason codes are MISSING_DENOMINATOR/STALE_PRICE (counts exact).
+
+Scope: 8d94174 = ledger + blackboard only. CLEAN.
+P38-T2 registered (critic D) for independent count re-verification.
 
 ## PERF-T11 — Challenger C adversarial review — APPROVED (2026-10-31)
 

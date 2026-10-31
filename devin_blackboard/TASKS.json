@@ -225,5 +225,25 @@
     ],
     "acceptance_criteria": "docs/tasks/P3.8_r0_ledger.md exists; all 1,125 rows of the frozen 2026-10-30 P2.0 snapshot classified by mutually exclusive primary cause + secondary causes + PIT status + per-bucket projected scored recovery with assumptions; bucket counts sum to 1125; every bucket has >=3 named examples + the spec section clause it implicates; all 48 empty-reasons rows individually explained; verbatim EV formula verified against arch spec 4.1 and recorded",
     "assigned_to": "B"
+  },
+  {
+    "id": "P38-T2",
+    "title": "Critic re-verify of P38-T1 R0 ledger counts (independent re-verification)",
+    "role": "critic",
+    "status": "in_progress",
+    "depends_on": [
+      "P38-T1"
+    ],
+    "input_files": [
+      "docs/tasks/P3.8_r0_ledger.md",
+      "docs/tasks/P3.8_valuation_coverage_remediation.md",
+      "data/fundamentals.duckdb"
+    ],
+    "output_files": [
+      "devin_blackboard/EVENTS.log",
+      "devin_blackboard/STATE.md"
+    ],
+    "acceptance_criteria": "Independent re-verification — do not trust B/C self-reports: re-derive bucket distribution + per-row primary causes from ranking_results (2026-10-30, P2.0) and diff vs Appendix A; re-probe the 97-ticker ECS/CSSO absence at cik level incl. alternate share-concept sweep; re-verify the 48 empty-reasons mechanism, FOX/FOXA $119.44, (c) events, (g) 186/10/3 split, EV formula verbatim (P3_ARCHITECTURE_SPEC.md:798 vs engine.py:1069), 307/743 staleness named examples; adjudicate C advisories C-A1 (ISRG mis-cited as no-newer-raw example — raw mapped capex through 2026-06-30), C-A2 (all-six-percentiles-NULL false on 7/48), C-A3 (7/97 have zero dei rows), C-A4 (19 metric names; MISSING/STALE shorthand). Verdict PASS or FAIL with file:line/query evidence.",
+    "assigned_to": "D"
   }
 ]
