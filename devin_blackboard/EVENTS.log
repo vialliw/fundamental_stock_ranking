@@ -5989,3 +5989,5 @@ D-A5 (D-found nit): §4 heading "107 incl. STALE" corrected — 117 market_cap-N
 
 [2026-10-31T22:42:59.796173+00:00] [CRITIC] completed P38-T2 -> PASS c8fb2f9: independent re-derivation 0/1125 mismatches vs Appendix A (primary+status+scored); dist 103/97/10/199/221/398/5/82/10=1125 exact; (a) 0 raw ECS/CSSO+0 norm shares at cik for all 97; (c) 10 UNKNOWN/UNVERIFIED events confirmed (NAAS=4); 48-empty each verified (8 abs non-NULL,mcount=6,obs<5,cov<0.5; 9.1 obs+cov 48/48 match); FOX cap=119.44 exact; NPD 472/778 exact; (g)186/10/3; stale-10 lag>=8; ADR 16/15 JD r=2 YMM r=20; min norm 136; EV verbatim arch:798==engine.py:1069; NO_FACTS 122 per-metric 64/25/16/16/11/8/6 exact; named divergences DECK/AMZN/CF/LLY verified; E1/E2 117/321; sector table exact; recovery math consistent; C-A1..A4 CONFIRMED + D-A5 nit -> 6 minimal prose patches applied to ledger (no count changes); EVENTS+STATE logged
 [ORCHESTRATOR] P38-I1 registered: proof-of-mechanism gate per spec v8 AC2 — filing-level SEC extraction for representative bucket-(a) tickers. Implementation green-lit by user.
+
+[2026-10-31T23:37:10.727014+00:00] [EXECUTOR] claimed P38-I1

@@ -66,7 +66,7 @@
     "output_files": [
       "src/stock_fundamental/cli.py"
     ],
-    "acceptance_criteria": "engine.store(m, ad) \u2014 metrics tagged with snapshot date not today",
+    "acceptance_criteria": "engine.store(m, ad) — metrics tagged with snapshot date not today",
     "assigned_to": "A (orchestrator-implemented, disclosed override)"
   },
   {
@@ -107,7 +107,7 @@
       "devin_blackboard/EVENTS.log",
       "devin_blackboard/STATE.md"
     ],
-    "acceptance_criteria": "Independent re-verification \u2014 do not trust B/C self-reports: re-run tests/unit/test_parity_probe.py; verify StoredReplayProvider fidelity (honors [start,end), replays stored V/provider_version vs hash inputs); confirm wiped-coverage full rebuild is genuine (price_coverage reads market_prices); confirm read-only source + WAL-copy safety; assess C advisories F1-F5 incl. 2446ba0 bundled-scope finding and V/version hash-divergence bucketing on real DB. Verdict PASS or FAIL with file:line evidence.",
+    "acceptance_criteria": "Independent re-verification — do not trust B/C self-reports: re-run tests/unit/test_parity_probe.py; verify StoredReplayProvider fidelity (honors [start,end), replays stored V/provider_version vs hash inputs); confirm wiped-coverage full rebuild is genuine (price_coverage reads market_prices); confirm read-only source + WAL-copy safety; assess C advisories F1-F5 incl. 2446ba0 bundled-scope finding and V/version hash-divergence bucketing on real DB. Verdict PASS or FAIL with file:line evidence.",
     "assigned_to": "D"
   },
   {
@@ -165,7 +165,7 @@
       "devin_blackboard/EVENTS.log",
       "devin_blackboard/STATE.md"
     ],
-    "acceptance_criteria": "Independent re-verification \u2014 do not trust B/C self-reports: re-run tests/unit/test_price_rows_asof.py + tests/unit -k 'valuation or marketdata'; verify QUALIFY row selection == price_row_asof semantics incl. the PK tie-break claim (ticker,price_date,source \u2014 duckdb.py:293), source default resolution, NULL-close/UNAVAILABLE rows, missing tickers; verify hasattr fallback dispatch (FakePriceStore test seam stays per-ticker) and prefetch-set completeness (companies \u222a issuer member tickers vs every _price_row call site, engine.py:480/826); assess C advisories A1-A3 (undeclared test file in output_files, ~1133-param IN-list untested at scale, duck-typed hasattr). Verdict PASS or FAIL with file:line evidence.",
+    "acceptance_criteria": "Independent re-verification — do not trust B/C self-reports: re-run tests/unit/test_price_rows_asof.py + tests/unit -k 'valuation or marketdata'; verify QUALIFY row selection == price_row_asof semantics incl. the PK tie-break claim (ticker,price_date,source — duckdb.py:293), source default resolution, NULL-close/UNAVAILABLE rows, missing tickers; verify hasattr fallback dispatch (FakePriceStore test seam stays per-ticker) and prefetch-set completeness (companies ∪ issuer member tickers vs every _price_row call site, engine.py:480/826); assess C advisories A1-A3 (undeclared test file in output_files, ~1133-param IN-list untested at scale, duck-typed hasattr). Verdict PASS or FAIL with file:line evidence.",
     "assigned_to": "D"
   },
   {
@@ -186,7 +186,7 @@
       "devin_blackboard/EVENTS.log",
       "devin_blackboard/STATE.md"
     ],
-    "acceptance_criteria": "Independent re-verification \u2014 do not trust B/C self-reports: re-run tests/unit/test_marketdata.py; verify RateLimiter lock bounds rate globally under N workers; verify serial-vs-parallel persisted-state parity (all market tables); verify exception/abort parity (consecutive_systemic, ProviderOutageError, rate abort); assess C findings F1 (except BaseException swallows KeyboardInterrupt during collect at runner.py:199-203) + F2 (dead getattr fetch_workers config shim, runner.py:183) + F4/F5/F6 advisories. Verdict PASS or FAIL with file:line evidence.",
+    "acceptance_criteria": "Independent re-verification — do not trust B/C self-reports: re-run tests/unit/test_marketdata.py; verify RateLimiter lock bounds rate globally under N workers; verify serial-vs-parallel persisted-state parity (all market tables); verify exception/abort parity (consecutive_systemic, ProviderOutageError, rate abort); assess C findings F1 (except BaseException swallows KeyboardInterrupt during collect at runner.py:199-203) + F2 (dead getattr fetch_workers config shim, runner.py:183) + F4/F5/F6 advisories. Verdict PASS or FAIL with file:line evidence.",
     "assigned_to": "D"
   },
   {
@@ -243,14 +243,14 @@
       "devin_blackboard/EVENTS.log",
       "devin_blackboard/STATE.md"
     ],
-    "acceptance_criteria": "Independent re-verification \u2014 do not trust B/C self-reports: re-derive bucket distribution + per-row primary causes from ranking_results (2026-10-30, P2.0) and diff vs Appendix A; re-probe the 97-ticker ECS/CSSO absence at cik level incl. alternate share-concept sweep; re-verify the 48 empty-reasons mechanism, FOX/FOXA $119.44, (c) events, (g) 186/10/3 split, EV formula verbatim (P3_ARCHITECTURE_SPEC.md:798 vs engine.py:1069), 307/743 staleness named examples; adjudicate C advisories C-A1 (ISRG mis-cited as no-newer-raw example \u2014 raw mapped capex through 2026-06-30), C-A2 (all-six-percentiles-NULL false on 7/48), C-A3 (7/97 have zero dei rows), C-A4 (19 metric names; MISSING/STALE shorthand). Verdict PASS or FAIL with file:line/query evidence.",
+    "acceptance_criteria": "Independent re-verification — do not trust B/C self-reports: re-derive bucket distribution + per-row primary causes from ranking_results (2026-10-30, P2.0) and diff vs Appendix A; re-probe the 97-ticker ECS/CSSO absence at cik level incl. alternate share-concept sweep; re-verify the 48 empty-reasons mechanism, FOX/FOXA $119.44, (c) events, (g) 186/10/3 split, EV formula verbatim (P3_ARCHITECTURE_SPEC.md:798 vs engine.py:1069), 307/743 staleness named examples; adjudicate C advisories C-A1 (ISRG mis-cited as no-newer-raw example — raw mapped capex through 2026-06-30), C-A2 (all-six-percentiles-NULL false on 7/48), C-A3 (7/97 have zero dei rows), C-A4 (19 metric names; MISSING/STALE shorthand). Verdict PASS or FAIL with file:line/query evidence.",
     "assigned_to": "D"
   },
   {
     "id": "P38-I1",
     "title": "P3.8 proof-of-mechanism: filing-level SEC extraction of shares concepts for the 97-ticker gap",
     "role": "executor",
-    "status": "todo",
+    "status": "in_progress",
     "depends_on": [
       "P38-T2"
     ],
