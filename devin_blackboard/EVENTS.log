@@ -5906,3 +5906,4 @@ C advisories assessed (all NON-BLOCKING, agreed): A1 test file disclosed in EVEN
 Verdict: PASS. Marking PERF-T9 done; PERF-T8 chain B->C(APPROVED)->D(PASS) complete.
 
 [2026-10-31T17:52:20.860200+00:00] [CRITIC] claimed PERF-T9
+[2026-10-31T17:52:23.576976+00:00] [CRITIC] completed PERF-T9 -> PASS: 8482c5d scope clean (store.py+engine.py+test+blackboard); WHERE/src-default parity store.py:153-155 vs 183-186; PK (ticker,price_date,source) duckdb.py:293 makes row_number()=1 identical to LIMIT 1; only 2 _price_row sites (engine.py:480/826) covered by _want :461-465; FakePriceStore per-ticker fallback honest; pytest 4/4 + 177/177; assert_frame_equal full-frame parity on real DuckDB; 2000-param IN verified on duckdb 1.5.5 => ~1133 safe

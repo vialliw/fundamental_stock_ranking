@@ -151,7 +151,7 @@
     "id": "PERF-T9",
     "title": "Critic re-verify of PERF-T8 batch price_rows_asof (independent re-verification)",
     "role": "critic",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "PERF-T8"
     ],
