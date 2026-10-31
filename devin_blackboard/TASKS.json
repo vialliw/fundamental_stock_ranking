@@ -134,7 +134,7 @@
     "id": "PERF-T8",
     "title": "Batch price_row_asof (D): single QUALIFY query replaces ~1133 per-ticker lookups in valuation merge",
     "role": "executor",
-    "status": "todo",
+    "status": "in_progress",
     "depends_on": [],
     "input_files": [
       "src/stock_fundamental/valuation/engine.py",
