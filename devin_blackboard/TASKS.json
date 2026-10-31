@@ -172,7 +172,7 @@
     "id": "PERF-T10",
     "title": "Critic re-verify of PERF-T7 parallel fetch pool (independent re-verification)",
     "role": "critic",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "PERF-T7"
     ],

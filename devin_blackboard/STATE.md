@@ -1,6 +1,28 @@
 # Project State — Canonical Source
-Last Updated: 2026-10-31 (PERF-T9 Critic-D PASS; PERF-T8 cycle complete)
+Last Updated: 2026-10-31 (PERF-T10 Critic-D PASS; PERF-T7 cycle complete)
 Current Branch: main
+
+## PERF-T7 — Critic D final verification — PASS (2026-10-31)
+
+**CRITIC-D verdict: PASS** (commit b220eef). Independent re-verification —
+B/C self-reports not trusted; every AC re-verified. Scope: exactly
+runner.py + sec/client.py + test_marketdata.py + blackboard. RateLimiter
+lock (sec/client.py:29-34) held across sleep => globally bounded rate;
+single shared YFinanceProvider._limiter (yfinance_provider.py:65, one
+provider instance for all workers). Determinism: index-keyed collection
+(runner.py:199-203) in ticker order; `raise entry` (:209) inside the
+original try => ProviderSystemicError/TickerFetchError hit original
+handlers with identical counters/abort. Pool bounded max_workers
+(:192-194), _DEFAULT_FETCH_WORKERS=4 (:33), all futures drained inside
+the with-block => no leaks; fetch_workers kwarg plumbed (:53->:182).
+Re-run: test_marketdata.py + test_parity_probe.py 49/49 PASS (19.35s).
+Unlocked-limiter mutation: own probe on pre-lock shape, 5/5 reps
+31-47ms vs required >=106.2ms => test kills it. C advisories
+cross-checked: F1 (except BaseException :202 swallows KI) + F2 (dead
+getattr :183 — models.py:194-205 has no fetch_workers; cli.py:532,971
+don't pass it) both CONFIRMED, already registered as PERF-T11; F4/F5/
+F6/F8 confirmed non-blocking. PERF-T7 chain B->C(APPROVED)->D(PASS)
+complete. Next: PERF-T11 (B) -> orchestrator.
 
 ## PERF-T8 — Critic D final verification — PASS (2026-10-31)
 
