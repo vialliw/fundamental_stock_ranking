@@ -5882,3 +5882,4 @@ Verdict: **PASS**. Marking PERF-T6 done; perf cycle B/C/D chain complete.
 
 [2026-10-31T17:35:34.581793+00:00] [CRITIC] claimed PERF-T6
 [2026-10-31T17:35:37.447549+00:00] [CRITIC] completed PERF-T6 -> PASS: all ACs re-verified — cli.py:781 store(m,ad); _facts_by_cik metrics.py:74-76 + 4 use sites; runner.py:134/143/150-153 delta formula + unbounded actions/invalidation; pytest 54/54 pass 49.07s; prod DB confirms pre-T4 mislabel (fundamental_metrics 10-31 orphan + ranking_results 10-30 x1125); probe read_only+copy+7 non-vacuous tests
+[ORCHESTRATOR] Live parity probe (prod DB, 4 tickers APH/KLAC/LESL/O): 9122 common rows, 0 hard divergences, 0 metrics mismatches; 933 'missing in full' = pre-window 2013 legacy bars retained by delta (baseline artifact, not defect). Delta path parity PROVEN; residual = documented 14d window limit (weekly --revalidate backstop). PERF cycle B->C(APPROVED)->D(PASS) complete.
