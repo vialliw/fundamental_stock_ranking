@@ -1,6 +1,48 @@
 # Project State — Canonical Source
-Last Updated: 2026-10-31 (PERF-T10 Critic-D PASS; PERF-T7 cycle complete)
+Last Updated: 2026-10-31 (PERF-T11 Challenger-C APPROVED; cycle complete)
 Current Branch: main
+
+## PERF-T11 — Challenger C adversarial review — APPROVED (2026-10-31)
+
+**CHALLENGER-C verdict: APPROVED** (commit 5afa76b). Independent
+re-verification — B's self-report not trusted; gates re-run:
+tests/unit/test_marketdata.py 44/44 PASS (12.37s); validate-config
+clean (1220 tickers, 6 groups); own bounds probe (0/-1/17/4.5 reject;
+1/4/16/"4"/4.0 accept; True->1 lax-bool quirk, D1-class non-blocking).
+
+F1 (runner.py:193-206): collect catches `Exception` only; worker-side
+KI/SystemExit is stored on the future by the pool wrapper and
+re-raised by fut.result() in the main thread -> escapes the `with`
+-> shutdown(wait=True) drains in-flight -> propagates. No other
+capture/deferral path exists; `isinstance(entry, Exception)` at :206
+is consistent (stored entries are Exceptions or results only).
+Main-thread Ctrl+C during fut.result() takes the same route; drain
+before propagate is acceptable per spec. Deferred `raise entry` (:207)
+sits inside the original try -> ProviderSystemicError (RuntimeError,
+provider.py:46) and TickerFetchError (Exception, provider.py:51) land
+on the original handlers (:209/:221) with identical attempted/failed/
+consecutive_systemic counters, _check_rate_abort, and ProviderOutageError
+abort. KI test is non-vacuous: asserts market_prices count==0 — under
+the old `except BaseException` collect, T1 would persist before the
+deferred raise, so it kills the old pattern.
+
+F2 (models.py:206 + validator :282-287 [1,16]; config.yaml:55
+`fetch_workers: 4`; runner.py:177 `max(1, int(fetch_workers or
+md.fetch_workers))`): kwarg overrides config; kwarg=0 falls to config
+(bounded >=1, acceptable — consistent with prior F8 advisory); negative
+kwarg -> max(1,·)=1 unchanged. `_DEFAULT_FETCH_WORKERS` fully removed
+(grep clean — only blackboard history references remain). All
+run_prices callers pass real MarketDataConfig (cli.py:532/971 via
+app.market_data; parity probe; _md helpers) — direct attribute access
+safe; pydantic default 4 keeps legacy constructions valid.
+
+Scope: git show --stat = declared 3 output files + disclosed
+test_marketdata.py + blackboard only (incl. PERF-T11.lock cleanup).
+Minor note (non-blocking): a worker KI at a later index propagates at
+its collect index under the ticker-ordered drain, not literally at
+raise time — inherent to ordered collection, no corruption.
+
+Verdict: APPROVED. PERF-T11 cycle complete. Next: orchestrator.
 
 ## PERF-T7 — Critic D final verification — PASS (2026-10-31)
 
@@ -2156,3 +2198,6 @@ unlocked mutation; scope clean. Advisories: F1 `except BaseException`
 swallows Ctrl+C during fetch-collect (runner.py:199-203); F2 dead
 `getattr(md,"fetch_workers",0)` config shim (never engages). PERF-T10
 (Critic D re-verify) registered todo.
+
+## Round-2 cycle CLOSED (2026-10-31)
+PERF-T7 parallel fetch: B->C->D all PASS. PERF-T8 batch price lookup: B->C->D all PASS. PERF-T11 advisory fixes: B->C APPROVED. All evidence in EVENTS.log. Ships with Monday 23:00 scheduled run.
