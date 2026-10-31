@@ -449,6 +449,27 @@ def compute_valuation(
             m: g.to_dict("records") for m, g in grp.groupby("metric_name")
         }
 
+    # --- batch PIT price rows (one set-based query) -----------------
+    # Latest market_prices row per ticker at price_date <= D for the
+    # canonical source — identical row selection to price_row_asof; a
+    # missing ticker yields the same None downstream. The fetch set
+    # covers every companies ticker plus issuer component classes
+    # (multi-class market-cap legs price through the same lookup).
+    # Injected stores without the batch method keep the per-ticker
+    # path so the test seam is unchanged.
+    if hasattr(price_store, "price_rows_asof"):
+        _want = set(tickers)
+        for _members in (issuers or {}).values():
+            for _m in _members:
+                if _m.get("ticker") is not None:
+                    _want.add(_m["ticker"])
+        _price_row = price_store.price_rows_asof(
+            sorted(_want), D, price_source
+        ).get
+    else:
+        def _price_row(t: str) -> dict[str, Any] | None:
+            return price_store.price_row_asof(t, D, price_source)
+
     rows: list[dict[str, Any]] = []
     for ticker in tickers:
         rec = _empty_row()
@@ -456,7 +477,7 @@ def compute_valuation(
         ticker_facts = by_ticker_metric.get(ticker, {})
 
         # ---------------- price selection ---------------------------
-        price_row = price_store.price_row_asof(ticker, D, price_source)
+        price_row = _price_row(ticker)
         reasons: dict[str, str] = {}
         price_asof: date | None = None
         price_currency: str | None = None
@@ -802,7 +823,7 @@ def compute_valuation(
                     for m in members:
                         c_ticker = m["ticker"]
                         prow = (
-                            price_store.price_row_asof(c_ticker, D, price_source)
+                            _price_row(c_ticker)
                             if c_ticker != ticker
                             else price_row
                         )

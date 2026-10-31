@@ -156,6 +156,38 @@ class MarketPriceStore:
         )
         return None if df.empty else df.iloc[0].to_dict()
 
+    def price_rows_asof(
+        self,
+        tickers: Iterable[str],
+        asof: date,
+        source: str | None = None,
+    ) -> dict[str, dict[str, Any]]:
+        """Set-based PIT contract: ONE query returning the latest
+        market_prices row per ticker at MAX(price_date <= asof) for the
+        given (or configured canonical) source.
+
+        Row selection is identical to price_row_asof — same WHERE
+        (ticker, source, price_date <= asof; NULL price_date excluded by
+        the <= predicate), same "latest price_date" ordering. Ties
+        cannot differ: (ticker, price_date, source) is the PRIMARY KEY,
+        so each ticker partition has at most one row per price_date and
+        row_number() ORDER BY price_date DESC picks the same single
+        candidate LIMIT 1 would. A ticker with no qualifying row is
+        absent from the mapping (same as price_row_asof -> None)."""
+        src = source or self.active_source
+        tickers = list(tickers)
+        if not tickers:
+            return {}
+        placeholders = ", ".join(["?"] * len(tickers))
+        df = self.db.query_df(
+            f"SELECT * FROM market_prices WHERE ticker IN ({placeholders}) "
+            f"AND source = ? AND price_date <= ? "
+            f"QUALIFY row_number() OVER ("
+            f"PARTITION BY ticker ORDER BY price_date DESC) = 1",
+            [*tickers, src, asof],
+        )
+        return {r["ticker"]: r for r in df.to_dict("records")}
+
     def price_coverage(
         self, tickers: Iterable[str], end: date, source: str | None = None
     ) -> pd.DataFrame:
