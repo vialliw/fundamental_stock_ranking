@@ -250,7 +250,7 @@
     "id": "P38-I1",
     "title": "P3.8 proof-of-mechanism: filing-level SEC extraction of shares concepts for the 97-ticker gap",
     "role": "executor",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "P38-T2"
     ],
