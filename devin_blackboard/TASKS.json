@@ -1,0 +1,35 @@
+[
+  {
+    "id": "PERF-T1",
+    "title": "Metrics engine: cik-partitioned facts + shared frame in daily",
+    "role": "executor",
+    "status": "done",
+    "depends_on": [],
+    "input_files": ["src/stock_fundamental/fundamentals/metrics.py", "src/stock_fundamental/cli.py"],
+    "output_files": ["src/stock_fundamental/fundamentals/metrics.py", "src/stock_fundamental/cli.py"],
+    "acceptance_criteria": "facts partitioned by cik once; per-company scans use slices; daily computes metrics once and rank reuses frame; semantics unchanged (tests pass)",
+    "assigned_to": "A (orchestrator-implemented, disclosed override)"
+  },
+  {
+    "id": "PERF-T2",
+    "title": "Prices: delta fetch bounded by stored coverage (14d overlap)",
+    "role": "executor",
+    "status": "done",
+    "depends_on": [],
+    "input_files": ["src/stock_fundamental/marketdata/runner.py"],
+    "output_files": ["src/stock_fundamental/marketdata/runner.py"],
+    "acceptance_criteria": "per-ticker start = max(global_start, last_stored_date - 14d); full window when no stored rows; action stream + invalidation path untouched; tests pass",
+    "assigned_to": "A (orchestrator-implemented, disclosed override)"
+  },
+  {
+    "id": "PERF-T3",
+    "title": "Challenger review of PERF-T1 + PERF-T2 diffs",
+    "role": "challenger",
+    "status": "todo",
+    "depends_on": ["PERF-T1", "PERF-T2"],
+    "input_files": ["src/stock_fundamental/fundamentals/metrics.py", "src/stock_fundamental/marketdata/runner.py", "src/stock_fundamental/cli.py"],
+    "output_files": ["devin_blackboard/EVENTS.log", "devin_blackboard/STATE.md"],
+    "acceptance_criteria": "adversarial review of both diffs: correctness, semantic drift, edge cases (empty facts, cik missing, backdated --date, no stored prices, eff_start>fetch_end), test fidelity. Verdict APPROVED or NEEDS-WORK with file:line evidence.",
+    "assigned_to": "C"
+  }
+]
