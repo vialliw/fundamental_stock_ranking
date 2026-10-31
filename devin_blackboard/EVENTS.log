@@ -5980,3 +5980,9 @@ C-A4 (trivial): '18 metric names' -> actual 19; S1 'EV MISSING 306 + STALE 10' s
 Verdict: APPROVED - AC1 fully satisfied (all 1,125 classified, mutually exclusive, PIT status, per-bucket recovery w/ assumptions, 48 individually explained, verbatim EV formula recorded); advisories are localized prose corrections for a follow-up, not classification defects. Registering P38-T2 (critic, D) for independent count verification.
 
 [2026-10-31T22:39:22.969560+00:00] [CRITIC] claimed P38-T2
+[CRITIC-D] P38-T2 adjudicated ledger prose corrections (post-verification, commit pending):
+D-A1 (=C-A1 CONFIRMED): §7 — ISRG re-attributed from "issuer stopped tagging capex" to normalization divergence (raw mapped PaymentsToAcquireProductiveAssets 470 rows through 2026-06-30, normalized capex=0; concept IS in xbrl_mapping capital_exercising list); MNST caveat added (raw EPS only under DilutedEarningsPerShareProForma/IncomeLossFromContinuingOperationsPerDilutedShare — map-name gap, "122 NO_FACTS re-normalizable" assumes map widening). Counts untouched (verified exact independently: NO_FACTS 122 with per-metric split 64/25/16/16/11/8/6 matching ledger).
+D-A2 (=C-A2 CONFIRMED, strengthened): §9 — "all six peer_group percentiles are NULL" replaced; actual is NULL-where-obs<5 with 10/48 rows (not C's 7) carrying >=1 populated percentile: CART, ITIC, CTAS, CPRT, ETSY, VMC, MLM, GOOGL, MTCH, ODFL.
+D-A3 (=C-A3 CONFIRMED): §4 — "dei rows DO exist for these issuers" qualified: 90/97 have dei rows; ABLV, AOS, AZN, GRAB, JD, NU, YMM have zero (exactly C's 7).
+D-A4 (=C-A4 CONFIRMED): §1 reason-vocab shorthand expanded to actual codes MISSING_DENOMINATOR/STALE_PRICE + NO_GROUP note (13 inst/9 rows in valuation_relative_reasons); §3 "18 metric names" -> 19.
+D-A5 (D-found nit): §4 heading "107 incl. STALE" corrected — 117 market_cap-NULL total = 97 (a) + 10 (c) + 10 STALE_PRICE.

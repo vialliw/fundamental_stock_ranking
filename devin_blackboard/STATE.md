@@ -1,6 +1,34 @@
 # Project State — Canonical Source
-Last Updated: 2026-10-31 (P38-T1 Challenger-C APPROVED w/ advisories; critic gate P38-T2 open)
+Last Updated: 2026-10-31 (P38-T2 Critic-D PASS w/ adjudicated prose patches; P3.8 R0 gate closed)
 Current Branch: main
+
+## P38-T2 — Critic D final verification — PASS (2026-10-31)
+
+**CRITIC-D verdict: PASS** on R0 ledger (8d94174) + adjudicated prose
+patches. Independent re-derivation — B/C self-reports NOT trusted; own
+classifier from ranking_results columns + facts tables diffed against
+Appendix A: distribution 103/97/10/199/221/398/5/82/10 = 1,125 EXACT,
+**0/1,125 per-row mismatches** (primary + status + scored), scored-by-
+bucket 103/0/0/82/147/219/0/34/0 identical. (a): 0 raw ECS/CSSO +
+0 normalized shares_outstanding at cik level for all 97. (c): all 10
+UNKNOWN/UNVERIFIED events confirmed in-window (NAAS=4). 48-empty:
+each row verified individually — 8/8 abs metrics non-NULL, mcount=6,
+obs<5, cov<0.5, unscored; §9.1 obs vectors+coverage 48/48 exact match
+to DB. FOX cap=119.44 (63.24+56.20 × 1.0sh). NPD 472 rows/778 inst
+exact per-metric. (g) 186/10/3 exact. stale-10 lag≥8d (min=8, ACA).
+ADR 16 rows/15 issuers, JD r=2, YMM r=20. foreign-5 = ASML/BWMX/MNSO/
+NOA/NOK. min norm facts/cik=136. EV verbatim §4.1:798==engine.py:1069.
+NO_FACTS 122 + per-metric split 64/25/16/16/11/8/6 exact. Named
+divergences verified: DECK 2016-03-31/AMZN 2017-03-31 vs raw 2026-06-30,
+CF norm=0 vs raw ProfitLoss 740, LLY kw-matched raw through 2026-06-30.
+307/743 pair-count plausible, definition-dependent (my broader probe:
+386/1066). E1/E2 corrections verified: cap-NULL 117 (107+10 STALE),
+EV-NULL 321=117+199+5. Sector table §10 exact (Tech 206/141=68.4%,
+RE 56/12=21.4%, CS 39/5=12.8%). Recovery math consistent (+145-190→
+64.9-68.9%; S3→~73-77%; ~850/1125≈75%). Advisory adjudication logged
+(EVENTS D-A1..D-A5): all 4 C advisories CONFIRMED and patched in
+ledger prose (C-A2 strengthened: 10/48 not 7/48). No count/classification
+changes. Next: orchestrator.
 
 ## P38-T1 — Challenger C adversarial review — APPROVED (2026-10-31)
 
