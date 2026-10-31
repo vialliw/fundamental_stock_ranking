@@ -193,7 +193,7 @@
     "id": "PERF-T11",
     "title": "T7 advisories: KeyboardInterrupt-safe collect phase + real fetch_workers config knob",
     "role": "executor",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "PERF-T7"
     ],

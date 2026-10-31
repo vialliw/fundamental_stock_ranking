@@ -817,6 +817,63 @@ class TestParallelFetch:
         assert rep["failed"] == 5
         assert rep["attempted"] == 7
 
+    def test_config_fetch_workers_sizes_pool(self, mdb, monkeypatch):
+        """market_data.fetch_workers sizes the pool when the run_prices
+        kwarg is absent; the kwarg still overrides the config value."""
+        import stock_fundamental.marketdata.runner as runner_mod
+
+        seen: list[int] = []
+        orig = runner_mod.ThreadPoolExecutor
+
+        class Spy(orig):
+            def __init__(self, *a, **kw):
+                seen.append(kw["max_workers"])
+                super().__init__(*a, **kw)
+
+        monkeypatch.setattr(runner_mod, "ThreadPoolExecutor", Spy)
+        tickers = ["T0", "T1"]
+        # No kwarg -> config value (3) sizes the pool.
+        run_prices(
+            db=mdb, config=_md(provider="yfinance", fetch_workers=3),
+            tickers=tickers, start=date(2020, 8, 1), end=date(2020, 9, 2),
+            registry=REGISTRY, clock=lambda: date(2020, 9, 3),
+            provider=FakeProvider(bars=BARS),
+        )
+        # kwarg -> overrides the config value (3) with 2.
+        run_prices(
+            db=mdb, config=_md(provider="yfinance", fetch_workers=3),
+            tickers=tickers, start=date(2020, 8, 1), end=date(2020, 9, 2),
+            registry=REGISTRY, clock=lambda: date(2020, 9, 3),
+            provider=FakeProvider(bars=BARS), fetch_workers=2,
+        )
+        assert seen == [3, 2]
+
+    def test_keyboard_interrupt_not_deferred(self, mdb):
+        """A non-Exception BaseException from a worker must escape the
+        collect phase immediately — it is NOT captured for the deferred
+        ticker-order re-raise, so earlier tickers are never processed
+        or persisted before the interrupt propagates."""
+        class KIProvider(FakeProvider):
+            def fetch_history(self, ticker, start, end):
+                if ticker == "T2":
+                    raise KeyboardInterrupt
+                return super().fetch_history(ticker, start, end)
+
+        with pytest.raises(KeyboardInterrupt):
+            run_prices(
+                db=mdb, config=_md(provider="yfinance"),
+                tickers=["T1", "T2"], start=date(2020, 8, 1),
+                end=date(2020, 9, 2), registry=REGISTRY,
+                clock=lambda: date(2020, 9, 3),
+                provider=KIProvider(bars=BARS), fetch_workers=2,
+            )
+        # T1's fetch completed but its result was never processed —
+        # under the old BaseException catch the interrupt was deferred
+        # until index-1 processing and T1 would have been persisted.
+        assert mdb.query_df(
+            "SELECT COUNT(*) c FROM market_prices"
+        ).iloc[0]["c"] == 0
+
 
 # ----------------------------------------------------- rate limiter
 

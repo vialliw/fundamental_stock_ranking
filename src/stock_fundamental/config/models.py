@@ -201,6 +201,9 @@ class MarketDataConfig(BaseModel):
     outage_probe_n: int
     outage_min_attempts: int
     max_failure_rate: float
+    # Width of the bounded parallel fetch pool used by run_prices — the
+    # per-call fetch_workers kwarg overrides this value.
+    fetch_workers: int = 4
     rate_limit: MarketDataRateLimitConfig
     reconstruction: ReconstructionConfig
 
@@ -274,6 +277,13 @@ class MarketDataConfig(BaseModel):
             raise ValueError(
                 "market_data.max_failure_rate must satisfy 0.0 <= v < 1.0"
             )
+        return v
+
+    @field_validator("fetch_workers")
+    @classmethod
+    def _fw(cls, v: int) -> int:
+        if not 1 <= v <= 16:
+            raise ValueError("market_data.fetch_workers must be in [1, 16]")
         return v
 
 

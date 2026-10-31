@@ -27,12 +27,6 @@ class ProviderOutageError(RuntimeError):
     abort per the frozen contract."""
 
 
-# Default width of the bounded fetch pool — used when neither the
-# run_prices fetch_workers kwarg nor a market_data.fetch_workers
-# config field overrides it.
-_DEFAULT_FETCH_WORKERS = 4
-
-
 def _price_status(last_date, asof: date, lag: int) -> str:
     if last_date is None or pd.isna(last_date):
         return "MISSING"
@@ -171,19 +165,16 @@ def run_prices(
     # below — event ingest, reconstruction, single-writer persistence,
     # and the outage counters — runs serialized on the main thread in
     # deterministic order, identical to the serial path. A worker
-    # exception is captured during collection and re-raised at the same
+    # Exception is captured during collection and re-raised at the same
     # control-flow point, keeping ProviderSystemicError /
-    # TickerFetchError handling unchanged. Because every future is
-    # drained inside the `with` block, an outage abort below never
-    # leaves fetches queued against a dead provider.
-    pool_workers = max(
-        1,
-        int(
-            fetch_workers
-            or getattr(md, "fetch_workers", 0)
-            or _DEFAULT_FETCH_WORKERS
-        ),
-    )
+    # TickerFetchError handling unchanged (non-Exception BaseExceptions
+    # like KeyboardInterrupt propagate immediately instead). Because
+    # every future is drained inside the `with` block, an outage abort
+    # below never leaves fetches queued against a dead provider.
+    # Pool width: the run_prices fetch_workers kwarg overrides the
+    # market_data.fetch_workers config value (models.py bounds it to
+    # [1, 16]; default 4).
+    pool_workers = max(1, int(fetch_workers or md.fetch_workers))
     logger.info(
         "prices: fetch pool size %d for %d tickers",
         pool_workers, len(tickers),
@@ -199,13 +190,20 @@ def run_prices(
         for fi, fut in enumerate(futures):
             try:
                 fetched[fi] = fut.result()
-            except BaseException as exc:  # re-raised in ticker order
+            except Exception as exc:  # re-raised in ticker order
                 fetched[fi] = exc
+            # Non-Exception BaseExceptions (KeyboardInterrupt, SystemExit,
+            # GeneratorExit) are NOT collected for the deferred re-raise:
+            # they propagate out of this `with` block immediately, so a
+            # main-thread Ctrl+C during a long fetch is not eaten until
+            # the processing loop reaches that index. The executor's
+            # __exit__ still runs shutdown(wait=True), draining in-flight
+            # fetches before the interrupt continues up the stack.
 
     for i, ticker in enumerate(tickers, 1):
         entry = fetched[i - 1]
         try:
-            if isinstance(entry, BaseException):
+            if isinstance(entry, Exception):
                 raise entry
             result = entry
         except ProviderSystemicError as exc:
