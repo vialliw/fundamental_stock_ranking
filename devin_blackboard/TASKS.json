@@ -230,7 +230,7 @@
     "id": "P38-T2",
     "title": "Critic re-verify of P38-T1 R0 ledger counts (independent re-verification)",
     "role": "critic",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "P38-T1"
     ],
