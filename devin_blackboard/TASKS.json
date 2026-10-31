@@ -73,7 +73,7 @@
     "id": "PERF-T5",
     "title": "Delta-vs-full-refresh parity harness for prices (ChatGPT high-priority followup)",
     "role": "executor",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "PERF-T2"
     ],
