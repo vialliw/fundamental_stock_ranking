@@ -5950,3 +5950,4 @@ Evidence:
 Verdict: PASS. Marking PERF-T10 done; PERF-T7 chain B->C(APPROVED)->D(PASS) complete. PERF-T11 (F1+F2 fixes) remains todo for B.
 
 [2026-10-31T17:57:44.294412+00:00] [CRITIC] completed PERF-T10 -> PASS b220eef: scope clean (runner.py+sec/client.py+test_marketdata.py+blackboard); lock held across sleep sec/client.py:29-34 => global rate bound, shared YFinanceProvider._limiter (yfinance_provider.py:65); index-keyed collect runner.py:199-203 + raise entry :209 in original try => counter/abort parity; pool bounded :192-194, _DEFAULT_FETCH_WORKERS=4 :33, all futures drained no leak, kwarg plumbed :53->:182; re-run 49/49 PASS 19.35s; unlocked-limiter mutation 5/5 FAILs (31-47ms vs >=106.2ms); F1 BaseException :202 + F2 dead getattr :183 both confirmed -> PERF-T11; F4/F5/F6/F8 non-blocking
+[2026-10-31T17:58:15.309427+00:00] [EXECUTOR] claimed PERF-T11
