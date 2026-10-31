@@ -88,5 +88,26 @@
     ],
     "acceptance_criteria": "Probe runs on a temp copy of the DB (never production), compares delta-fetch reconstruction vs full-window reconstruction for representative tickers (split event, dividend-heavy, recent listing, UNAVAILABLE corpus): identical canonical close/normalized_close/price_status/reconstruction_status/factor_set_hash per (ticker,price_date); reports divergence table; unit test uses fake provider, not network",
     "assigned_to": "B"
+  },
+  {
+    "id": "PERF-T6",
+    "title": "Critic re-verify of PERF-T5 parity harness (independent re-verification)",
+    "role": "critic",
+    "status": "todo",
+    "depends_on": [
+      "PERF-T5"
+    ],
+    "input_files": [
+      "scripts/prices_parity_probe.py",
+      "tests/unit/test_parity_probe.py",
+      "src/stock_fundamental/marketdata/runner.py",
+      "src/stock_fundamental/marketdata/store.py"
+    ],
+    "output_files": [
+      "devin_blackboard/EVENTS.log",
+      "devin_blackboard/STATE.md"
+    ],
+    "acceptance_criteria": "Independent re-verification — do not trust B/C self-reports: re-run tests/unit/test_parity_probe.py; verify StoredReplayProvider fidelity (honors [start,end), replays stored V/provider_version vs hash inputs); confirm wiped-coverage full rebuild is genuine (price_coverage reads market_prices); confirm read-only source + WAL-copy safety; assess C advisories F1-F5 incl. 2446ba0 bundled-scope finding and V/version hash-divergence bucketing on real DB. Verdict PASS or FAIL with file:line evidence.",
+    "assigned_to": "D"
   }
 ]

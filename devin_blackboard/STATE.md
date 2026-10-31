@@ -2073,3 +2073,5 @@ REV-si_hraw_review-g2. Awaiting user direction.
 
 ## 2026-10-31 PERF cycle
 PERF-T1/T2 implemented by A (override); C verdict NEEDS-WORK (1 blocking -> PERF-T4 fixed); minors logged. D (Critic) pass pending next session.
+
+PERF-T5 APPROVED by C (non-vacuous, sound methodology). F1 adjudicated KEEP. PERF-T6 (Critic D re-verify) pending; live DB probe pending (DB locked by Flight/ingestion).
