@@ -214,7 +214,7 @@
     "id": "P38-T1",
     "title": "P3.8 R0 full-universe root-cause ledger (spec AC1 gate)",
     "role": "executor",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [],
     "input_files": [
       "docs/tasks/P3.8_valuation_coverage_remediation.md",
