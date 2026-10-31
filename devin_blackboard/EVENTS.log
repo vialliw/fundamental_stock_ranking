@@ -5933,3 +5933,5 @@ C7 Scope: git show --stat b220eef = runner.py + sec/client.py + test_marketdata.
 Verdict: APPROVED — all binding checks pass; F1/F2 advisories logged for follow-up. Registering PERF-T10 (critic for T7, todo, assigned D).
 
 [ORCHESTRATOR] T7 C-verdict APPROVED w/ advisories; PERF-T11 registered for F1 (BaseException swallows KI in collect phase) + F2 (dead getattr config knob). Non-blocking; D gate proceeds.
+
+[2026-10-31T17:57:19.085829+00:00] [CRITIC] claimed PERF-T10
