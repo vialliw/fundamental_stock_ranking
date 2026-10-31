@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from typing import Any, Callable, Iterable
 
@@ -26,6 +27,12 @@ class ProviderOutageError(RuntimeError):
     abort per the frozen contract."""
 
 
+# Default width of the bounded fetch pool — used when neither the
+# run_prices fetch_workers kwarg nor a market_data.fetch_workers
+# config field overrides it.
+_DEFAULT_FETCH_WORKERS = 4
+
+
 def _price_status(last_date, asof: date, lag: int) -> str:
     if last_date is None or pd.isna(last_date):
         return "MISSING"
@@ -43,6 +50,7 @@ def run_prices(
     clock: Callable[[], date] | None = None,
     provider: PriceProvider | None = None,
     revalidate_only: bool = False,
+    fetch_workers: int | None = None,
 ) -> dict[str, Any]:
     """Fetch + reconstruct + persist prices for the universe.
 
@@ -146,13 +154,60 @@ def run_prices(
         if not coverage.empty else {}
     )
 
-    for i, ticker in enumerate(tickers, 1):
-        last_d = last_dates.get(ticker)
-        eff_start = start if last_d is None else max(
-            start, last_d - timedelta(days=_DELTA_OVERLAP_DAYS)
+    # Per-ticker effective fetch starts — precomputed so the network
+    # fetches can run concurrently while delta-fetch semantics are
+    # unchanged.
+    eff_starts = [
+        start if last_dates.get(t) is None
+        else max(
+            start, last_dates[t] - timedelta(days=_DELTA_OVERLAP_DAYS)
         )
+        for t in tickers
+    ]
+
+    # Bounded fetch pool: ONLY provider.fetch_history runs on worker
+    # threads. Results are collected strictly in ticker order into an
+    # index-keyed dict (NOT as_completed order), so the processing loop
+    # below — event ingest, reconstruction, single-writer persistence,
+    # and the outage counters — runs serialized on the main thread in
+    # deterministic order, identical to the serial path. A worker
+    # exception is captured during collection and re-raised at the same
+    # control-flow point, keeping ProviderSystemicError /
+    # TickerFetchError handling unchanged. Because every future is
+    # drained inside the `with` block, an outage abort below never
+    # leaves fetches queued against a dead provider.
+    pool_workers = max(
+        1,
+        int(
+            fetch_workers
+            or getattr(md, "fetch_workers", 0)
+            or _DEFAULT_FETCH_WORKERS
+        ),
+    )
+    logger.info(
+        "prices: fetch pool size %d for %d tickers",
+        pool_workers, len(tickers),
+    )
+    fetched: dict[int, Any] = {}
+    with ThreadPoolExecutor(
+        max_workers=pool_workers, thread_name_prefix="price-fetch"
+    ) as pool:
+        futures = [
+            pool.submit(provider.fetch_history, t, s, fetch_end)
+            for t, s in zip(tickers, eff_starts)
+        ]
+        for fi, fut in enumerate(futures):
+            try:
+                fetched[fi] = fut.result()
+            except BaseException as exc:  # re-raised in ticker order
+                fetched[fi] = exc
+
+    for i, ticker in enumerate(tickers, 1):
+        entry = fetched[i - 1]
         try:
-            result = provider.fetch_history(ticker, eff_start, fetch_end)
+            if isinstance(entry, BaseException):
+                raise entry
+            result = entry
         except ProviderSystemicError as exc:
             attempted += 1
             failed += 1

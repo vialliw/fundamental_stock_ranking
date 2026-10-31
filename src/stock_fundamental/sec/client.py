@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 import time
 from typing import Any
 
@@ -16,13 +17,21 @@ class RateLimiter:
     def __init__(self, requests_per_second: float):
         self.min_interval = 1.0 / requests_per_second if requests_per_second > 0.0 else 0.0
         self._last_request = 0.0
+        self._lock = threading.Lock()
 
     def acquire(self) -> None:
-        now = time.monotonic()
-        elapsed = now - self._last_request
-        if elapsed < self.min_interval:
-            time.sleep(self.min_interval - elapsed)
-        self._last_request = time.monotonic()
+        # The lock is held across the sleep so acquire() calls are
+        # serialized: requests stay spaced min_interval apart globally
+        # even when several worker threads share one limiter instance
+        # (e.g. the market-data fetch pool). Without it the read-
+        # modify-write on _last_request races and the effective rate
+        # scales with the worker count.
+        with self._lock:
+            now = time.monotonic()
+            elapsed = now - self._last_request
+            if elapsed < self.min_interval:
+                time.sleep(self.min_interval - elapsed)
+            self._last_request = time.monotonic()
 
 
 class SECClient:

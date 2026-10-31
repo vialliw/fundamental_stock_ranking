@@ -647,15 +647,18 @@ class TestRunner:
             exc=lambda t: ProviderSystemicError("down"), calls=calls
         )
         md = _md()
-        with pytest.raises(ProviderOutageError):
+        tickers = [f"T{i}" for i in range(30)]
+        with pytest.raises(ProviderOutageError, match="5 consecutive"):
             run_prices(
-                db=mdb, config=md,
-                tickers=[f"T{i}" for i in range(30)],
+                db=mdb, config=md, tickers=tickers,
                 start=date(2020, 8, 1), end=date(2020, 9, 2),
                 registry=REGISTRY, clock=lambda: date(2020, 9, 3),
                 provider=prov,
             )
-        assert len(calls) == md.outage_probe_n  # 5 consecutive systemic
+        # Fetch-pool prefetch submits every ticker up front; the abort
+        # still trips when the 5th consecutive systemic error is
+        # processed in ticker order (see "5 consecutive" above).
+        assert len(calls) == len(tickers)
 
     def test_failure_rate_abort(self, mdb):
         def exc(t):
@@ -710,6 +713,147 @@ class TestRunner:
         rep = self._run(mdb, prov)
         assert rep["missing_tickers"] == ["TEST"]
         assert rep["failed"] == 0
+
+
+# ------------------------------------------------------- fetch pool
+
+class TestParallelFetch:
+    """The bounded fetch pool must be observationally identical to the
+    serial path: same persisted rows, same counters, same abort
+    semantics — only the network fetches run concurrently."""
+
+    def _run(self, db, provider, tickers, workers):
+        return run_prices(
+            db=db, config=_md(provider="yfinance"), tickers=list(tickers),
+            start=date(2020, 8, 1), end=date(2020, 9, 2),
+            registry=REGISTRY, clock=lambda: date(2020, 9, 3),
+            provider=provider, fetch_workers=workers,
+        )
+
+    def test_parallel_parity_with_serial(self, tmp_path):
+        """workers=1 vs workers=8: identical report + persisted rows."""
+        from stock_fundamental.storage.duckdb import DuckDBManager
+
+        tickers = [f"T{i}" for i in range(8)]
+        reports, frames = [], []
+        for workers in (1, 8):
+            db = DuckDBManager(tmp_path / f"w{workers}.duckdb")
+            rep = self._run(
+                db, FakeProvider(bars=BARS, events=[SPLIT]),
+                tickers, workers,
+            )
+            reports.append(rep)
+            prices = db.query_df(
+                "SELECT * FROM market_prices ORDER BY ticker, price_date"
+            ).drop(columns=["retrieved_at"])
+            hist = db.query_df(
+                "SELECT * FROM market_price_reconstruction_history "
+                "ORDER BY ticker, price_date"
+            ).drop(columns=["computed_at"])
+            frames.append((prices, hist))
+            db.close()
+        assert reports[0] == reports[1]
+        pd.testing.assert_frame_equal(frames[0][0], frames[1][0])
+        pd.testing.assert_frame_equal(frames[0][1], frames[1][1])
+
+    def test_persistence_serialized_in_ticker_order(
+        self, mdb, monkeypatch
+    ):
+        """Out-of-order fetch completion must NOT reorder persistence:
+        upserts stay serialized on the main thread in ticker order."""
+        import threading
+        import time
+
+        tickers = [f"T{i}" for i in range(6)]
+        # Later tickers finish first — completion order is reversed
+        # relative to submission order.
+        delay = {t: (len(tickers) - 1 - i) * 0.05
+                 for i, t in enumerate(tickers)}
+        threads = []
+
+        class SlowProvider(FakeProvider):
+            def fetch_history(self, ticker, start, end):
+                threads.append(threading.current_thread().name)
+                time.sleep(delay[ticker])
+                return super().fetch_history(ticker, start, end)
+
+        upsert_order = []
+        orig = MarketPriceStore.upsert_prices
+
+        def spy(self, rows):
+            # one entry per ticker (BARS carries several rows each)
+            upsert_order.extend(
+                dict.fromkeys(r["ticker"] for r in rows)
+            )
+            return orig(self, rows)
+
+        monkeypatch.setattr(MarketPriceStore, "upsert_prices", spy)
+        rep = self._run(mdb, SlowProvider(bars=BARS), tickers, workers=4)
+        assert rep["covered"] == len(tickers)
+        assert upsert_order == tickers  # deterministic ticker order
+        assert len(set(threads)) > 1  # fetches really ran on workers
+
+    def test_worker_exceptions_keep_serial_semantics(self, mdb):
+        """A mix of systemic + ticker errors applied in ticker order:
+        identical counters to the serial path."""
+        def exc(t):
+            if t.startswith("SYS"):
+                return ProviderSystemicError("down")
+            if t.startswith("BAD"):
+                return TickerFetchError("bad")
+            return None
+
+        class P(FakeProvider):
+            def fetch_history(self, ticker, start, end):
+                e = exc(ticker)
+                if e:
+                    raise e
+                return super().fetch_history(ticker, start, end)
+
+        # 4 systemic (< probe 5), success resets, then a ticker error
+        tickers = [f"SYS{i}" for i in range(4)] + ["OK1", "BAD1", "OK2"]
+        rep = self._run(mdb, P(), tickers, workers=4)
+        assert rep["covered"] == 2
+        assert rep["failed"] == 5
+        assert rep["attempted"] == 7
+
+
+# ----------------------------------------------------- rate limiter
+
+class TestRateLimiterThreadSafety:
+    def test_acquire_serialized_across_threads(self):
+        """N threads x M acquires on one shared limiter must respect the
+        global rate: K acquires span at least (K-1)*min_interval."""
+        import threading
+        import time
+
+        from stock_fundamental.sec.client import RateLimiter
+
+        n_threads, per_thread = 4, 15
+        lim = RateLimiter(requests_per_second=500.0)  # 2 ms interval
+        barrier = threading.Barrier(n_threads)
+        starts, ends = [], []
+
+        def work():
+            barrier.wait()
+            starts.append(time.monotonic())
+            for _ in range(per_thread):
+                lim.acquire()
+            ends.append(time.monotonic())
+
+        ts = [
+            threading.Thread(target=work) for _ in range(n_threads)
+        ]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+
+        total = n_threads * per_thread
+        span = max(ends) - min(starts)
+        # 10% tolerance absorbs clock/scheduling jitter; an UNLOCKED
+        # limiter would let the 4 threads race through in ~1/4 the time.
+        assert span >= (total - 1) * lim.min_interval * 0.9
 
 
 # ---------------------------------------------------------------- config
