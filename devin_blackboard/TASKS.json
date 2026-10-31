@@ -66,7 +66,7 @@
     "output_files": [
       "src/stock_fundamental/cli.py"
     ],
-    "acceptance_criteria": "engine.store(m, ad) — metrics tagged with snapshot date not today",
+    "acceptance_criteria": "engine.store(m, ad) \u2014 metrics tagged with snapshot date not today",
     "assigned_to": "A (orchestrator-implemented, disclosed override)"
   },
   {
@@ -107,7 +107,7 @@
       "devin_blackboard/EVENTS.log",
       "devin_blackboard/STATE.md"
     ],
-    "acceptance_criteria": "Independent re-verification — do not trust B/C self-reports: re-run tests/unit/test_parity_probe.py; verify StoredReplayProvider fidelity (honors [start,end), replays stored V/provider_version vs hash inputs); confirm wiped-coverage full rebuild is genuine (price_coverage reads market_prices); confirm read-only source + WAL-copy safety; assess C advisories F1-F5 incl. 2446ba0 bundled-scope finding and V/version hash-divergence bucketing on real DB. Verdict PASS or FAIL with file:line evidence.",
+    "acceptance_criteria": "Independent re-verification \u2014 do not trust B/C self-reports: re-run tests/unit/test_parity_probe.py; verify StoredReplayProvider fidelity (honors [start,end), replays stored V/provider_version vs hash inputs); confirm wiped-coverage full rebuild is genuine (price_coverage reads market_prices); confirm read-only source + WAL-copy safety; assess C advisories F1-F5 incl. 2446ba0 bundled-scope finding and V/version hash-divergence bucketing on real DB. Verdict PASS or FAIL with file:line evidence.",
     "assigned_to": "D"
   },
   {
@@ -165,7 +165,7 @@
       "devin_blackboard/EVENTS.log",
       "devin_blackboard/STATE.md"
     ],
-    "acceptance_criteria": "Independent re-verification — do not trust B/C self-reports: re-run tests/unit/test_price_rows_asof.py + tests/unit -k 'valuation or marketdata'; verify QUALIFY row selection == price_row_asof semantics incl. the PK tie-break claim (ticker,price_date,source — duckdb.py:293), source default resolution, NULL-close/UNAVAILABLE rows, missing tickers; verify hasattr fallback dispatch (FakePriceStore test seam stays per-ticker) and prefetch-set completeness (companies ∪ issuer member tickers vs every _price_row call site, engine.py:480/826); assess C advisories A1-A3 (undeclared test file in output_files, ~1133-param IN-list untested at scale, duck-typed hasattr). Verdict PASS or FAIL with file:line evidence.",
+    "acceptance_criteria": "Independent re-verification \u2014 do not trust B/C self-reports: re-run tests/unit/test_price_rows_asof.py + tests/unit -k 'valuation or marketdata'; verify QUALIFY row selection == price_row_asof semantics incl. the PK tie-break claim (ticker,price_date,source \u2014 duckdb.py:293), source default resolution, NULL-close/UNAVAILABLE rows, missing tickers; verify hasattr fallback dispatch (FakePriceStore test seam stays per-ticker) and prefetch-set completeness (companies \u222a issuer member tickers vs every _price_row call site, engine.py:480/826); assess C advisories A1-A3 (undeclared test file in output_files, ~1133-param IN-list untested at scale, duck-typed hasattr). Verdict PASS or FAIL with file:line evidence.",
     "assigned_to": "D"
   },
   {
@@ -186,7 +186,28 @@
       "devin_blackboard/EVENTS.log",
       "devin_blackboard/STATE.md"
     ],
-    "acceptance_criteria": "Independent re-verification — do not trust B/C self-reports: re-run tests/unit/test_marketdata.py; verify RateLimiter lock bounds rate globally under N workers; verify serial-vs-parallel persisted-state parity (all market tables); verify exception/abort parity (consecutive_systemic, ProviderOutageError, rate abort); assess C findings F1 (except BaseException swallows KeyboardInterrupt during collect at runner.py:199-203) + F2 (dead getattr fetch_workers config shim, runner.py:183) + F4/F5/F6 advisories. Verdict PASS or FAIL with file:line evidence.",
+    "acceptance_criteria": "Independent re-verification \u2014 do not trust B/C self-reports: re-run tests/unit/test_marketdata.py; verify RateLimiter lock bounds rate globally under N workers; verify serial-vs-parallel persisted-state parity (all market tables); verify exception/abort parity (consecutive_systemic, ProviderOutageError, rate abort); assess C findings F1 (except BaseException swallows KeyboardInterrupt during collect at runner.py:199-203) + F2 (dead getattr fetch_workers config shim, runner.py:183) + F4/F5/F6 advisories. Verdict PASS or FAIL with file:line evidence.",
     "assigned_to": "D"
+  },
+  {
+    "id": "PERF-T11",
+    "title": "T7 advisories: KeyboardInterrupt-safe collect phase + real fetch_workers config knob",
+    "role": "executor",
+    "status": "todo",
+    "depends_on": [
+      "PERF-T7"
+    ],
+    "input_files": [
+      "src/stock_fundamental/marketdata/runner.py",
+      "src/stock_fundamental/config/models.py",
+      "config/config.yaml"
+    ],
+    "output_files": [
+      "src/stock_fundamental/marketdata/runner.py",
+      "src/stock_fundamental/config/models.py",
+      "config/config.yaml"
+    ],
+    "acceptance_criteria": "collect-phase catches Exception not BaseException (KI/SE propagate immediately); fetch_workers config field wired end-to-end (models+config+runner getattr)",
+    "assigned_to": "B"
   }
 ]
