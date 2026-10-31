@@ -127,9 +127,32 @@ def run_prices(
     fetch_end = end + timedelta(days=1)
 
     tickers = list(tickers)
+
+    # Overlap window (calendar days) re-fetched past the last stored
+    # date — absorbs provider corrections near the boundary while keeping
+    # the tail fetch small.
+    _DELTA_OVERLAP_DAYS = 14
+
+    # Delta fetch: bound each ticker's fetch start by its stored coverage
+    # instead of re-pulling the full history window every run. Only the
+    # tail (last stored date minus overlap) is re-fetched — new bars are
+    # reconstructed standalone from the *full* event corpus, and the
+    # invalidation path below still repairs history on any event-corpus
+    # change, so PIT parity and provenance are preserved. Tickers with no
+    # stored rows fetch the complete window.
+    coverage = price_store.price_coverage(tickers, end, source)
+    last_dates = (
+        {r["ticker"]: pd_to_date(r["last_date"]) for _, r in coverage.iterrows()}
+        if not coverage.empty else {}
+    )
+
     for i, ticker in enumerate(tickers, 1):
+        last_d = last_dates.get(ticker)
+        eff_start = start if last_d is None else max(
+            start, last_d - timedelta(days=_DELTA_OVERLAP_DAYS)
+        )
         try:
-            result = provider.fetch_history(ticker, start, fetch_end)
+            result = provider.fetch_history(ticker, eff_start, fetch_end)
         except ProviderSystemicError as exc:
             attempted += 1
             failed += 1

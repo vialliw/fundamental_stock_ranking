@@ -441,4 +441,18 @@ class RankingExporter:
                 ].read_bytes()
             paths.update(self._publish_latest(staged))
 
+        if app.storage.prune_dated_outputs:
+            from datetime import date as _date
+
+            from .housekeeping import prune_dated_outputs
+
+            removed = prune_dated_outputs(
+                self.output_dir, _date.fromisoformat(analysis_date)
+            )
+            if removed:
+                logger.info(
+                    "pruned %d dated output(s) older than %s",
+                    removed, analysis_date,
+                )
+
         return paths

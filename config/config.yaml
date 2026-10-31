@@ -13,6 +13,7 @@ storage:
   raw_directory: "data/raw"
   parquet_directory: "data/normalized"
   output_directory: "data/output"
+  prune_dated_outputs: true      # keep only the latest dated output set
   companyfacts_mode: "r2"        # temporary | keep | r2
   submissions_mode: "r2"         # temporary | keep | r2
   cloud:

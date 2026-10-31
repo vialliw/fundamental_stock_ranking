@@ -49,6 +49,10 @@ class StorageConfig(BaseModel):
     output_directory: Path
     companyfacts_mode: Literal["temporary", "keep", "r2"] = "temporary"
     submissions_mode: Literal["temporary", "keep", "r2"] = "keep"
+    # Retention: when true, each output-writing command deletes dated
+    # artifacts strictly older than the date it just wrote — output/
+    # retains only the latest set (reporting/housekeeping.py).
+    prune_dated_outputs: bool = False
     cloud: CloudStorageConfig = Field(default_factory=CloudStorageConfig)
 
 

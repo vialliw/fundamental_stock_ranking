@@ -68,6 +68,12 @@ class MetricsEngine:
         self.app = app_config
         self.analysis_date = analysis_date or date.today()
         self.facts = self._load_facts()
+        # Per-company slices precomputed once — the per-company loop below
+        # otherwise re-scans the whole facts frame several times per ticker
+        # (staleness check, TTM builds, provenance lookup). Views, not copies.
+        self._facts_by_cik = (
+            dict(tuple(self.facts.groupby("cik"))) if not self.facts.empty else {}
+        )
 
     def _load_facts(self) -> pd.DataFrame:
         # Push point-in-time and lookback filters into SQL so we only load the
@@ -143,18 +149,23 @@ class MetricsEngine:
         return pivot
 
     def _latest_annual_filed(self, cik: str, max_fy: int) -> pd.Timestamp | None:
-        annual = self.facts[
-            (self.facts["cik"] == cik)
-            & (self.facts["fy"] == max_fy)
-            & (self.facts["metric_name"] == "revenue")
-            & ((self.facts["form"] == "10-K") | (self.facts["fp"] == "FY"))
+        facts = self._facts_by_cik.get(cik)
+        if facts is None:
+            return None
+        annual = facts[
+            (facts["fy"] == max_fy)
+            & (facts["metric_name"] == "revenue")
+            & ((facts["form"] == "10-K") | (facts["fp"] == "FY"))
         ]
         if annual.empty:
             return None
         return pd.to_datetime(annual["filed"].max())
 
     def _build_ttm(self, cik: str, metric_name: str) -> dict[str, Any] | None:
-        return build_ttm(self.facts, cik, metric_name, self.analysis_date)
+        facts = self._facts_by_cik.get(cik)
+        if facts is None:
+            return None
+        return build_ttm(facts, cik, metric_name, self.analysis_date)
 
     def _should_use_ttm(self, cik: str, max_fy: int) -> bool:
         latest_filed = self._latest_annual_filed(cik, max_fy)
@@ -262,7 +273,10 @@ class MetricsEngine:
                     revenue = ttm_revenue["value"]
                     # Previous-year TTM for YoY growth
                     prev_date = pd.to_datetime(self.analysis_date) - pd.DateOffset(years=1)
-                    ttm_rev_prev = build_ttm(self.facts, cik, "revenue", prev_date.date())
+                    ttm_rev_prev = build_ttm(
+                        self._facts_by_cik.get(cik, self.facts.iloc[:0]),
+                        cik, "revenue", prev_date.date(),
+                    )
                     revenue_prev = ttm_rev_prev["value"] if ttm_rev_prev is not None else np.nan
                 if ttm_oi is not None:
                     operating_income = ttm_oi["value"]
@@ -382,7 +396,7 @@ class MetricsEngine:
             fcf_consistency = _consistency_score(yearly_fcf_margin)
 
             # Latest available date and fiscal-period label
-            cik_facts = self.facts[self.facts["cik"] == cik]
+            cik_facts = self._facts_by_cik.get(cik, self.facts.iloc[:0])
             latest_filing = cik_facts["available_date"].max()
 
             if use_ttm:

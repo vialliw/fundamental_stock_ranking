@@ -141,7 +141,7 @@ Classification (SIC) code mappings:
    ```
    or open the file directly:
    ```powershell
-   Get-Content C:\Intel\parquet\Fundamental_stock_ranking\output\ranking_2026-10-27.csv
+   Get-Content data\output\ranking_latest.csv
    ```
 
 ## Installation & setup
@@ -271,6 +271,48 @@ commands table). The heavyweight `classification-reconcile` — the deep
 per-provider provenance reconciliation — is now a manual/audit tool,
 not part of the daily run.
 
+## Scheduled daily runs (Task Scheduler)
+
+The `FundamentalRanking-Daily` task runs `daily` every **weekday at
+23:00 local time** via `scripts/run_daily_scheduled.py`. The wrapper
+checks the configured exchange calendar (`valuation.exchange_calendar`,
+`XNYS`) first — weekends and market holidays exit quietly without
+running, while early-close days still run. It uses `pythonw.exe`, so
+no console window appears; output goes to `data/output/daily_task.log`.
+
+```powershell
+# dry-run the trading-day check for any date
+python scripts\run_daily_scheduled.py --check --date 2026-11-26
+
+# fire the task manually
+Start-ScheduledTask -TaskName 'FundamentalRanking-Daily'
+```
+
+### Monitoring missed runs
+
+- `Get-ScheduledTaskInfo -TaskName 'FundamentalRanking-Daily'` —
+  `LastTaskResult` other than `0` means trouble (`1073807364` =
+  terminated mid-run); `NumberOfMissedRuns` counts trigger-time misses.
+- `data/output/daily_task.log` — full transcript with exit codes.
+- `data/output/daily_run_*.json` exists only on fully completed runs;
+  its absence for a trading day means the run did not finish.
+
+### Recovering missed days
+
+Only the *snapshot* is lost on a missed day — prices refetch their
+whole window on the next run, and classification resolves labels
+as-of each date, so point-in-time correctness holds. To backfill a
+missed **trading** day (oldest first):
+
+```powershell
+python -m stock_fundamental.cli daily --date 2026-10-29 --skip-prices --skip-classification
+```
+
+`--skip-prices` avoids repeating the 20-minute fetch (the window is
+already current); `--skip-classification` avoids redundant sync
+batches. Skipping backfill entirely is also fine — the pipeline
+continues normally and only that date's snapshot is absent.
+
 ## Data flow
 
 ```text
@@ -295,27 +337,59 @@ tests/               → unit tests + Apple (AAPL) fixtures
 
 ### Storage layout
 
-Runtime data is kept outside the source tree under
-`C:\Intel\parquet\Fundamental_stock_ranking` (the database itself lives
-in `data/fundamentals.duckdb` inside the repo):
+All runtime data lives under `data/` inside the repo (paths configured
+in `config/config.yaml` under `storage:`). Everything under `data/` is
+gitignored, and — with `storage.cloud.enabled: true` — the database,
+raw SEC cache, and outputs sync to a Cloudflare R2 bucket
+(`sync_database` / `sync_output`) around ingest and pipeline runs:
 
-- `raw/sec/submissions/` — each company's filing index (a JSON document)
-- `raw/sec/companyfacts/` — each company's reported facts (JSON)
-- `raw/sec/bulk/` — SEC quarterly bulk archives and extracted files
-- `normalized/` — normalized facts as Parquet files (a compact columnar
-  data format)
-- `fundamentals.duckdb` — the analytics database, with tables:
+- `data/fundamentals.duckdb` — the analytics database, with tables:
   - `companies` — identity and current labels per company
   - `raw_facts` — every reported fact, flattened
   - `normalized_facts` — facts mapped to standard metric names with
     fiscal period and filing dates
   - `fundamental_metrics` — one row per company per analysis date
+    (holds the latest snapshot only)
+  - `factor_scores` — raw factor value + percentile score per factor
+    per snapshot
   - `ranking_results` — one row per ticker per ranking snapshot,
-    tagged by methodology version
+    tagged by methodology version (`P1.0` and `P2.0` coexist)
+  - `historical_scores` — reconstructed past composite scores
   - `classification_observations` — append-only classification
     observations with raw-provider provenance
-- `output/` — `ranking_YYYY-MM-DD.{csv,parquet,json}` and
-  interpretation packs
+  - `market_prices` and the `market_*` tables — canonical price
+    history plus corporate-action reconstruction provenance
+- `data/raw/` — local cache synced to R2 around ingest:
+  - `submissions/`, `companyfacts/`, `mappings/` — SEC JSON caches
+    (`*_mode: "r2"`, so usually empty locally between runs)
+  - `sec/bulk/` — SEC quarterly bulk archives from `ingest-bulk`
+- `data/normalized/` — configured Parquet directory; currently unused
+  (normalized facts persist to the `normalized_facts` table, not files)
+- `data/output/` — every export and report (see table below). With
+  `storage.prune_dated_outputs: true` (current setting), each command
+  deletes dated artifacts strictly older than the date it just wrote —
+  `output/` retains only the latest set. Past snapshots remain in
+  DuckDB and are regenerable via `export --date`.
+- Loose one-off evidence artifacts at the `data/` root (not produced by
+  the daily pipeline): `conflict_census.csv` (P3.2 conflict census),
+  `valuation_probe.parquet` (P3.2 R0-gate probe extract),
+  `p31_fullrun.log` (P3.1 full-universe prices run log)
+
+`data/output/` contents:
+
+| File | Written by | Contents |
+|------|-----------|----------|
+| `ranking_YYYY-MM-DD.{csv,parquet,json}` | `export` / `daily` | snapshot ranking — 65-column curated CSV; full-width Parquet/JSON |
+| `ranking_latest.csv` | `export` (latest date only) | byte-identical copy of the newest ranking CSV |
+| `fundamentals_latest.parquet` | `export` (latest only) | full `fundamental_metrics` table |
+| `benchmarks_latest.parquet` | `export` (latest only) | per-group metric medians + benchmark reliability (long format) |
+| `historical_scores.parquet` | `export` (latest only) | full `historical_scores` table |
+| `llm_pack_<date>_all.json`, `llm_pack_<date>_<sector>.json` | `export` | LLM interpretation packs — top companies overall + per sector |
+| `screen_results/screen_<NAME>_<date>.csv`, `screen_summary_<date>.csv` | `screen` | screen membership + per-screen counts |
+| `stock_profile_<TICKER>_<date>.{txt,json}` | `stock-profile` | per-company deep-dive profile |
+| `valuation_gate_<date>.{md,json}` | `valuation-gate` | OD4 activation-gate report |
+| `daily_run_<run_id>.json` | `daily` | machine-readable run summary + data-as-of dates |
+| `classification_audit.csv`, `classification_remediation_report.json` | `classification-audit` / `classification-reconcile` | manual classification audit artifacts |
 
 ## How the ranking score is built
 

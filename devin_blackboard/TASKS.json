@@ -66,14 +66,14 @@
     "output_files": [
       "src/stock_fundamental/cli.py"
     ],
-    "acceptance_criteria": "engine.store(m, ad) \u2014 metrics tagged with snapshot date not today",
+    "acceptance_criteria": "engine.store(m, ad) — metrics tagged with snapshot date not today",
     "assigned_to": "A (orchestrator-implemented, disclosed override)"
   },
   {
     "id": "PERF-T5",
     "title": "Delta-vs-full-refresh parity harness for prices (ChatGPT high-priority followup)",
     "role": "executor",
-    "status": "todo",
+    "status": "in_progress",
     "depends_on": [
       "PERF-T2"
     ],

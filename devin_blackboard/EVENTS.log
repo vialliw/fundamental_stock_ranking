@@ -5834,3 +5834,5 @@ Verdict: **PASS**. Next: orchestrator deploy gate.
 [ORCHESTRATOR] PERF-T4 fix applied: engine.store(m, ad) — blocking C finding resolved in-band under disclosed orchestrator-code override; test_metrics 9/9 pass. Residual minors: T2 14d overlap won't repair provider retro-corrections older than window (by design); new behavior lacks dedicated tests (C finding 3) — recommended follow-up AC.
 
 [ORCHESTRATOR] PERF-T5 registered: parity harness per external-review HIGH followup (full-refresh vs delta-path parity incl. CA revisions, gaps, reconstruction hashes, PIT metrics).
+
+[2026-10-31T16:16:24.140954+00:00] [EXECUTOR] claimed PERF-T5
