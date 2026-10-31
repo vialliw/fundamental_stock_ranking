@@ -60,3 +60,6 @@ Short-form status. The PM updates this after each accepted milestone.
 - `config/universe_test.yaml`, `verf1.py`, `populate_companies.py`,
   `test_without_download.ps1`, and several `docs/chatgpt.review.*.md` files
   remain untracked. Not blocking.
+
+
+**Active task spec:** `docs/tasks/P3.8_valuation_coverage_remediation.md` **v4 APPROVED** (external review 4 rounds, verdict `_review4.md`, 2026-10-31) — valuation coverage remediation of the market_cap→EV denominator chain; R0 full-universe ledger precedes implementation; feeds dormant P3.5 OD4 gate.
