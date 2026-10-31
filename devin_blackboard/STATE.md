@@ -1,6 +1,35 @@
 # Project State — Canonical Source
-Last Updated: 2026-10-31 (P38-T2 Critic-D PASS w/ adjudicated prose patches; P3.8 R0 gate closed)
+Last Updated: 2026-10-31 (P38-I1 PoM gate PASSED by Challenger C; P38-I2 registered for B)
 Current Branch: main
+
+## P38-I1 — Challenger C PoM adversarial verification — APPROVED (2026-10-31)
+
+**CHALLENGER-C verdict: APPROVED** — PoM gate (spec v8 AC2/Q3 ruling) PASSED.
+B's 10/10 VERIFIED-RECOVERABLE NOT trusted: independently re-fetched all 10
+filings from the evidence-JSON URLs against live EDGAR (UA per config) and
+re-parsed ix:nonFraction + xbrli:context. Every dei:ECS fact matches the
+evidence byte-for-byte (META c-2/c-3 CommonClassA/B @2026-10-16; V 5-class
+incl. v:CommonClassB1/B2/B3; CMCSA; BRK-B; SHOP incl. FounderShareMember=1;
+JD; NU nu:ClassA/BMember on ifrs-full:ClassesOfShareCapitalAxis; GRAB incl.
+ifrs-full:WarrantsMember=25,999,981; YMM; AZN incl. PreferenceSharesMember=
+50,000). No fabricated/missing rows; all 131 facts instant-type xbrli:shares;
+all filed ≤ 2026-10-30; no instant > cutoff or > filed. Bulk-probe table
+15×404 / 5×200-stale(2009–2016) exact — structural member-dim exclusion
+confirmed, not a parser drop. All 10 ∈ ledger Appendix A bucket-(a) list.
+JD r=2 + YMM r=20 live in adr_ratio_history (issuer-specific, PIT) — ADR
+gating honestly disclosed in verdict strings. Scope f692e01 = report +
+blackboard only, no src. Non-blocking advisories: AZN is a Nasdaq ADS on the
+single-class path (1:1 equivalence undocumented — I2 must record); V member-
+granularity prose simplified (combined-member name itself drifts B1AndB2 →
+B1B2AndB3 across filings — the drift hazard is real, arguably understated);
+evidence JSON untracked (data/ gitignored — artifact on disk, not versioned).
+
+**P38-I2 registered** (todo, executor B): upstream SEC filing-level
+acquisition for the verified bucket-(a) population per spec v8 + PoM §6 —
+iXBRL extraction of dei:ECS + us-gaap:CSSO for all 97, member→class map
+(issuer_classes/issuer_class_fact_bindings), non-common-member exclusion,
+per-fact accn/filed/instant provenance, R4 manifests, O2 binding.
+Next: executor B (P38-I2).
 
 ## P38-T2 — Critic D final verification — PASS (2026-10-31)
 
