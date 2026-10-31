@@ -66,7 +66,7 @@
     "output_files": [
       "src/stock_fundamental/cli.py"
     ],
-    "acceptance_criteria": "engine.store(m, ad) — metrics tagged with snapshot date not today",
+    "acceptance_criteria": "engine.store(m, ad) \u2014 metrics tagged with snapshot date not today",
     "assigned_to": "A (orchestrator-implemented, disclosed override)"
   },
   {
@@ -107,7 +107,44 @@
       "devin_blackboard/EVENTS.log",
       "devin_blackboard/STATE.md"
     ],
-    "acceptance_criteria": "Independent re-verification — do not trust B/C self-reports: re-run tests/unit/test_parity_probe.py; verify StoredReplayProvider fidelity (honors [start,end), replays stored V/provider_version vs hash inputs); confirm wiped-coverage full rebuild is genuine (price_coverage reads market_prices); confirm read-only source + WAL-copy safety; assess C advisories F1-F5 incl. 2446ba0 bundled-scope finding and V/version hash-divergence bucketing on real DB. Verdict PASS or FAIL with file:line evidence.",
+    "acceptance_criteria": "Independent re-verification \u2014 do not trust B/C self-reports: re-run tests/unit/test_parity_probe.py; verify StoredReplayProvider fidelity (honors [start,end), replays stored V/provider_version vs hash inputs); confirm wiped-coverage full rebuild is genuine (price_coverage reads market_prices); confirm read-only source + WAL-copy safety; assess C advisories F1-F5 incl. 2446ba0 bundled-scope finding and V/version hash-divergence bucketing on real DB. Verdict PASS or FAIL with file:line evidence.",
     "assigned_to": "D"
+  },
+  {
+    "id": "PERF-T7",
+    "title": "Parallel fetch pool (G): thread-safe rate limiter, parallel fetch_history only, serialized persist in ticker order",
+    "role": "executor",
+    "status": "todo",
+    "depends_on": [
+      "PERF-T2"
+    ],
+    "input_files": [
+      "src/stock_fundamental/marketdata/runner.py",
+      "src/stock_fundamental/sec/client.py"
+    ],
+    "output_files": [
+      "src/stock_fundamental/marketdata/runner.py",
+      "src/stock_fundamental/sec/client.py",
+      "tests/unit/test_marketdata.py"
+    ],
+    "acceptance_criteria": "Lock on RateLimiter.acquire; network fetch parallelized; reconstruct/persist serialized in deterministic ticker order; outage counters + systemic-abort semantics preserved; sequential-vs-parallel parity verified via parity probe/tests",
+    "assigned_to": "B"
+  },
+  {
+    "id": "PERF-T8",
+    "title": "Batch price_row_asof (D): single QUALIFY query replaces ~1133 per-ticker lookups in valuation merge",
+    "role": "executor",
+    "status": "todo",
+    "depends_on": [],
+    "input_files": [
+      "src/stock_fundamental/valuation/engine.py",
+      "src/stock_fundamental/marketdata/store.py"
+    ],
+    "output_files": [
+      "src/stock_fundamental/valuation/engine.py",
+      "src/stock_fundamental/marketdata/store.py"
+    ],
+    "acceptance_criteria": "one set-based QUALIFY row_number() query returns latest price row per ticker as-of date; valuation output identical (row-level diff on ranking_results price columns)",
+    "assigned_to": "B"
   }
 ]
