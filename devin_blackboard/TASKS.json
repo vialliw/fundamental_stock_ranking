@@ -146,5 +146,26 @@
     ],
     "acceptance_criteria": "one set-based QUALIFY row_number() query returns latest price row per ticker as-of date; valuation output identical (row-level diff on ranking_results price columns)",
     "assigned_to": "B"
+  },
+  {
+    "id": "PERF-T9",
+    "title": "Critic re-verify of PERF-T8 batch price_rows_asof (independent re-verification)",
+    "role": "critic",
+    "status": "todo",
+    "depends_on": [
+      "PERF-T8"
+    ],
+    "input_files": [
+      "src/stock_fundamental/marketdata/store.py",
+      "src/stock_fundamental/valuation/engine.py",
+      "tests/unit/test_price_rows_asof.py",
+      "src/stock_fundamental/storage/duckdb.py"
+    ],
+    "output_files": [
+      "devin_blackboard/EVENTS.log",
+      "devin_blackboard/STATE.md"
+    ],
+    "acceptance_criteria": "Independent re-verification — do not trust B/C self-reports: re-run tests/unit/test_price_rows_asof.py + tests/unit -k 'valuation or marketdata'; verify QUALIFY row selection == price_row_asof semantics incl. the PK tie-break claim (ticker,price_date,source — duckdb.py:293), source default resolution, NULL-close/UNAVAILABLE rows, missing tickers; verify hasattr fallback dispatch (FakePriceStore test seam stays per-ticker) and prefetch-set completeness (companies ∪ issuer member tickers vs every _price_row call site, engine.py:480/826); assess C advisories A1-A3 (undeclared test file in output_files, ~1133-param IN-list untested at scale, duck-typed hasattr). Verdict PASS or FAIL with file:line evidence.",
+    "assigned_to": "D"
   }
 ]

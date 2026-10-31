@@ -1,6 +1,32 @@
 # Project State — Canonical Source
-Last Updated: 2026-10-30 (incident queue worked — EWTX resolved; Flight restarted on ACA exclusion)
+Last Updated: 2026-10-31 (PERF-T8 Challenger-C APPROVED; PERF-T9 critic pending)
 Current Branch: main
+
+## PERF-T8 — Challenger C adversarial review — APPROVED (2026-10-31)
+
+**CHALLENGER-C verdict: APPROVED** (commit 8482c5d). Review state:
+executor DONE -> challenger APPROVED -> critic PENDING (PERF-T9, D).
+Independent re-verification — B's self-report not trusted; gates re-run:
+test_price_rows_asof.py 4/4 PASS; tests/unit -k "valuation or
+marketdata" 177/177 PASS (42.35s).
+
+Equivalence (store.py:152-157 vs 159-189): WHERE identical; per-ticker
+has NO tiebreaker beyond price_date DESC and none is needed — PK
+(ticker,price_date,source) enforced (duckdb.py:293, all NOT NULL) +
+INSERT OR REPLACE upsert => unique max per partition; NULL/UNAVAILABLE
+rows selected identically (no close/price_status predicate); source
+default `source or self.active_source` identical. hasattr dispatch:
+FakePriceStore keeps per-ticker path (existing tests honest); batch
+path covered by real-DB parity test (assert_frame_equal). Prefetch set
+complete: only call sites engine.py:480 + 826, both inside
+companies-∪-issuer-members _want. Scope clean; PERF-T7 WIP untouched
+(runner.py, sec/client.py, test_marketdata.py still uncommitted).
+
+Advisories (non-blocking): A1 test_price_rows_asof.py disclosed in
+EVENTS but absent from TASKS.json output_files; A2 ~1133-param IN-list
+untested at prod scale; A3 duck-typed hasattr could silently route a
+wrong-semantics fake to batch.
+Next: Critic D (PERF-T9) -> orchestrator.
 
 ## OPS — Incident queue worked (orchestrator, 2026-10-30)
 
