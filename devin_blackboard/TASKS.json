@@ -68,5 +68,25 @@
     ],
     "acceptance_criteria": "engine.store(m, ad) \u2014 metrics tagged with snapshot date not today",
     "assigned_to": "A (orchestrator-implemented, disclosed override)"
+  },
+  {
+    "id": "PERF-T5",
+    "title": "Delta-vs-full-refresh parity harness for prices (ChatGPT high-priority followup)",
+    "role": "executor",
+    "status": "todo",
+    "depends_on": [
+      "PERF-T2"
+    ],
+    "input_files": [
+      "src/stock_fundamental/marketdata/runner.py",
+      "src/stock_fundamental/marketdata/store.py",
+      "src/stock_fundamental/storage/duckdb.py"
+    ],
+    "output_files": [
+      "scripts/prices_parity_probe.py",
+      "tests/unit/test_parity_probe.py"
+    ],
+    "acceptance_criteria": "Probe runs on a temp copy of the DB (never production), compares delta-fetch reconstruction vs full-window reconstruction for representative tickers (split event, dividend-heavy, recent listing, UNAVAILABLE corpus): identical canonical close/normalized_close/price_status/reconstruction_status/factor_set_hash per (ticker,price_date); reports divergence table; unit test uses fake provider, not network",
+    "assigned_to": "B"
   }
 ]
