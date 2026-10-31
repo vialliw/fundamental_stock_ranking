@@ -2124,3 +2124,13 @@ PERF-T5 APPROVED by C (non-vacuous, sound methodology). F1 adjudicated KEEP. PER
 
 ## 2026-10-31 Critic gate + live probe
 PERF-T6 PASS (D): all ACs re-verified, 54 tests green. Live parity probe: 0 hard divergences; delta retains 933 pre-window legacy rows. Cycle COMPLETE.
+
+## 2026-10-31 PERF round-2 (external picks G+D)
+PERF-T8 -> C(APPROVED)->D PERF-T9 PASS: batch price_rows_asof verified.
+PERF-T7 APPROVED by C (b220eef): parallel fetch pool + locked RateLimiter —
+all-8-table persisted-state parity proven vs serial (lineage_id diff is
+inherent ts-nondeterminism, serial-vs-serial equal); limiter test kills
+unlocked mutation; scope clean. Advisories: F1 `except BaseException`
+swallows Ctrl+C during fetch-collect (runner.py:199-203); F2 dead
+`getattr(md,"fetch_workers",0)` config shim (never engages). PERF-T10
+(Critic D re-verify) registered todo.

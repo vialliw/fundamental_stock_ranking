@@ -5907,3 +5907,27 @@ Verdict: PASS. Marking PERF-T9 done; PERF-T8 chain B->C(APPROVED)->D(PASS) compl
 
 [2026-10-31T17:52:20.860200+00:00] [CRITIC] claimed PERF-T9
 [2026-10-31T17:52:23.576976+00:00] [CRITIC] completed PERF-T9 -> PASS: 8482c5d scope clean (store.py+engine.py+test+blackboard); WHERE/src-default parity store.py:153-155 vs 183-186; PK (ticker,price_date,source) duckdb.py:293 makes row_number()=1 identical to LIMIT 1; only 2 _price_row sites (engine.py:480/826) covered by _want :461-465; FakePriceStore per-ticker fallback honest; pytest 4/4 + 177/177; assert_frame_equal full-frame parity on real DuckDB; 2000-param IN verified on duckdb 1.5.5 => ~1133 safe
+[2026-10-31T19:05:00Z] [CHALLENGER-C] PERF-T7 adversarial review -> APPROVED (HEAD b220eef). Independent evidence, B self-report NOT trusted.
+
+Re-run gates: pytest tests/unit/test_marketdata.py -q -> 42/42 pass (13.15s). git status clean vs commit.
+
+C1 Rate limiting: RateLimiter.acquire holds threading.Lock across sleep (sec/client.py:29-34) -> acquires fully serialized, spacing measured between release points, global bound holds for ANY worker count. All pool workers share ONE YFinanceProvider._limiter (yfinance_provider.py:65); every retry attempt acquires (:131) and the tail-probe acquires separately (:221). NOTE (pre-existing, not T7): one acquire covers ~3 HTTP requests — t.history + t.actions + history_metadata inside _history_once (:102-116); serial had the identical ratio so the invariant is preserved under concurrency. Own mutation check: simulated UNLOCKED limiter under the test's exact params -> span ~31-47ms vs required >=106ms, FAILS 5/5 reps — the test genuinely kills the unlocked version.
+
+C2 Determinism: results collected index-ordered (runner.py:199-203), processed in ticker order (:205-206). OWN PROBE (not B's test): workers=1 vs 4 over mixed OK/BAD/EMPTY/SYS corpus + second delta run — ALL 8 market tables compared (market_prices, market_price_reconstruction_history, market_corporate_actions, market_corporate_action_history, market_factor_sets, market_reconstruction_policies, reconstruction_qualification_history, valuation_invalidation_events) + both reports: IDENTICAL except event_lineage_id, which embeds now.isoformat() via uuid5 (events.py:152-156) — serial-vs-serial CONTROL run differs on the same column => inherent pre-existing nondeterminism, NOT parallel-induced. Disclosed differences verified equivalence-preserving: all fetches fire on abort (test_outage_probe now asserts calls==30) but fetch_history has no DB side effects; post-abort persisted state identical both modes (1 policy row only).
+
+C3 Exception parity: `raise entry` at runner.py:209 sits inside the same try -> ProviderSystemicError/TickerFetchError land on original handlers (:211/:223); attempted/failed/consecutive_systemic counting identical; ProviderOutageError message+probe semantics preserved (match="5 consecutive"). Abort probe: both modes raise identical outage error; generic exceptions re-raised in ticker order = serial "first failure wins".
+
+C4 Threading: yf.Ticker is per-call (yfinance_provider.py:106) -> no shared mutable per-call state; provider holds only config+limiter; _provider_version read on main thread (:78) before pool; counters/upserts/event-ingest all main-thread. Residual: yfinance-internal thread safety is an assumption (per-instance sessions make it near-certain); yf.config.debug.hide_exceptions global write is idempotent-benign.
+
+C5 fetch_workers plumbing: _DEFAULT_FETCH_WORKERS=4; kwarg > getattr(md,"fetch_workers",0) > default; max(1,int()) floor; pool bounded; with-block drains all futures (no leak). FINDING F2: the getattr shim is DEAD — MarketDataConfig (models.py:194-205) has no fetch_workers field and pydantic silently drops extra keys (verified: _md(fetch_workers=8) -> getattr ABSENT); no production caller passes the kwarg (cli.py:532,971) -> production always 4. Comment advertises a config knob that cannot engage.
+
+F1 (MEDIUM, advisory): `except BaseException` at runner.py:199-203 swallows main-thread KeyboardInterrupt/SystemExit during the collect phase — demonstrated: simulated KI at future[0] -> all 10 futures still drained, KI re-raised only when processing reached index 0. During the fetch phase (>=5min for ~1200 tickers at 4rps) a single Ctrl+C is eaten with zero feedback and repeat presses are eaten one-per-future — serial aborted immediately. Non-corrupting (abort still lands; prefix-persisted state equivalent; with-block shutdown drains pending futures regardless) but recommend `except Exception` + re-raise non-Exception BaseExceptions, optionally pool.shutdown(cancel_futures=True) for real prompt-abort.
+
+F4 (LOW): prefetch amplifies outage traffic — on genuine outage ~N*(max_retries+1) requests fire vs serial's probe_n*(max_retries+1) (~6x). Rate-bound + parallel so wall-clock similar; persisted state unaffected.
+F5 (LOW): all PriceFetchResults buffered before processing (serial freed per-ticker) — full-universe full-history rebuild peak ~hundreds MB.
+F6 (INFO): parity test compares only 2 of 8 market tables; C's probe covered all 8 — consider extending.
+F8 (INFO): fetch_workers=0 falls through to 4 (can't force serial via 0; use 1); negative -> 1.
+
+C7 Scope: git show --stat b220eef = runner.py + sec/client.py + test_marketdata.py + blackboard + PERF-T7.lock removal — exactly the 3 declared output_files. CLEAN.
+
+Verdict: APPROVED — all binding checks pass; F1/F2 advisories logged for follow-up. Registering PERF-T10 (critic for T7, todo, assigned D).

@@ -167,5 +167,26 @@
     ],
     "acceptance_criteria": "Independent re-verification — do not trust B/C self-reports: re-run tests/unit/test_price_rows_asof.py + tests/unit -k 'valuation or marketdata'; verify QUALIFY row selection == price_row_asof semantics incl. the PK tie-break claim (ticker,price_date,source — duckdb.py:293), source default resolution, NULL-close/UNAVAILABLE rows, missing tickers; verify hasattr fallback dispatch (FakePriceStore test seam stays per-ticker) and prefetch-set completeness (companies ∪ issuer member tickers vs every _price_row call site, engine.py:480/826); assess C advisories A1-A3 (undeclared test file in output_files, ~1133-param IN-list untested at scale, duck-typed hasattr). Verdict PASS or FAIL with file:line evidence.",
     "assigned_to": "D"
+  },
+  {
+    "id": "PERF-T10",
+    "title": "Critic re-verify of PERF-T7 parallel fetch pool (independent re-verification)",
+    "role": "critic",
+    "status": "todo",
+    "depends_on": [
+      "PERF-T7"
+    ],
+    "input_files": [
+      "src/stock_fundamental/marketdata/runner.py",
+      "src/stock_fundamental/sec/client.py",
+      "tests/unit/test_marketdata.py",
+      "src/stock_fundamental/marketdata/yfinance_provider.py"
+    ],
+    "output_files": [
+      "devin_blackboard/EVENTS.log",
+      "devin_blackboard/STATE.md"
+    ],
+    "acceptance_criteria": "Independent re-verification — do not trust B/C self-reports: re-run tests/unit/test_marketdata.py; verify RateLimiter lock bounds rate globally under N workers; verify serial-vs-parallel persisted-state parity (all market tables); verify exception/abort parity (consecutive_systemic, ProviderOutageError, rate abort); assess C findings F1 (except BaseException swallows KeyboardInterrupt during collect at runner.py:199-203) + F2 (dead getattr fetch_workers config shim, runner.py:183) + F4/F5/F6 advisories. Verdict PASS or FAIL with file:line evidence.",
+    "assigned_to": "D"
   }
 ]
