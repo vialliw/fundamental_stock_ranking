@@ -63,3 +63,6 @@ Short-form status. The PM updates this after each accepted milestone.
 
 
 **Active task spec:** `docs/tasks/P3.8_valuation_coverage_remediation.md` **v4 APPROVED** (external review 4 rounds, verdict `_review4.md`, 2026-10-31) — valuation coverage remediation of the market_cap→EV denominator chain; R0 full-universe ledger precedes implementation; feeds dormant P3.5 OD4 gate.
+
+
+**Active task spec:** `docs/tasks/P3.8_valuation_coverage_remediation.md` **v8 APPROVED** (external review final, verdict `_review5.md`, 2026-10-31) — coverage remediation of market_cap→EV chain incl. upstream SEC acquisition + normalization + event revalidation; R0 ledger verified (B->C->D); implementation gated on proof-of-mechanism.
