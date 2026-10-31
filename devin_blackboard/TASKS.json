@@ -5,8 +5,14 @@
     "role": "executor",
     "status": "done",
     "depends_on": [],
-    "input_files": ["src/stock_fundamental/fundamentals/metrics.py", "src/stock_fundamental/cli.py"],
-    "output_files": ["src/stock_fundamental/fundamentals/metrics.py", "src/stock_fundamental/cli.py"],
+    "input_files": [
+      "src/stock_fundamental/fundamentals/metrics.py",
+      "src/stock_fundamental/cli.py"
+    ],
+    "output_files": [
+      "src/stock_fundamental/fundamentals/metrics.py",
+      "src/stock_fundamental/cli.py"
+    ],
     "acceptance_criteria": "facts partitioned by cik once; per-company scans use slices; daily computes metrics once and rank reuses frame; semantics unchanged (tests pass)",
     "assigned_to": "A (orchestrator-implemented, disclosed override)"
   },
@@ -16,8 +22,12 @@
     "role": "executor",
     "status": "done",
     "depends_on": [],
-    "input_files": ["src/stock_fundamental/marketdata/runner.py"],
-    "output_files": ["src/stock_fundamental/marketdata/runner.py"],
+    "input_files": [
+      "src/stock_fundamental/marketdata/runner.py"
+    ],
+    "output_files": [
+      "src/stock_fundamental/marketdata/runner.py"
+    ],
     "acceptance_criteria": "per-ticker start = max(global_start, last_stored_date - 14d); full window when no stored rows; action stream + invalidation path untouched; tests pass",
     "assigned_to": "A (orchestrator-implemented, disclosed override)"
   },
@@ -25,11 +35,38 @@
     "id": "PERF-T3",
     "title": "Challenger review of PERF-T1 + PERF-T2 diffs",
     "role": "challenger",
-    "status": "todo",
-    "depends_on": ["PERF-T1", "PERF-T2"],
-    "input_files": ["src/stock_fundamental/fundamentals/metrics.py", "src/stock_fundamental/marketdata/runner.py", "src/stock_fundamental/cli.py"],
-    "output_files": ["devin_blackboard/EVENTS.log", "devin_blackboard/STATE.md"],
+    "status": "done",
+    "depends_on": [
+      "PERF-T1",
+      "PERF-T2"
+    ],
+    "input_files": [
+      "src/stock_fundamental/fundamentals/metrics.py",
+      "src/stock_fundamental/marketdata/runner.py",
+      "src/stock_fundamental/cli.py"
+    ],
+    "output_files": [
+      "devin_blackboard/EVENTS.log",
+      "devin_blackboard/STATE.md"
+    ],
     "acceptance_criteria": "adversarial review of both diffs: correctness, semantic drift, edge cases (empty facts, cik missing, backdated --date, no stored prices, eff_start>fetch_end), test fidelity. Verdict APPROVED or NEEDS-WORK with file:line evidence.",
     "assigned_to": "C"
+  },
+  {
+    "id": "PERF-T4",
+    "title": "Fix: daily --date metrics persisted under wrong label (C blocking finding)",
+    "role": "executor",
+    "status": "done",
+    "depends_on": [
+      "PERF-T3"
+    ],
+    "input_files": [
+      "src/stock_fundamental/cli.py"
+    ],
+    "output_files": [
+      "src/stock_fundamental/cli.py"
+    ],
+    "acceptance_criteria": "engine.store(m, ad) \u2014 metrics tagged with snapshot date not today",
+    "assigned_to": "A (orchestrator-implemented, disclosed override)"
   }
 ]

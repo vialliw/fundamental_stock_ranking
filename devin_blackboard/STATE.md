@@ -2070,3 +2070,6 @@ Challenger C spawn for HRAW-T3 failed — weekly subagent quota exhausted.
 HRAW-T3 impl is committed (cba4f93). Remaining: C review -> D gate ->
 deploy gate (watcher-only, no Flight restart needed) -> v3 resubmit to
 REV-si_hraw_review-g2. Awaiting user direction.
+
+## 2026-10-31 PERF cycle
+PERF-T1/T2 implemented by A (override); C verdict NEEDS-WORK (1 blocking -> PERF-T4 fixed); minors logged. D (Critic) pass pending next session.

@@ -229,7 +229,11 @@ def _cmd_rank(args: argparse.Namespace) -> int:
     ranking_cfg = load_ranking_config()
     db = DuckDBManager(app.storage.database)
     analysis_date = datetime.strptime(args.date, "%Y-%m-%d").date() if args.date else date.today()
-    metrics = MetricsEngine(db, app_config=app, analysis_date=analysis_date).calculate()
+    # `daily` injects the frame it already computed/persisted at this
+    # date — recomputing MetricsEngine here would double the dominant cost.
+    metrics = getattr(args, "_precomputed_metrics", None)
+    if metrics is None:
+        metrics = MetricsEngine(db, app_config=app, analysis_date=analysis_date).calculate()
     if metrics.empty:
         print("rank: no metrics available; run metrics first")
         db.close()
@@ -377,6 +381,9 @@ def _cmd_screen(args: argparse.Namespace) -> int:
     summary_path = out_dir / f"screen_summary_{date_str}.csv"
     summary.to_csv(summary_path, index=False)
     print(f"screen: summary -> {summary_path}")
+    if app.storage.prune_dated_outputs:
+        from .reporting.housekeeping import prune_dated_outputs
+        prune_dated_outputs(Path(app.storage.output_directory), analysis_date)
     db.close()
     return 0
 
@@ -434,6 +441,9 @@ def _cmd_stock_profile(args: argparse.Namespace) -> int:
     else:
         print(rendered)
         print(f"stock-profile: written to {path}")
+    if app.storage.prune_dated_outputs:
+        from .reporting.housekeeping import prune_dated_outputs
+        prune_dated_outputs(Path(app.storage.output_directory), analysis_date)
     db.close()
     return 0
 
@@ -752,10 +762,34 @@ def _cmd_daily(args: argparse.Namespace) -> int:
     if not getattr(args, "skip_classification", False):
         _step("classification-sync", _cmd_classification_sync)
         _step("reclassify", _cmd_reclassify)
-    # 3. persist metrics store (required by the data-quality gate)
-    _step("metrics", _cmd_metrics)
-    # 4. ranking snapshot
-    _step("rank", _cmd_rank, date=args.date, skip_valuation=False)
+    # 3+4. metrics computed ONCE at the snapshot date — the frame is
+    # persisted to fundamental_metrics AND reused by rank (previously
+    # rank rebuilt the engine a second time).
+    shared_metrics: dict[str, pd.DataFrame] = {}
+
+    def _metrics_step(ns) -> int:
+        app2 = load_app_config()
+        db2 = DuckDBManager(app2.storage.database)
+        ad = (datetime.strptime(ns.date, "%Y-%m-%d").date()
+              if getattr(ns, "date", None) else date.today())
+        engine = MetricsEngine(db2, app_config=app2, analysis_date=ad)
+        m = engine.calculate()
+        if m.empty:
+            print("metrics: no metrics calculated")
+            db2.close()
+            return 1
+        engine.store(m, ad)
+        db2.close()
+        shared_metrics["df"] = m
+        print(f"metrics: {len(m)} companies, {len(m.columns)} metrics")
+        return 0
+
+    def _rank_step(ns) -> int:
+        ns._precomputed_metrics = shared_metrics.get("df")
+        return _cmd_rank(ns)
+
+    _step("metrics", _metrics_step, date=args.date)
+    _step("rank", _rank_step, date=args.date, skip_valuation=False)
     # 5. export latest snapshot
     _step("export", _cmd_export, date=args.date)
 
@@ -795,6 +829,11 @@ def _cmd_daily(args: argparse.Namespace) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     summary_path = out_dir / f"daily_run_{run_id}.json"
     summary_path.write_text(json.dumps(summary, indent=2))
+    if app.storage.prune_dated_outputs and snap.iloc[0]["d"]:
+        from .reporting.housekeeping import prune_dated_outputs
+        prune_dated_outputs(
+            out_dir, date.fromisoformat(str(snap.iloc[0]["d"])[:10])
+        )
     print("\n===== daily summary =====")
     for name, rc in steps:
         status = "ok" if rc == 0 else ("FAILED" if rc == -1 else f"rc={rc}")
@@ -857,6 +896,12 @@ def _cmd_valuation_gate(args: argparse.Namespace) -> int:
     db = DuckDBManager(app.storage.database)
     rep = measure_valuation_gate(
         db, args.date, Path(app.storage.output_directory))
+    if app.storage.prune_dated_outputs:
+        from .reporting.housekeeping import prune_dated_outputs
+        prune_dated_outputs(
+            Path(app.storage.output_directory),
+            date.fromisoformat(str(rep["snapshot"])[:10]),
+        )
     db.close()
     print(f"valuation-gate {rep['snapshot']}: coverage={rep['coverage']:.1%} "
           f"NO_GROUP={rep['nogroup_share']:.1%} "
