@@ -1,6 +1,45 @@
 # Project State — Canonical Source
-Last Updated: 2026-11-01 (P38-I2 SEC filing-level acquisition DONE by B — 97/97 ACQUIRED)
+Last Updated: 2026-11-01 (P38-I2 adversarial verification by C — NEEDS-WORK, F1 filings-provenance defect)
 Current Branch: main
+
+## P38-I2 — Challenger C adversarial verification — NEEDS-WORK (2026-11-01)
+
+**CHALLENGER-C verdict: NEEDS-WORK** (commit a2fed3f). Independent
+re-verification — B's self-report NOT trusted; production DB probed
+read-only on a %TEMP% copy, gates re-run (98/98 PASS), all B claims
+cross-checked.
+
+**Core acquisition verified solid**: sec_shares_facts 931/783 eligible
+EXACT (0 fact_id dupes, append-only anti-join, content-hash idempotency);
+99 run rows all ACQUIRED; member decode verified class-by-class on live
+rows (CLASS_A-X + B1-B3 + nu: + ckNNN: + COMBINED drift variants +
+ORDINARY, 0 UNKNOWN eligible, 0 NULL member_class); all 8 flagged
+exclusion cases present eligible=FALSE (GRAB warrants, AZN pref, SHOP
+founder x3, STZ convertible, BRK-B equivalent x2); PIT clean (0 eligible
+post-cutoff, 0 instant>cutoff, 0 non-instant, 0 non-shares); manifest-C
+complete (97 inputs, R4 fields + inputs_hash, unresolved=[]); samples
+META/V/BRK-B/SHOP/NU/GRAB/AZN plausible vs filings; scope clean; UA +
+lock-held rate limiter on fetch path.
+
+**F1 (BLOCKING)**: the 93 filings-table rows are hollow —
+acceptance_datetime, primary_document, report_date NULL for 93/93
+(probe verified). Cause: acquire_p38_shares.py:215-220 builds rows from
+`filings_tried` (3 fields only, filing_shares.py:707-713). B's "first
+real acceptance_datetime rows" claim is FALSE. Concrete I3 hazard:
+engine.py:386-404's acceptance map returns NULL ->
+_fact_available falls back to strict filed<price_asof -> REGN + DASH
+(winning filings filed 2026-10-30 = analysis date) would mark their
+acquired facts UNAVAILABLE at cutoff — silently losing 2 recoveries.
+Fix: _filing_row over the full parsed filing dict + idempotent
+re-upsert (INSERT OR REPLACE repairs in place); correct the claim.
+
+Advisories: run-table counts raw elements (1003/836 vs 931/783 —
+72 intra-doc fact_id dupes across 21 tickers, needs reconcile note);
+AGGREGATE-disposition path marks dimensionless ECS eligible (none in
+data — I3 must not treat as class-bound); `post` ladder list dead code;
+entity_ok defaults True w/o identifier; fact_id omits
+unit/decimals/form/filed (fine for immutable docs).
+**P38-I2 -> todo (B)**: repair filings provenance + claims, then critic.
 
 ## P38-I2 — Executor B upstream SEC acquisition for the 97-ticker shares gap — DONE (2026-11-01)
 

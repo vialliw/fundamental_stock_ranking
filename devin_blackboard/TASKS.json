@@ -270,7 +270,7 @@
     "id": "P38-I2",
     "title": "P3.8 implementation: upstream SEC filing-level acquisition for bucket-(a) shares gap (97 tickers)",
     "role": "executor",
-    "status": "done",
+    "status": "in_progress",
     "depends_on": [
       "P38-I1"
     ],
