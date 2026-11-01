@@ -386,7 +386,7 @@
     "id": "P38-I4-D",
     "title": "Critic re-verify of P38-I4 manifest-C rerun + B->C diff + Q4 exception records (independent full gate)",
     "role": "critic",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "P38-I4"
     ],

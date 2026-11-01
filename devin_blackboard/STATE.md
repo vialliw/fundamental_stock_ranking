@@ -1,6 +1,83 @@
 # Project State — Canonical Source
-Last Updated: 2026-11-01 (P38-I4 Challenger C APPROVED — diff/cascade/exceptions/channel/attribution/coverage/prod-safety/scope all independently verified; P38-I4-D registered)
+Last Updated: 2026-11-01 (P38-I4 Critic D final gate PASS — independent re-derivation of B→C diff/exceptions/channel/prod-safety confirms C verdict; P38 chain complete, AC1–AC8 in terminal states)
 Current Branch: main
+
+## P38-I4 — Critic D final verification — PASS (2026-11-01)
+
+**CRITIC-D verdict: PASS** (commit e5216ec, spec v8 §5 AC2–AC6 +
+orchestrator DIS/LYV/SIRI cascade ruling). B/C self-reports NOT trusted —
+every claim re-derived from B's reproduction artifacts
+(`%TEMP%\p38i4\`: b_frame/c_frame/vdf_raw/vdf_corr parquets,
+diff_rows.pkl, run_i4.py) with own normalized elementwise diff +
+both DBs read_only.
+
+(1) **Diff integrity:** own cell-normalized diff (Timestamp→ISO,
+dtype-drift safe) reproduces exactly **217 rows / 48 cols**; my changed-row
+set == JSON diff_rows set exactly; all 1,689 declared cells match (4
+repr-only timestamp-format artifacts). net_delta = {RNGR} −
+{DDOG,DIS,FOX,FOXA,LYV,SIRI} = 1−6 = **−5**; scored 585→580 =
+52.00%→51.56%. (2) **market_cap:** exactly 14 rows — 6 NULL→valued
+(JD 35,286,037,525.37 / YMM 8,726,869,572.34 / NWS+NWSA
+16,228,491,174.20 / RNGR 351,498,396.17 / STZ 22,897,631,555.52) + 8
+valued→NULL (FOX/FOXA 119.44000244140625 + CHYM/CWH/DDOG/HIMS/HOOD/
+PINS 0.0); **zero non-NULL→non-NULL**. EV 4 NULL→val / 3 val→NULL / 0
+v2v. (3) **Cascade real:** Entertainment obs recomputed from frames —
+p_fcf/fcf_yield 5→3 driven exactly by FOX/FOXA removal, pe 6→6 +
+ev_sales 4→4 via NWS/NWSA adds, ev_ebitda 3→1; DIS/LYV/SIRI absolute
+payloads byte-identical, PARTIAL→UNAVAILABLE cov 0.5→0.167.
+(4) **8 exception records real:** FOX/FOXA before-values byte-verbatim
+(components [{FOXA 1.0sh×63.24},{FOX 1.0sh×56.20}], EV
+3,788,000,119.44, pe 6.916e-8, fcf_yield 12,290,689.63, PARTIAL 78.333
+mcount 5, accn 0001564590-19-008308/prov 1.0 preserved); 6 zero-cap
+bound-CSSO=0.0 accn/instant claims + full pool composition verified in
+copy DB normalized_facts (CHYM 6-fact/3-zero-newest, CWH 2-fact
+all-zero, DDOG 4-fact, HIMS single, HOOD 6-fact, PINS 8-fact — all
+max-instant winners 0.0); engine_raw byte-identical for 6, engine-native
+NULL for FOX/FOXA; vdf_raw→vdf_corr = exactly 23 nulling cells on only
+the 6 enumerated tickers. (5) **Zero unreconciled:** 6+8+3+91+109=217;
+every one of 91 manifest_provenance rows' only absolute change =
+price_availability_rule CONSERVATIVE_DATE→TIMESTAMP (0 violators);
+percentile transitions 7 NULL→val (RNGR×5+NWS/NWSA pe) + 21 val→NULL
+(exact ticker list) + 222 value cells; 75 re-rated all inside the 8
+affected groups; status 7 / mcount 11 / coverage 13 / rel-reasons 9
+rows — all exact. (6) **Channel check:** baseline empty-absolute-{}
+population 185 = 103 OK + 48 UNAVAIL + 34 PARTIAL; all keep {} in C,
+0 status/score-nullity changes, all 82 non-OK carry populated rel
+reasons. AC6: 0 NULL absolute metrics w/o formal reason, 0 valued-
+metric NULL-percentile w/o rel reason; vocab intact. (7) **Prod
+untouched:** 1,125 rows @10-30 P2.0 scored 585, FOX/FOXA cap
+119.44000244140625 live, 6 zero-caps 0.0, recoveries NULL; b_frame
+parity 0 mismatches on 8 cols × 1,125; copy DB 10-table counts +
+sec_shares_facts fact_id md5 (d169abf8…) identical to prod.
+(8) **Scope:** e5216ec = EVENTS/STATE/TASKS/lock + 2 docs only; zero
+source edits (test state unchanged from I3-D 253/253). RNGR mechanism
+re-verified in copy DB (9 eligible CLASS_A facts, accn
+0001628280-26-050161, acceptance 20:10:51Z = manifest verbatim;
+ECS 23,402,023 max-instant winner). JD/YMM total_debt CNY-only →
+INCOMPATIBLE_CURRENCY real.
+
+**Advisory adjudications:** C-A1 CONFIRMED prose-only — own count =
+**151** rows with ≥1 relative-col diff (112 rel-only incl. 3 cascade
+rows + 26 manifest + 13 recovery/exception; JD 0); artifact/classification
+correct. C-A2 CONFIRMED prose-only — own O&G obs B→C: pe 23→24,
+ev_ebitda 21→22, ev_sales 28→29, p_fcf 17→18, fcf_yield 28→29, peg 8→8;
+actual range **17–29** not "23-29"; the +1-on-5-metrics claim itself is
+exact. C-A3 confirmed informational (group_drivers cite the group's
+actual observation driver; CHYM/HIMS removed no observations of their
+own — correct by construction).
+
+**AC close-out:** AC1 ledger done (P38-T2); AC2 done (6 verified
+recoveries; 91/91 surviving NULLs carry market_cap:MISSING_DENOMINATOR;
+previously-valid preserved except 8 exception records); AC3 done (EV
+NULL→val=4, (g) deviation documented); AC4 done (channel-scoped
+reasons; 82-row {} population preserved); AC5 done (net_delta=−5, both
+sets reconciled incl. sanctioned cascade); AC6 done; AC7 done (gate
+253/253 unaffected — e5216ec no source edits); AC8 done (report + JSON
+evidence). Spec's remaining implementation work is exhausted; residual
+coverage gap (51.56%) is governed by R4/O1 — further recovery lives in
+documented ledger buckets (g/c) outside manifest-C scope.
+P38 chain T1→I1→I2→I3→I4 complete: B→C(APPROVED)→D(PASS) at every
+gate. Next: orchestrator close-out of P3.8.
 
 ## P38-I4 — Challenger C adversarial verification — APPROVED (2026-11-01)
 
