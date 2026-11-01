@@ -6031,3 +6031,5 @@ F1 FIX VERIFIED (7/7 checks):
 NON-BLOCKING NITS: (a) repair_filings calls private client._cik_url — works (client.py:122), same-owner script, stylistic only; (b) repair + normal path cover only consumed accns (fetched_accns filter at acquire_p38_shares.py:276) — filings_tried-but-unfetched candidates never get filings rows; consistent pre-existing semantics, not a repair defect.
 
 Verdict: APPROVED — F1 blocking finding fully resolved; P38-I2 cleared by challenger. Registering P38-I2-D (critic, todo, D) for the independent full gate.
+
+[2026-11-01T00:29:05.324771+00:00] [CRITIC] claimed P38-I2-D
