@@ -10,10 +10,16 @@ re-runs, and the end-to-end acquire_issuer path with a fake client
 from __future__ import annotations
 
 import json
+import sys
 from datetime import date
 from pathlib import Path
 
 import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
+
+import acquire_p38_shares as drv  # noqa: E402
 
 from stock_fundamental.sec.filing_shares import (
     DISPOSITION_AGGREGATE,
@@ -590,3 +596,102 @@ def test_persisted_row_provenance_fields(db):
     assert r["pit_eligible"] is True or r["pit_eligible"] == True
     assert r["source_sha256"] == "abc123"
     assert str(r["cutoff_date"])[:10] == "2026-10-30"
+
+
+# ------------------------------------- F1: filings provenance (hollow rows)
+
+
+def test_filings_tried_carry_full_provenance():
+    """F1 regression: filings_tried must retain the full parsed
+    submissions dicts (acceptance_datetime/report_date/primary_document)
+    so the filings upsert writes complete provenance, not hollow rows."""
+    subs = _subs([("10-Q", "2026-10-22", "0000000000-26-000001", "q.htm")])
+    url = _make_doc_url("0000000001", "0000000000-26-000001", "q.htm")
+    client = FakeClient(docs={url: FIXTURE.encode()})
+    res = acquire_issuer(
+        client,
+        ticker="META",
+        cik="0000000001",
+        submissions=subs,
+        cutoff=CUT_OFF,
+        batch_id=BATCH,
+        acquired_at=NOW,
+    )
+    assert res["outcome"] == "ACQUIRED"
+    assert len(res["filings_tried"]) == 1
+    f = res["filings_tried"][0]
+    assert f["accession_number"] == "0000000000-26-000001"
+    assert f["form"] == "10-Q"
+    assert f["filing_date"] == "2026-10-22"
+    assert f["acceptance_datetime"] == "2026-10-22T00:00:00.000Z"
+    assert f["report_date"] == "2026-10-22"
+    assert f["primary_document"] == "q.htm"
+
+
+def test_filing_row_upsert_payload_complete(db):
+    """The upsert path (_filing_row over filings_tried) must carry all
+    three provenance fields through insert_filings."""
+    subs = _subs([("10-Q", "2026-10-22", "0000000000-26-000001", "q.htm")])
+    url = _make_doc_url("0000000001", "0000000000-26-000001", "q.htm")
+    client = FakeClient(docs={url: FIXTURE.encode()})
+    res = acquire_issuer(
+        client,
+        ticker="META",
+        cik="0000000001",
+        submissions=subs,
+        cutoff=CUT_OFF,
+        batch_id=BATCH,
+        acquired_at=NOW,
+    )
+    db.insert_filings(
+        "0000000001", [drv._filing_row(f) for f in res["filings_tried"]]
+    )
+    df = db.query_df("SELECT * FROM filings")
+    assert len(df) == 1
+    r = df.iloc[0]
+    assert r["accession_number"] == "0000000000-26-000001"
+    assert str(r["acceptance_datetime"]).startswith("2026-10-22")
+    assert str(r["report_date"])[:10] == "2026-10-22"
+    assert r["primary_document"] == "q.htm"
+
+
+def test_repair_filings_restores_provenance(db):
+    """--repair-filings: submissions-only re-upsert fills the hollow
+    filings rows for accns already consumed into sec_shares_facts;
+    INSERT OR REPLACE makes it idempotent."""
+    db.insert_sec_shares_facts(_sample_rows())  # accn ...-26-000001
+    subs = _subs([("10-Q", "2026-10-22", "0000000000-26-000001", "q.htm")])
+    sub_url = "https://data.sec.gov/submissions/CIK0000000001.json"
+    client = FakeClient(docs={sub_url: json.dumps(subs).encode()})
+    res = drv.repair_filings(client, db, CUT_OFF)
+    assert res == {"repaired": 1, "missing": []}
+    df = db.query_df("SELECT * FROM filings")
+    assert len(df) == 1
+    r = df.iloc[0]
+    assert r["accession_number"] == "0000000000-26-000001"
+    assert str(r["acceptance_datetime"]).startswith("2026-10-22")
+    assert str(r["report_date"])[:10] == "2026-10-22"
+    assert r["primary_document"] == "q.htm"
+    # second pass repairs in place — still one row
+    assert drv.repair_filings(client, db, CUT_OFF)["repaired"] == 1
+    assert len(db.query_df("SELECT * FROM filings")) == 1
+
+
+def test_repair_filings_reports_missing(db):
+    """Accns absent from the issuer's current recent-submissions are
+    reported, not silently skipped."""
+    db.insert_sec_shares_facts(
+        _extract(accession_number="0000000000-26-999999")
+    )
+    subs = _subs([("10-Q", "2026-10-22", "0000000000-26-000001", "q.htm")])
+    sub_url = "https://data.sec.gov/submissions/CIK0000000001.json"
+    client = FakeClient(docs={sub_url: json.dumps(subs).encode()})
+    res = drv.repair_filings(client, db, CUT_OFF)
+    assert res["repaired"] == 0
+    assert res["missing"] == [
+        {
+            "cik": "0000000001",
+            "accession_number": "0000000000-26-999999",
+            "reason": "accn_not_in_recent_submissions",
+        }
+    ]

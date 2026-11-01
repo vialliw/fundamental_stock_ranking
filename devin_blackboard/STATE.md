@@ -1,6 +1,31 @@
 # Project State — Canonical Source
-Last Updated: 2026-11-01 (P38-I2 adversarial verification by C — NEEDS-WORK, F1 filings-provenance defect)
+Last Updated: 2026-11-01 (P38-I2 F1 repair by B — filings provenance populated, claims corrected)
 Current Branch: main
+
+## P38-I2 — Executor B F1 repair: filings provenance populated — DONE (2026-11-01)
+
+**F1 (Challenger blocking finding) repaired.** Root cause:
+`filings_tried` retained only {accn, form, filing_date}
+(filing_shares.py:707-713), so `_filing_row` wrote hollow rows.
+Fix: `acquire_issuer` now appends the full parsed submissions dict
+(acceptance_datetime/report_date/primary_document/is_amendment) to
+`filings_tried` — the upsert path itself was already correct. Repair
+executed via new `acquire_p38_shares.py --repair-filings` mode:
+submissions-only re-fetch per cik (93 requests, **no doc re-downloads,
+no fact/run/manifest writes**), `_filing_row` over `candidate_filings`
+dicts for accns already in sec_shares_facts, INSERT OR REPLACE on
+(cik, accession_number) → **93 rows repaired in place, 0 missing**.
+Post-repair probe: filings 93 total, COUNT(acceptance_datetime)=93,
+COUNT(primary_document)=93, COUNT(report_date)=93. Boundary cases
+closed: REGN 10-Q 0000872589-26-000034 filed 2026-10-30 accepted
+10:55:31Z, DASH 10-Q 0001792789-26-000070 filed 2026-10-30 accepted
+20:12:30Z — engine TIMESTAMP branch now has the timestamps it needs.
+Prior "first real acceptance_datetime rows" claim corrected in the
+section below + acquisition notes §1. C-A1/C-A2 advisories folded
+into notes (run-table 1003/836 vs persisted 931/783 = intra-doc dupes;
+eligible+AGGREGATE not class-bound). Tests +4 (filings_tried
+provenance, upsert payload, repair end-to-end incl. idempotent second
+pass + missing-accn reporting): gate 102/102 PASS.
 
 ## P38-I2 — Challenger C adversarial verification — NEEDS-WORK (2026-11-01)
 
@@ -74,6 +99,11 @@ NO engine wiring: normalized_facts/issuer_classes/bindings untouched —
 I3 scope. filings table upserted 93 accns (first real
 acceptance_datetime rows — prod table was empty: parse_recent_filings
 reads submissions["recent"], API nests under filings.recent).
+**CORRECTED post-F1:** the first upsert wrote hollow rows
+(acceptance_datetime/primary_document/report_date NULL 93/93 —
+filings_tried dropped the parsed fields); repaired 2026-11-01 via
+--repair-filings re-upsert, all three fields now populated 93/93 — see
+F1-repair section above.
 
 **Artifacts**: `data/output/p38_manifest_c.json` (R4 inputs: url/sha256/
 acquired_at/acceptance_datetime/pit_eligible + inputs_hash, unresolved=[])

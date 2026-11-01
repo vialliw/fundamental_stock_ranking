@@ -691,7 +691,9 @@ def acquire_issuer(
 
     Stops at the first PIT-eligible filing carrying >=1 eligible share
     fact. Returns {ticker, cik, outcome, reason, facts, manifest_rows,
-    filings_tried}.
+    filings_tried} — filings_tried holds the full parsed submissions
+    dicts (incl. acceptance_datetime/report_date/primary_document) so
+    callers can upsert complete filings-table provenance.
     """
     pre, post = candidate_filings(submissions, cik, cutoff)
     facts: list[dict[str, Any]] = []
@@ -704,13 +706,9 @@ def acquire_issuer(
         reason = "no_eligible_filings"
 
     for filing in pre[:max_filings]:
-        tried.append(
-            {
-                "accession_number": filing["accession_number"],
-                "form": filing["form"],
-                "filing_date": filing["filing_date"],
-            }
-        )
+        # retain the full parsed submissions dict — downstream filings
+        # upsert needs acceptance_datetime/report_date/primary_document
+        tried.append(filing)
         url = primary_document_url(client.archives, cik, filing)
         doc_bytes: bytes | None = None
         doc_name = filing.get("primary_document")

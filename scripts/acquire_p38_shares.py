@@ -39,6 +39,7 @@ from stock_fundamental.sec.client import SECClient
 from stock_fundamental.sec.filing_shares import (
     _is_aggregate_member,
     acquire_issuer,
+    candidate_filings,
     decode_member,
     fact_id_for,
 )
@@ -85,6 +86,63 @@ def _filing_row(f: dict) -> dict:
         "primary_document": f.get("primary_document"),
         "is_amendment": "/A" in (f.get("form") or ""),
     }
+
+
+def repair_filings(
+    client: SECClient, db: DuckDBManager, cutoff: str
+) -> dict:
+    """F1 repair: re-upsert filings provenance for every accession
+    already consumed into sec_shares_facts.
+
+    The first batch wrote hollow rows (accn/form/filing_date only)
+    because filings_tried dropped the parsed submissions fields. The
+    submissions payload alone carries acceptance_datetime/report_date/
+    primary_document, so submissions re-fetches suffice — no document
+    re-downloads and no fact/run/manifest writes. INSERT OR REPLACE on
+    (cik, accession_number) repairs rows in place (idempotent).
+    """
+    pairs = db.query_df(
+        "SELECT DISTINCT cik, accession_number FROM sec_shares_facts"
+    )
+    wanted: dict[str, set[str]] = {}
+    for cik, accn in pairs.itertuples(index=False):
+        wanted.setdefault(str(cik), set()).add(accn)
+
+    repaired = 0
+    missing: list[dict] = []
+    for cik, accns in sorted(wanted.items()):
+        sub_url = client._cik_url(cik, "submissions")
+        try:
+            submissions = json.loads(client.get_bytes(sub_url))
+        except Exception as exc:  # noqa: BLE001 — recorded, continues
+            for accn in sorted(accns):
+                missing.append(
+                    {
+                        "cik": cik,
+                        "accession_number": accn,
+                        "reason": f"submissions_fetch:{type(exc).__name__}",
+                    }
+                )
+            continue
+        pre, post = candidate_filings(submissions, cik, cutoff)
+        by_accn = {f["accession_number"]: f for f in pre + post}
+        rows = [
+            _filing_row(by_accn[a]) for a in sorted(accns) if a in by_accn
+        ]
+        db.insert_filings(cik, rows)
+        repaired += len(rows)
+        for a in sorted(accns - set(by_accn)):
+            missing.append(
+                {
+                    "cik": cik,
+                    "accession_number": a,
+                    "reason": "accn_not_in_recent_submissions",
+                }
+            )
+        logger.info(
+            "%s: re-upserted %d/%d filings rows", cik, len(rows), len(accns)
+        )
+    return {"repaired": repaired, "missing": missing}
 
 
 def run_acquisition(
@@ -376,6 +434,13 @@ def main() -> int:
         "--report", default="data/output/p38_shares_acquisition_report.json"
     )
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument(
+        "--repair-filings",
+        action="store_true",
+        help="only re-upsert filings provenance for accns already in "
+        "sec_shares_facts (submissions fetches only; no doc fetches, "
+        "no fact/run/manifest writes)",
+    )
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
 
@@ -400,6 +465,15 @@ def main() -> int:
     client = SECClient(app)
     db = DuckDBManager(db_path)
     try:
+        if args.repair_filings:
+            res = repair_filings(client, db, args.cutoff)
+            print(
+                f"filings repaired: {res['repaired']} rows upserted; "
+                f"missing: {len(res['missing'])}"
+            )
+            if res["missing"]:
+                print(json.dumps(res["missing"], indent=2))
+            return 1 if res["missing"] else 0
         comp = db.query_df("SELECT ticker, cik FROM companies")
         cik_map = dict(zip(comp["ticker"], comp["cik"]))
         payload = run_acquisition(
