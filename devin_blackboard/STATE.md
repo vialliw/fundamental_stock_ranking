@@ -2724,3 +2724,6 @@ swallows Ctrl+C during fetch-collect (runner.py:199-203); F2 dead
 
 ## Round-2 cycle CLOSED (2026-10-31)
 PERF-T7 parallel fetch: B->C->D all PASS. PERF-T8 batch price lookup: B->C->D all PASS. PERF-T11 advisory fixes: B->C APPROVED. All evidence in EVENTS.log. Ships with Monday 23:00 scheduled run.
+
+## P38-I4 cascade ruling
+DIS/LYV/SIRI = correction-cascade exceptions (FOX/FOXA removal dropped Entertainment obs 5->3 -> INSUFFICIENT_BENCHMARK). Coverage 52.00->51.56% (net -5); 6 caps recovered, 8 exception records, 0 unreconciled diffs. Ruling logged in EVENTS.log.
