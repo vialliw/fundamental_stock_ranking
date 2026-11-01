@@ -12,12 +12,14 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Iterable
 
 import pandas as pd
 
+from ..sec.filing_shares import member_class_letters
 from . import reasons as R
 from .calendar import session_close
 from .canonical import canonical_json, fact_identity_hash
@@ -265,6 +267,167 @@ def _resolve_share_ambiguity(
     return None
 
 
+# ------------------------------------------------------- P38-I3 sec shares
+# Filing-level sec_shares_facts carry the member->security-class decode
+# that companyfacts drops. Only COMMON-disposition rows may bind a class;
+# AGGREGATE (dimensionless ECS) is an issuer total — never class-bound —
+# and NON_COMMON/CONVERSION/UNKNOWN rows are acquisition-time exclusions.
+# Every row is reshaped onto the normalized-fact keys (accn / filed /
+# instant_date) so the session-anchored availability rule and the
+# normalized-fact precedence apply unchanged (spec §3.4 + O2).
+
+_ECID_CLASS_LETTER_RE = re.compile(r"-CLASS-([A-Z][0-9]*)$")
+_CLASS_ID_RE = re.compile(r"^CLASS_([A-Z][0-9]*)$")
+
+
+def _economic_class_letter(economic_class_id: Any) -> str | None:
+    """Class letter of a governed economic_class_id.
+
+    ``FOX-CLASS-A`` -> ``'A'``; ``ZILLOW-CLASS-C`` -> ``'C'``;
+    test-style ``CLASS_A`` -> ``'A'``; ADS/role ids -> None.
+    """
+    if not isinstance(economic_class_id, str) or not economic_class_id:
+        return None
+    m = _ECID_CLASS_LETTER_RE.search(economic_class_id)
+    if m:
+        return m.group(1)
+    m = _CLASS_ID_RE.match(economic_class_id)
+    return m.group(1) if m else None
+
+
+def _sec_fact_row(r: dict[str, Any]) -> dict[str, Any] | None:
+    """Reshape a sec_shares_facts row onto the fact keys the selection /
+    availability machinery consumes; rows that can never bind a class
+    are dropped (eligible=FALSE, non-COMMON disposition, no
+    member_class). Accepts table-shaped (accession_number, filing_date)
+    and fact-shaped (accn, filed) inputs."""
+    if r.get("eligible") is False:
+        return None
+    disp = r.get("member_disposition")
+    if not _isna(disp) and disp != "COMMON":
+        return None
+    mc = r.get("member_class")
+    if mc is None or _isna(mc):
+        return None
+    accn = r.get("accn")
+    if _isna(accn):
+        accn = r.get("accession_number")
+    filed = r.get("filed")
+    if _isna(filed):
+        filed = r.get("filing_date")
+    return {
+        "ticker": r.get("ticker"),
+        "cik": r.get("cik"),
+        "accn": accn,
+        "concept": r.get("concept"),
+        "unit": r.get("unit"),
+        "value": r.get("value"),
+        "instant_date": r.get("instant_date"),
+        "filed": filed,
+        "member_class": mc,
+    }
+
+
+def _sec_class_winners(
+    rows: list[dict[str, Any]],
+    price_asof: date,
+    avail: Any,
+) -> dict[str, dict[str, Any]]:
+    """member_class -> winning fact under the §3.4 contract.
+
+    Per class: instant_date <= price_asof, shares unit, finite
+    non-negative value, session-anchored filing availability
+    (filings.acceptance_datetime TIMESTAMP branch when present, else
+    strict filed < price_asof), then the existing normalized-fact
+    precedence (max instant -> max filed -> dei/CSSO concept priority ->
+    accn). Conflicting distinct values at identical precedence fail
+    closed — the class stays unbound rather than guessing."""
+    by_class: dict[str, list[dict[str, Any]]] = {}
+    for f in rows:
+        inst = _d(f.get("instant_date"))
+        if inst is None or inst > price_asof:
+            continue
+        if f.get("unit") != "shares":
+            continue
+        v = f.get("value")
+        if not _finite(v) or v < 0:
+            continue
+        if not avail(f):
+            continue
+        by_class.setdefault(f["member_class"], []).append(f)
+    out: dict[str, dict[str, Any]] = {}
+    for mc, pool in by_class.items():
+        winners, _ = _select_stock_winner(pool, _SHARES_CONCEPT_PRIORITY)
+        if winners and len({f["value"] for f in winners}) == 1:
+            out[mc] = winners[0]
+    return out
+
+
+def _sec_universe_conflict(classes: dict[str, Any]) -> bool:
+    """True when the member-class universe is internally ambiguous: a
+    COMBINED member overlapping standalone class members cannot be
+    summed without double-counting the overlapping classes (V-style
+    member-granularity drift)."""
+    seen: set[str] = set()
+    for mc in classes:
+        letters = member_class_letters(mc)
+        if seen & letters:
+            return True
+        seen |= letters
+    return False
+
+
+def _sec_issuer_winners(
+    members: list[dict[str, Any]],
+    sec_by_ticker: dict[str, list[dict[str, Any]]],
+    price_asof: date,
+    avail: Any,
+) -> dict[str, dict[str, Any]]:
+    """Issuer-wide member_class winners: union of the governed issuer's
+    member tickers' rows (sibling tickers carry the same class facts
+    tagged to each listing)."""
+    rows: list[dict[str, Any]] = []
+    for m in members:
+        rows.extend(sec_by_ticker.get(m["ticker"], []))
+    return _sec_class_winners(rows, price_asof, avail)
+
+
+def _sec_single_class_winner(
+    *,
+    mapping: dict[str, Any] | None,
+    members: list[dict[str, Any]],
+    sec_classes: dict[str, dict[str, Any]],
+    sec_conflict: bool,
+    sibling_listed: int,
+) -> dict[str, Any] | None:
+    """O2 binding for the single-class market-cap path.
+
+    The issuer's proven class universe must reduce to exactly one
+    security class the ticker prices:
+      - unmapped ticker: exactly one member_class AND no other listed
+        ticker on the same CIK (a preferred/ETF sibling must not
+        inherit the issuer's common count — binding unprovable);
+      - governed single ORDINARY member: exactly one member_class whose
+        letter equals the governed class letter.
+    Anything else is an unproven binding -> NULL (never a guessed
+    count)."""
+    if not sec_classes or sec_conflict:
+        return None
+    if mapping is None:
+        if sibling_listed > 1 or len(sec_classes) != 1:
+            return None
+        return next(iter(sec_classes.values()))
+    letter = (
+        _economic_class_letter(members[0]["economic_class_id"])
+        if members
+        else None
+    )
+    if letter is None or len(sec_classes) != 1:
+        return None
+    mc, winner = next(iter(sec_classes.items()))
+    return winner if member_class_letters(mc) == frozenset({letter}) else None
+
+
 def _roll_shares(
     base_shares: float,
     instant_date: date,
@@ -320,6 +483,7 @@ def compute_valuation(
     exchange_calendar: str = "XNYS",
     price_store: Any | None = None,
     facts: pd.DataFrame | None = None,
+    sec_shares_facts: pd.DataFrame | Iterable[dict[str, Any]] | None = None,
     events_by_ticker: dict[str, list[dict[str, Any]]] | None = None,
     class_map: dict[str, dict[str, Any]] | None = None,
     issuers: dict[str, list[dict[str, Any]]] | None = None,
@@ -347,6 +511,10 @@ def compute_valuation(
     D = analysis_date
 
     companies = db.query_df("SELECT ticker, cik FROM companies")
+    ticker_to_cik = {r["ticker"]: r["cik"] for r in companies.to_dict("records")}
+    cik_to_tickers: dict[str, set[str]] = {}
+    for _r in companies.to_dict("records"):
+        cik_to_tickers.setdefault(str(_r["cik"]), set()).add(_r["ticker"])
     if tickers is not None:
         want = set(tickers)
         companies = companies[companies["ticker"].isin(want)]
@@ -383,8 +551,40 @@ def compute_valuation(
             )
         )
 
+    # --- P38-I3: filing-level sec_shares_facts (member-class bound) ---
+    # Recovery channel for the member-dimensioned ECS/CSSO facts that
+    # companyfacts drops; they feed the market_cap chain only through
+    # the O2 class-binding rules below.
+    if sec_shares_facts is None:
+        try:
+            sec_shares_facts = db.query_df(
+                "SELECT ticker, cik, accession_number AS accn, concept, "
+                "unit, value, instant_date, filing_date AS filed, "
+                "member_class FROM sec_shares_facts "
+                "WHERE eligible AND member_disposition = 'COMMON' "
+                "AND unit = 'shares'"
+            )
+        except Exception:
+            sec_shares_facts = pd.DataFrame()
+    _sec_rows: list[dict[str, Any]] = []
+    if sec_shares_facts is not None:
+        _records = (
+            sec_shares_facts.to_dict("records")
+            if hasattr(sec_shares_facts, "to_dict")
+            else list(sec_shares_facts)
+        )
+        for _r in _records:
+            fr = _sec_fact_row(_r)
+            if fr is not None:
+                _sec_rows.append(fr)
+    sec_by_ticker: dict[str, list[dict[str, Any]]] = {}
+    for _r in _sec_rows:
+        sec_by_ticker.setdefault(_r["ticker"], []).append(_r)
+
     # accn -> acceptance_datetime for the TIMESTAMP branch
     accns = facts["accn"].dropna().unique().tolist() if not facts.empty else []
+    accns += [r["accn"] for r in _sec_rows if r.get("accn") is not None]
+    accns = sorted(set(accns))
     acceptance: dict[str, Any] = {}
     if accns:
         ph = ", ".join("?" * len(accns))
@@ -717,6 +917,18 @@ def compute_valuation(
                     flow_facts[m] = _apply_adj(flow_facts[m])
                 eps_facts = _apply_adj(eps_facts)
 
+            # --- P38-I3: member-class-bound SEC shares resolution -----
+            # PIT + normalized precedence per member_class; AGGREGATE /
+            # NON_COMMON rows never reach this pool. Class binding is
+            # proven only per the O2 rules applied in the market_cap
+            # block (single-class issuer, governed same-session
+            # multi-class sum, or ADR underlying); anything else is an
+            # unproven binding -> NULL + MISSING_DENOMINATOR.
+            sec_classes = _sec_class_winners(
+                sec_by_ticker.get(ticker, []), price_asof, _avail
+            )
+            sec_conflict = _sec_universe_conflict(sec_classes)
+
             rec["price_availability_rule"] = (
                 "TIMESTAMP" if used_timestamp else "CONSERVATIVE_DATE"
             )
@@ -772,22 +984,80 @@ def compute_valuation(
                 cap_reason = R.MISSING_DENOMINATOR
             elif share_roll[0] is None and share_selection is not None:
                 cap_reason = R.MISSING_DENOMINATOR
-            elif share_selection is None and operand_error is None:
+            elif (
+                share_selection is None
+                and operand_error is None
+                and not sec_classes
+            ):
                 cap_reason = R.MISSING_DENOMINATOR
             elif not currency_ok:
                 cap_reason = R.INCOMPATIBLE_CURRENCY
             else:
                 mapping = (class_map or {}).get(ticker)
+                members = (
+                    (issuers or {}).get(mapping["issuer_key"], [])
+                    if mapping is not None
+                    else []
+                )
                 if mapping is None or (
                     mapping["instrument_role"] == "ORDINARY"
-                    and len((issuers or {}).get(mapping["issuer_key"], [])) == 1
+                    and len(members) == 1
                 ):
-                    # single-class issuer
-                    market_cap = float(
-                        Decimal(str(rec["raw_close_asof"]))
-                        * Decimal(str(rec["shares_on_price_basis"]))
-                    )
-                    rec["market_cap_currency"] = price_currency
+                    # -------------- single-class issuer ---------------
+                    if share_selection is not None:
+                        market_cap = float(
+                            Decimal(str(rec["raw_close_asof"]))
+                            * Decimal(str(rec["shares_on_price_basis"]))
+                        )
+                        rec["market_cap_currency"] = price_currency
+                    else:
+                        # P38-I3: class-bound count from sec_shares_facts.
+                        # O2: only a proven single-class binding may feed
+                        # the listed price — anything else stays NULL.
+                        winner = _sec_single_class_winner(
+                            mapping=mapping,
+                            members=members,
+                            sec_classes=sec_classes,
+                            sec_conflict=sec_conflict,
+                            sibling_listed=len(
+                                cik_to_tickers.get(
+                                    str(ticker_to_cik.get(ticker)),
+                                    {ticker},
+                                )
+                            ),
+                        )
+                        if winner is None:
+                            cap_reason = R.MISSING_DENOMINATOR
+                        else:
+                            s_roll = _roll_shares(
+                                float(winner["value"]),
+                                _d(winner["instant_date"]),
+                                price_asof,
+                                events_by_ticker.get(ticker, []),
+                            )
+                            if s_roll[0] is None:
+                                cap_reason = R.MISSING_DENOMINATOR
+                            else:
+                                basis = Decimal(str(winner["value"])) * s_roll[0]
+                                rec["shares_outstanding_asof"] = winner["value"]
+                                rec["shares_outstanding_instant_date"] = _d(
+                                    winner["instant_date"]
+                                )
+                                rec["shares_outstanding_filed"] = _d(
+                                    winner["filed"]
+                                )
+                                rec["shares_outstanding_concept"] = winner[
+                                    "concept"
+                                ]
+                                rec["shares_outstanding_accn"] = winner["accn"]
+                                rec["shares_outstanding_unit"] = winner["unit"]
+                                rec["share_roll_factor"] = float(s_roll[0])
+                                rec["share_roll_event_count"] = s_roll[1]
+                                rec["shares_on_price_basis"] = float(basis)
+                                market_cap = float(
+                                    Decimal(str(rec["raw_close_asof"])) * basis
+                                )
+                                rec["market_cap_currency"] = price_currency
                 elif mapping["instrument_role"] == "ADR":
                     ratio = applicable_adr_ratio(
                         db, ticker, price_asof, close_ts
@@ -795,89 +1065,201 @@ def compute_valuation(
                     if ratio is None:
                         cap_reason = R.MISSING_DENOMINATOR
                     else:
-                        r = Decimal(str(ratio["ratio"]))
-                        market_cap = float(
-                            Decimal(str(rec["raw_close_asof"]))
-                            * Decimal(str(rec["shares_on_price_basis"]))
-                            / r
-                        )
-                        components = [
-                            {
+                        basis_dec: Decimal | None = None
+                        adr_legs: list[dict[str, Any]] = []
+                        if share_selection is not None:
+                            basis_dec = Decimal(
+                                str(rec["shares_on_price_basis"])
+                            )
+                        elif sec_classes and not sec_conflict:
+                            # P38-I3: the ADR substitutes for the issuer's
+                            # ordinary share capital — the underlying count
+                            # is the sum of every common member_class on the
+                            # cover-page set (the dimensionless-ECS total
+                            # the concept defines), each rolled onto the
+                            # price basis through CONFIRMED events.
+                            total = Decimal("0")
+                            roll_events = 0
+                            ok = True
+                            for mc, w in sorted(sec_classes.items()):
+                                rl = _roll_shares(
+                                    float(w["value"]),
+                                    _d(w["instant_date"]),
+                                    price_asof,
+                                    events_by_ticker.get(ticker, []),
+                                )
+                                if rl[0] is None:
+                                    ok = False
+                                    break
+                                roll_events += rl[1]
+                                sh = Decimal(str(w["value"])) * rl[0]
+                                total += sh
+                                adr_legs.append(
+                                    {
+                                        "member_class": mc,
+                                        "shares": float(w["value"]),
+                                        "rolled_shares": float(sh),
+                                        "instant_date": str(
+                                            _d(w["instant_date"])
+                                        ),
+                                        "accn": w.get("accn"),
+                                    }
+                                )
+                            if ok:
+                                basis_dec = total
+                                rec["shares_on_price_basis"] = float(total)
+                                rec["share_roll_event_count"] = roll_events
+                        if basis_dec is None:
+                            cap_reason = R.MISSING_DENOMINATOR
+                        else:
+                            r = Decimal(str(ratio["ratio"]))
+                            market_cap = float(
+                                Decimal(str(rec["raw_close_asof"]))
+                                * basis_dec
+                                / r
+                            )
+                            leg = {
                                 "class_ticker": ticker,
                                 "economic_class_id": mapping["economic_class_id"],
                                 "role": "ADR",
                                 "price": float(rec["raw_close_asof"]),
-                                "shares": rec["shares_on_price_basis"],
+                                "shares": float(basis_dec),
                                 "currency": price_currency,
                                 "adr_ratio": float(r),
                                 "adr_effective_date": str(ratio["effective_date"]),
                             }
-                        ]
-                        rec["market_cap_currency"] = price_currency
+                            if adr_legs:
+                                leg["shares_source"] = "sec_shares_facts"
+                                leg["share_legs"] = adr_legs
+                            components = [leg]
+                            rec["market_cap_currency"] = price_currency
                 else:
-                    # multi-class ordinary issuer: sum over component classes
-                    members = (issuers or {}).get(mapping["issuer_key"], [])
+                    # multi-class ordinary issuer: sum over component
+                    # classes — every class priced on the SAME session.
+                    issuer_sec = _sec_issuer_winners(
+                        members, sec_by_ticker, price_asof, _avail
+                    )
+                    issuer_conflict = _sec_universe_conflict(issuer_sec)
+                    governed_letters = {
+                        m["economic_class_id"]: _economic_class_letter(
+                            m["economic_class_id"]
+                        )
+                        for m in members
+                    }
+                    letter_set = {
+                        l for l in governed_letters.values() if l is not None
+                    }
                     comp_list: list[dict[str, Any]] = []
                     cap_sum = Decimal("0")
                     failed: str | None = None
-                    for m in members:
-                        c_ticker = m["ticker"]
-                        prow = (
-                            _price_row(c_ticker)
-                            if c_ticker != ticker
-                            else price_row
-                        )
-                        if (
-                            prow is None
-                            or _d(prow.get("price_date")) != price_asof
-                            or _isna(prow.get("close"))
-                        ):
-                            failed = R.MISSING_DENOMINATOR
-                            break
-                        pcur = None if _isna(prow.get("price_currency")) else prow["price_currency"]
-                        if pcur != price_currency:
-                            failed = R.INCOMPATIBLE_CURRENCY
-                            break
-                        # per-class share count from bound facts
-                        c_facts = [
-                            f for f in by_ticker_metric.get(c_ticker, {}).get(
-                                "shares_outstanding", []
+                    if issuer_conflict:
+                        failed = R.MISSING_DENOMINATOR
+                    else:
+                        # O2 completeness: every disclosed member_class must
+                        # bind exactly one governed class letter — a generic
+                        # member (COMMON/ORDINARY) or an ungoverned letter is
+                        # an economically relevant class with no priced
+                        # listing -> the issuer sum is unproven.
+                        for mc in issuer_sec:
+                            letters = member_class_letters(mc)
+                            if len(letters) != 1 or not letters <= letter_set:
+                                failed = R.MISSING_DENOMINATOR
+                                break
+                    if failed is None:
+                        for m in members:
+                            c_ticker = m["ticker"]
+                            prow = (
+                                _price_row(c_ticker)
+                                if c_ticker != ticker
+                                else price_row
                             )
-                            if f["instant_d"] is not None
-                            and f["instant_d"] <= price_asof
-                            and f.get("unit") == "shares"
-                            and _avail(f)
-                        ]
-                        winners, _ = _select_stock_winner(
-                            c_facts, _SHARES_CONCEPT_PRIORITY
-                        )
-                        bound_fact = _resolve_share_ambiguity(
-                            winners, m["economic_class_id"], bindings_by_hash
-                        )
-                        if bound_fact is None:
-                            failed = R.MISSING_DENOMINATOR
-                            break
-                        c_roll = _roll_shares(
-                            float(bound_fact["value"]),
-                            _d(bound_fact["instant_date"]),
-                            price_asof,
-                            events_by_ticker.get(c_ticker, []),
-                        )
-                        if c_roll[0] is None:
-                            failed = R.MISSING_DENOMINATOR
-                            break
-                        c_shares = Decimal(str(bound_fact["value"])) * c_roll[0]
-                        comp_list.append(
-                            {
+                            if (
+                                prow is None
+                                or _d(prow.get("price_date")) != price_asof
+                                or _isna(prow.get("close"))
+                            ):
+                                failed = R.MISSING_DENOMINATOR
+                                break
+                            pcur = None if _isna(prow.get("price_currency")) else prow["price_currency"]
+                            if pcur != price_currency:
+                                failed = R.INCOMPATIBLE_CURRENCY
+                                break
+                            # per-class share count: a fact PROVABLY bound to
+                            # this leg's class — a curated fact binding or a
+                            # member->class decode match. An unbound
+                            # dimensionless fact can never serve a specific
+                            # class leg (Q4: the FOX/FOXA shares=1.0 defect —
+                            # one undifferentiated fact bound to two classes).
+                            c_facts = [
+                                f for f in by_ticker_metric.get(c_ticker, {}).get(
+                                    "shares_outstanding", []
+                                )
+                                if f["instant_d"] is not None
+                                and f["instant_d"] <= price_asof
+                                and f.get("unit") == "shares"
+                                and _avail(f)
+                            ]
+                            winners, _ = _select_stock_winner(
+                                c_facts, _SHARES_CONCEPT_PRIORITY
+                            )
+                            bound_fact = (
+                                _resolve_share_ambiguity(
+                                    winners,
+                                    m["economic_class_id"],
+                                    bindings_by_hash,
+                                )
+                                if winners
+                                else None
+                            )
+                            if bound_fact is not None and (
+                                bindings_by_hash.get(
+                                    fact_identity_hash(bound_fact)
+                                )
+                                != m["economic_class_id"]
+                            ):
+                                bound_fact = None
+                            bound_source = "normalized_facts"
+                            bound_member: str | None = None
+                            if bound_fact is None:
+                                letter = governed_letters[
+                                    m["economic_class_id"]
+                                ]
+                                if letter is not None:
+                                    for mc, w in issuer_sec.items():
+                                        if member_class_letters(
+                                            mc
+                                        ) == frozenset({letter}):
+                                            bound_fact = w
+                                            bound_member = mc
+                                            bound_source = "sec_shares_facts"
+                                            break
+                            if bound_fact is None:
+                                failed = R.MISSING_DENOMINATOR
+                                break
+                            c_roll = _roll_shares(
+                                float(bound_fact["value"]),
+                                _d(bound_fact["instant_date"]),
+                                price_asof,
+                                events_by_ticker.get(c_ticker, []),
+                            )
+                            if c_roll[0] is None:
+                                failed = R.MISSING_DENOMINATOR
+                                break
+                            c_shares = Decimal(str(bound_fact["value"])) * c_roll[0]
+                            leg: dict[str, Any] = {
                                 "class_ticker": c_ticker,
                                 "economic_class_id": m["economic_class_id"],
                                 "role": m["instrument_role"],
                                 "price": float(prow["close"]),
                                 "shares": float(c_shares),
                                 "currency": pcur,
+                                "shares_source": bound_source,
                             }
-                        )
-                        cap_sum += Decimal(str(prow["close"])) * c_shares
+                            if bound_member is not None:
+                                leg["member_class"] = bound_member
+                                leg["fact_accn"] = bound_fact.get("accn")
+                            comp_list.append(leg)
+                            cap_sum += Decimal(str(prow["close"])) * c_shares
                     if failed is not None:
                         cap_reason = failed
                     else:

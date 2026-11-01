@@ -1,6 +1,76 @@
 # Project State — Canonical Source
-Last Updated: 2026-11-01 (P38-I2 complete — CRITIC-D final gate PASS; ready for P38-I3)
+Last Updated: 2026-11-01 (P38-I3 complete — engine consumption wired + FOX-class correction; gate 253/253)
 Current Branch: main
+
+## P38-I3 — Executor B: sec_shares_facts -> market_cap wiring + FOX fix — DONE (2026-11-01)
+
+**Resolution path (spec v8 R1, arch §3.4):** `compute_valuation` gains a
+`sec_shares_facts` seam (engine.py:566 signature; default load = eligible +
+member_disposition='COMMON' + unit='shares'). Rows are reshaped onto
+normalized-fact keys (`accn`/`filed`/`instant_date`) so the *same* PIT
+contract applies: `instant_date <= price_asof` AND session-anchored filing
+availability (`filings.acceptance_datetime` TIMESTAMP branch when present —
+acceptance map now built over the union of normalized+sec accns — else
+strict `filed < price_asof`). Deterministic precedence per member_class =
+existing `_select_stock_winner` (max instant -> max filed -> dei/CSSO
+concept priority -> accn); same-precedence conflicting values fail closed.
+
+**Class binding per O2 (engine.py:977+ market_cap block):**
+- *Unmapped issuer* (`class_map` None): single member_class -> ticker prices
+  its class (`_sec_single_class_winner`, engine.py:391); >1 member_class =
+  unpriced classes -> NULL; >1 listed sibling on same CIK (MSTR/STRC) =
+  binding unprovable -> NULL.
+- *Governed ADR*: underlying = Sigma(common member_class counts) — the
+  ordinary share capital the ADS wraps (JD 2.748B/2 -> $35.3B; YMM
+  20.85B/20 -> $8.7B); per-class counts rolled individually; no r -> NULL.
+- *Governed multi-class ORDINARY*: issuer-wide member->class universe;
+  completeness rule — every disclosed member_class must bind exactly one
+  governed class letter (`member_class_letters` filing_shares.py:246 <->
+  `_economic_class_letter` engine.py:283: NEWS-CLASS-A<->CLASS_A etc.);
+  generic COMMON/ORDINARY or ungoverned letters -> NULL (CENT COMMON,
+  Zillow B); each leg priced same price_asof session -> Sigma.
+- *Leg binding strictness (Q4 fix)*: a leg's count must be PROVABLY bound —
+  curated `issuer_class_fact_bindings` hit OR member_class letter match.
+  The single-distinct-value shortcut in `_resolve_share_ambiguity` no
+  longer binds an undifferentiated fact to a class leg: FOX/FOXA
+  shares=1.0-per-class -> `market_cap=$119.44` now produces NULL (the only
+  baseline-computed multi-class cap — verified corrections, exception
+  records below). Empty-winner IndexError in `_resolve_share_ambiguity`
+  hardened (engine.py:1207).
+- Share-roll: existing `_roll_shares` reused — CONFIRMED events only in
+  (instant, price_asof]; unvalidated factor -> NULL (AZN blocked this way:
+  2026-02-02 OTHER/CONFIRMED event lacks validated share_count_factor).
+- AGGREGATE-dimensionless / NON_COMMON / CONVERSION / eligible=FALSE rows
+  never reach the pool (`_sec_fact_row`).
+
+**Live probe (read-only %TEMP% copy, 23 tickers @2026-10-30):** recovered —
+NWS/NWSA $16.2B, JD $35.3B, YMM $8.7B, RNGR $351M, STZ $22.9B; corrected —
+FOX/FOXA NULL (was $119.44); unchanged — AAPL/MSFT identical; honest NULLs
+— META/V/Z/ZG/CENT/CENTA/MSTR/STRC (unpriced/unbound classes), HRL/MKC
+(same-precedence conflicting COMMON values), DASH/REGN (multi-class,
+acceptance boundary exercised), AZN (unvalidated roll event). All 97 tickers
+show `price_availability_rule=TIMESTAMP` — the F1 filings acceptance repair
+feeds the TIMESTAMP branch end-to-end.
+**Regression-exception records (R4/Q4):** FOX + FOXA — before
+`market_cap=$119.44` (components FOXA:1.0sh+FOX:1.0sh), after NULL +
+MISSING_DENOMINATOR. No other previously-valid value changed (probe:
+AAPL/MSFT byte-identical fields).
+
+**Tests:** +19 (74->93 in test_shares_acquisition.py): member_class_letters,
+single-class recovery + precedence, unmapped multi/sibling-CIK NULLs,
+governed same-session sum (components carry member_class+shares_source),
+unlisted-class/generic-member/COMBINED-overlap NULLs, ADR happy + missing-r,
+exclusion dispositions (AGGREGATE/NON_COMMON/CONVERSION/eligible=FALSE/
+non-shares), PIT boundary on filings.acceptance_datetime
+(exclude/admit/TIMESTAMP flag), CONFIRMED roll + UNVERIFIED roll NULL,
+FOX wrong-value -> NULL, idempotent re-run frame-identical.
+**Gate:** `pytest tests/unit -q -k "valuation or shares or marketdata"` =
+**253/253 PASS** (70.9s). Full pipeline/manifest-C rerun intentionally NOT
+run — orchestrator evidence rerun is P38-I4.
+
+Files: valuation/engine.py (+~450: helpers :270-430, loading :566-585,
+resolution :915-927, market_cap :977-1268), sec/filing_shares.py (+24:
+member_class_letters :246), tests/unit/test_shares_acquisition.py (+~500).
 
 ## P38-I2 — Critic D final verification — PASS (2026-11-01)
 

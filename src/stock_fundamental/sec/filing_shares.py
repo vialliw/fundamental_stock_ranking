@@ -243,6 +243,30 @@ def _is_aggregate_member(member: str | None) -> bool:
     )
 
 
+_CLASS_LETTER_RE = re.compile(r"^CLASS_([A-Z][0-9]*)$")
+
+
+def member_class_letters(member_class: str | None) -> frozenset[str]:
+    """Class letters bound by a decoded ``member_class`` token.
+
+    ``CLASS_A`` -> ``{"A"}``; ``COMBINED:B1+B2+B3`` ->
+    ``{"B1", "B2", "B3"}`` (a group member spanning several classes);
+    ``COMMON`` / ``ORDINARY`` / unknown -> ``frozenset()`` — generic
+    members carry no class letter and can never letter-bind a governed
+    economic class. Engine-side class binding (P38-I3, spec O2) uses
+    this to match decoded members to governed class letters; a member
+    with zero or several letters can never prove a single-class binding.
+    """
+    if not isinstance(member_class, str) or not member_class:
+        return frozenset()
+    if member_class.startswith("COMBINED:"):
+        return frozenset(
+            t for t in member_class.split(":", 1)[1].split("+") if t
+        )
+    m = _CLASS_LETTER_RE.match(member_class)
+    return frozenset({m.group(1)}) if m else frozenset()
+
+
 # --------------------------------------------------------- iXBRL extraction
 
 _IX_FACT_TAGS = frozenset({"nonfraction", "nonnumeric"})

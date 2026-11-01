@@ -323,7 +323,7 @@
     "id": "P38-I3",
     "title": "P3.8 engine consumption: sec_shares_facts -> market_cap resolution + FOX-class NULL correction",
     "role": "executor",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "P38-I2"
     ],

@@ -695,3 +695,503 @@ def test_repair_filings_reports_missing(db):
             "reason": "accn_not_in_recent_submissions",
         }
     ]
+
+
+# ============================================================ P38-I3
+# Engine consumption: sec_shares_facts -> market_cap (spec v8 R1/O2/Q4)
+
+import pandas as pd  # noqa: E402
+from datetime import datetime, timedelta  # noqa: E402
+
+from stock_fundamental.sec.filing_shares import member_class_letters  # noqa: E402
+from stock_fundamental.valuation import reasons as R  # noqa: E402
+from stock_fundamental.valuation.canonical import parse_canonical_json  # noqa: E402
+from stock_fundamental.valuation.engine import compute_valuation  # noqa: E402
+
+V_D = date(2026, 10, 30)       # analysis date (Friday session)
+V_PRICE = date(2026, 10, 30)   # price_asof session
+
+
+class _FakePriceStore:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def price_row_asof(self, ticker, asof, source=None):
+        return self.rows.get(ticker)
+
+
+def _vprice(ticker, close=100.0, price_date=V_PRICE, **over):
+    base = dict(
+        ticker=ticker,
+        price_date=price_date,
+        close=close,
+        price_currency="USD",
+        close_basis="RAW",
+        reconstruction_status="NOT_REQUIRED",
+        provider_version="1.0",
+        provider_symbol=ticker,
+        retrieved_at=datetime(2026, 10, 30, 21, 0),
+        factor_set_hash="f" * 64,
+        reconstruction_policy_hash="p" * 64,
+        source="yfinance",
+    )
+    base.update(over)
+    return base
+
+
+def _sec(ticker, member_class, value, instant, filed, accn="accn-1",
+         cik=None, concept="dei:EntityCommonStockSharesOutstanding", **over):
+    """sec_shares_facts-shaped row (table column names)."""
+    row = dict(
+        ticker=ticker,
+        cik=cik or ("0001" + ticker),
+        accession_number=accn,
+        concept=concept,
+        unit="shares",
+        value=value,
+        instant_date=instant,
+        filing_date=filed,
+        member_class=member_class,
+        member_disposition="COMMON",
+        eligible=True,
+    )
+    row.update(over)
+    return row
+
+
+def _nfact(ticker, metric, value, instant, filed, **over):
+    row = dict(
+        ticker=ticker,
+        metric_name=metric,
+        concept="dei:EntityCommonStockSharesOutstanding",
+        unit="shares",
+        value=value,
+        start_date=None,
+        end_date=None,
+        instant_date=instant,
+        fy=None,
+        fp=None,
+        form="8-K",
+        filed=filed,
+        frame=None,
+        accn="n-accn-1",
+        cik="cik-" + ticker,
+    )
+    row.update(over)
+    return row
+
+
+def _vdb(tmp_path, tickers_ciks):
+    mgr = DuckDBManager(tmp_path / "v.duckdb")
+    for t, cik in tickers_ciks:
+        mgr.execute(
+            "INSERT INTO companies (cik, ticker, company_name) VALUES (?,?,?)",
+            [cik, t, t + " Inc"],
+        )
+    return mgr
+
+
+def _vrun(db, tickers, sec=(), facts=None, prices=None, **kw):
+    store = _FakePriceStore(
+        {t: _vprice(t) for t in tickers} if prices is None else prices
+    )
+    defaults = dict(
+        events_by_ticker={},
+        class_map={},
+        issuers={},
+        bindings=[],
+        adjudications={},
+    )
+    defaults.update(kw)
+    return compute_valuation(
+        db, V_D, "yfinance",
+        price_store=store,
+        facts=pd.DataFrame(list(facts or [])),
+        sec_shares_facts=list(sec),
+        **defaults,
+    )
+
+
+def _mcap_reason(row):
+    return parse_canonical_json(row["valuation_missing_reasons"]).get(
+        "market_cap"
+    )
+
+
+def test_member_class_letters_helper():
+    assert member_class_letters("CLASS_A") == frozenset({"A"})
+    assert member_class_letters("CLASS_B1") == frozenset({"B1"})
+    assert member_class_letters("COMBINED:B1+B2+B3") == frozenset(
+        {"B1", "B2", "B3"}
+    )
+    assert member_class_letters("COMMON") == frozenset()
+    assert member_class_letters("ORDINARY") == frozenset()
+    assert member_class_letters(None) == frozenset()
+
+
+def test_sec_single_class_recovers_market_cap(tmp_path):
+    """Unmapped issuer with exactly one member_class -> the ticker
+    prices that class -> price x shares."""
+    db = _vdb(tmp_path, [("AAA", "0001AAA")])
+    sec = [
+        _sec("AAA", "ORDINARY", 1_000_000.0,
+             date(2026, 10, 15), date(2026, 10, 20))
+    ]
+    df = _vrun(db, ["AAA"], sec=sec)
+    row = df.iloc[0]
+    assert row["market_cap"] == pytest.approx(100.0 * 1_000_000)
+    assert row["shares_outstanding_asof"] == 1_000_000.0
+    assert row["shares_on_price_basis"] == 1_000_000.0
+    assert row["shares_outstanding_concept"] == (
+        "dei:EntityCommonStockSharesOutstanding"
+    )
+    assert row["shares_outstanding_accn"] == "accn-1"
+    assert _mcap_reason(row) is None
+
+
+def test_sec_single_class_precedence_latest_wins(tmp_path):
+    """Deterministic precedence: max instant -> max filed -> concept ->
+    accn, then roll onto the price basis."""
+    db = _vdb(tmp_path, [("AAA", "0001AAA")])
+    sec = [
+        _sec("AAA", "CLASS_A", 900_000.0,
+             date(2026, 9, 30), date(2026, 10, 5)),
+        _sec("AAA", "CLASS_A", 1_000_000.0,
+             date(2026, 10, 15), date(2026, 10, 20)),
+    ]
+    df = _vrun(db, ["AAA"], sec=sec)
+    row = df.iloc[0]
+    assert row["shares_outstanding_asof"] == 1_000_000.0
+    assert row["market_cap"] == pytest.approx(100.0 * 1_000_000)
+
+
+def test_sec_multiclass_unmapped_stays_null(tmp_path):
+    """META-style: CLASS_A + CLASS_B on one listing — the unlisted
+    class cannot be priced on the session and no documented
+    equivalence exists -> unproven binding -> NULL (O2)."""
+    db = _vdb(tmp_path, [("META", "0001META")])
+    sec = [
+        _sec("META", "CLASS_A", 2_000_000_000.0,
+             date(2026, 10, 15), date(2026, 10, 20)),
+        _sec("META", "CLASS_B", 300_000_000.0,
+             date(2026, 10, 15), date(2026, 10, 20)),
+    ]
+    df = _vrun(db, ["META"], sec=sec)
+    row = df.iloc[0]
+    assert pd.isna(row["market_cap"])
+    assert _mcap_reason(row) == R.MISSING_DENOMINATOR
+
+
+def test_sec_sibling_cik_unmapped_stays_null(tmp_path):
+    """Two listed tickers sharing one CIK without a governance map:
+    which listing owns the common count is unprovable -> NULL both."""
+    db = _vdb(tmp_path, [("AAA", "0001SH"), ("BBB", "0001SH")])
+    sec = [
+        _sec("AAA", "COMMON", 1_000_000.0,
+             date(2026, 10, 15), date(2026, 10, 20)),
+        _sec("BBB", "COMMON", 1_000_000.0,
+             date(2026, 10, 15), date(2026, 10, 20)),
+    ]
+    df = _vrun(db, ["AAA", "BBB"], sec=sec)
+    for _, row in df.iterrows():
+        assert pd.isna(row["market_cap"])
+        assert _mcap_reason(row) == R.MISSING_DENOMINATOR
+
+
+def _governed_pair():
+    class_map = {
+        "AAA": {"issuer_key": "ISS1", "economic_class_id": "NEWS-CLASS-A",
+                "instrument_role": "ORDINARY"},
+        "BBB": {"issuer_key": "ISS1", "economic_class_id": "NEWS-CLASS-B",
+                "instrument_role": "ORDINARY"},
+    }
+    issuers = {"ISS1": [
+        {"ticker": "AAA", "economic_class_id": "NEWS-CLASS-A",
+         "instrument_role": "ORDINARY"},
+        {"ticker": "BBB", "economic_class_id": "NEWS-CLASS-B",
+         "instrument_role": "ORDINARY"},
+    ]}
+    return class_map, issuers
+
+
+def test_sec_governed_multiclass_sum_same_session(tmp_path):
+    """NWS-style: two listed classes each priced on the SAME
+    price_asof session; member decode binds each leg
+    (member_class letter <-> governed economic_class_id)."""
+    db = _vdb(tmp_path, [("AAA", "0001SH"), ("BBB", "0001SH")])
+    sec = [
+        _sec("AAA", "CLASS_A", 100.0, date(2026, 10, 15), date(2026, 10, 20)),
+        _sec("AAA", "CLASS_B", 200.0, date(2026, 10, 15), date(2026, 10, 20)),
+        _sec("BBB", "CLASS_A", 100.0, date(2026, 10, 15), date(2026, 10, 20)),
+        _sec("BBB", "CLASS_B", 200.0, date(2026, 10, 15), date(2026, 10, 20)),
+    ]
+    class_map, issuers = _governed_pair()
+    prices = {"AAA": _vprice("AAA", close=10.0),
+              "BBB": _vprice("BBB", close=20.0)}
+    df = _vrun(db, ["AAA", "BBB"], sec=sec, prices=prices,
+               class_map=class_map, issuers=issuers)
+    row_a = df[df.ticker == "AAA"].iloc[0]
+    row_b = df[df.ticker == "BBB"].iloc[0]
+    # issuer cap = 10*100 + 20*200 = 5000 for BOTH tickers
+    assert row_a["market_cap"] == pytest.approx(5000.0)
+    assert row_b["market_cap"] == pytest.approx(5000.0)
+    comps = parse_canonical_json(row_a["market_cap_components"])
+    assert {c["class_ticker"] for c in comps} == {"AAA", "BBB"}
+    assert {c["member_class"] for c in comps} == {"CLASS_A", "CLASS_B"}
+    assert all(c["shares_source"] == "sec_shares_facts" for c in comps)
+
+
+def test_sec_governed_multiclass_unlisted_class_nulls(tmp_path):
+    """Unequal economics: issuer discloses a third member_class with
+    no governed listing -> the issuer sum is unproven -> NULL."""
+    db = _vdb(tmp_path, [("AAA", "0001SH"), ("BBB", "0001SH")])
+    sec = [
+        _sec("AAA", "CLASS_A", 100.0, date(2026, 10, 15), date(2026, 10, 20)),
+        _sec("AAA", "CLASS_B", 200.0, date(2026, 10, 15), date(2026, 10, 20)),
+        _sec("AAA", "CLASS_C", 50.0, date(2026, 10, 15), date(2026, 10, 20)),
+        _sec("BBB", "CLASS_A", 100.0, date(2026, 10, 15), date(2026, 10, 20)),
+        _sec("BBB", "CLASS_B", 200.0, date(2026, 10, 15), date(2026, 10, 20)),
+        _sec("BBB", "CLASS_C", 50.0, date(2026, 10, 15), date(2026, 10, 20)),
+    ]
+    class_map, issuers = _governed_pair()
+    prices = {"AAA": _vprice("AAA", close=10.0),
+              "BBB": _vprice("BBB", close=20.0)}
+    df = _vrun(db, ["AAA", "BBB"], sec=sec, prices=prices,
+               class_map=class_map, issuers=issuers)
+    for _, row in df.iterrows():
+        assert pd.isna(row["market_cap"])
+        assert _mcap_reason(row) == R.MISSING_DENOMINATOR
+
+
+def test_sec_governed_multiclass_generic_member_nulls(tmp_path):
+    """CENT-style: a generic COMMON member (cent:CommonClassOneMember)
+    cannot letter-bind any governed class -> unpriced class -> NULL."""
+    db = _vdb(tmp_path, [("AAA", "0001SH"), ("BBB", "0001SH")])
+    sec = [
+        _sec("AAA", "CLASS_A", 100.0, date(2026, 10, 15), date(2026, 10, 20)),
+        _sec("AAA", "CLASS_B", 200.0, date(2026, 10, 15), date(2026, 10, 20)),
+        _sec("AAA", "COMMON", 60.0, date(2026, 10, 15), date(2026, 10, 20)),
+        _sec("BBB", "CLASS_A", 100.0, date(2026, 10, 15), date(2026, 10, 20)),
+        _sec("BBB", "CLASS_B", 200.0, date(2026, 10, 15), date(2026, 10, 20)),
+        _sec("BBB", "COMMON", 60.0, date(2026, 10, 15), date(2026, 10, 20)),
+    ]
+    class_map, issuers = _governed_pair()
+    prices = {"AAA": _vprice("AAA", close=10.0),
+              "BBB": _vprice("BBB", close=20.0)}
+    df = _vrun(db, ["AAA", "BBB"], sec=sec, prices=prices,
+               class_map=class_map, issuers=issuers)
+    for _, row in df.iterrows():
+        assert pd.isna(row["market_cap"])
+
+
+def test_sec_governed_multiclass_combined_overlap_nulls(tmp_path):
+    """V-style drift: a COMBINED member overlapping split members
+    cannot be summed without double-counting -> NULL."""
+    db = _vdb(tmp_path, [("AAA", "0001SH"), ("BBB", "0001SH")])
+    sec = [
+        _sec("AAA", "CLASS_A", 100.0, date(2026, 10, 15), date(2026, 10, 20)),
+        _sec("AAA", "CLASS_B", 200.0, date(2026, 10, 15), date(2026, 10, 20)),
+        _sec("AAA", "COMBINED:A+B", 300.0,
+             date(2026, 9, 30), date(2026, 10, 20)),
+    ]
+    class_map, issuers = _governed_pair()
+    prices = {"AAA": _vprice("AAA", close=10.0),
+              "BBB": _vprice("BBB", close=20.0)}
+    df = _vrun(db, ["AAA", "BBB"], sec=sec, prices=prices,
+               class_map=class_map, issuers=issuers)
+    row = df[df.ticker == "AAA"].iloc[0]
+    assert pd.isna(row["market_cap"])
+    assert _mcap_reason(row) == R.MISSING_DENOMINATOR
+
+
+def test_sec_adr_underlying_sums_classes(tmp_path):
+    """JD-style: ADR substitutes for the issuer's ordinary share
+    capital — underlying = Sigma(member_class counts) / r."""
+    db = _vdb(tmp_path, [("AAA", "0001JD")])
+    db.execute(
+        "INSERT INTO adr_ratio_history (issuer_key, adr_ticker, "
+        "effective_date, revision_seq, ratio, public_at, "
+        "public_by_date, provenance_ref, map_version) VALUES "
+        "('ISS1','AAA','2020-01-01',1,'2',NULL,'2020-01-01','ref',1)"
+    )
+    sec = [
+        _sec("AAA", "CLASS_A", 2_000.0, date(2026, 10, 15), date(2026, 10, 20)),
+        _sec("AAA", "CLASS_B", 1_000.0, date(2026, 10, 15), date(2026, 10, 20)),
+    ]
+    class_map = {"AAA": {"issuer_key": "ISS1",
+                         "economic_class_id": "JD-ADS",
+                         "instrument_role": "ADR"}}
+    df = _vrun(db, ["AAA"], sec=sec, class_map=class_map,
+               issuers={"ISS1": []})
+    row = df.iloc[0]
+    # cap = price * (A + B) / r = 100 * 3000 / 2
+    assert row["market_cap"] == pytest.approx(100.0 * 3_000.0 / 2)
+    assert row["shares_on_price_basis"] == pytest.approx(3_000.0)
+    comps = parse_canonical_json(row["market_cap_components"])
+    assert comps[0]["adr_ratio"] == 2.0
+    assert comps[0]["shares_source"] == "sec_shares_facts"
+    assert {l["member_class"] for l in comps[0]["share_legs"]} == {
+        "CLASS_A", "CLASS_B"
+    }
+
+
+def test_sec_adr_missing_ratio_nulls(tmp_path):
+    """ADR-mapped ticker with no applicable ratio row -> NULL."""
+    db = _vdb(tmp_path, [("AAA", "0001JD")])
+    sec = [
+        _sec("AAA", "CLASS_A", 2_000.0, date(2026, 10, 15), date(2026, 10, 20)),
+    ]
+    class_map = {"AAA": {"issuer_key": "ISS1",
+                         "economic_class_id": "JD-ADS",
+                         "instrument_role": "ADR"}}
+    df = _vrun(db, ["AAA"], sec=sec, class_map=class_map,
+               issuers={"ISS1": []})
+    row = df.iloc[0]
+    assert pd.isna(row["market_cap"])
+    assert _mcap_reason(row) == R.MISSING_DENOMINATOR
+
+
+def test_sec_excluded_dispositions_never_bind(tmp_path):
+    """Exclusion classes: AGGREGATE-dimensionless is an issuer total
+    (never class-bound), NON_COMMON/CONVERSION/eligible=FALSE rows are
+    acquisition exclusions — none may feed market_cap."""
+    db = _vdb(tmp_path, [("AAA", "0001AAA")])
+    instant, filed = date(2026, 10, 15), date(2026, 10, 20)
+    sec = [
+        _sec("AAA", None, 1_000_000.0, instant, filed,
+             member_disposition="AGGREGATE"),
+        _sec("AAA", "CLASS_A", 1_000_000.0, instant, filed,
+             member_disposition="NON_COMMON"),
+        _sec("AAA", "CLASS_A", 1_000_000.0, instant, filed,
+             member_disposition="CONVERSION"),
+        _sec("AAA", "CLASS_A", 1_000_000.0, instant, filed,
+             eligible=False),
+        _sec("AAA", "CLASS_A", 1_000_000.0, instant, filed, unit="USD"),
+    ]
+    df = _vrun(db, ["AAA"], sec=sec)
+    row = df.iloc[0]
+    assert pd.isna(row["market_cap"])
+    assert _mcap_reason(row) == R.MISSING_DENOMINATOR
+
+
+def test_sec_pit_boundary_accepted_at(tmp_path):
+    """PIT contract: filing_date == price_asof — conservative
+    filed < session excludes it; a filings.acceptance_datetime before
+    session close admits it via the TIMESTAMP branch; one after close
+    still excludes it."""
+    db = _vdb(tmp_path, [("AAA", "0001AAA")])
+    sec = [
+        _sec("AAA", "COMMON", 1_000_000.0,
+             date(2026, 10, 15), V_PRICE, accn="accn-pit"),
+    ]
+    # (a) no filings row -> strict filed < price_asof fails -> NULL
+    df = _vrun(db, ["AAA"], sec=sec)
+    assert pd.isna(df.iloc[0]["market_cap"])
+    # (b) acceptance after session close -> still NULL
+    db.execute(
+        "INSERT INTO filings (cik, accession_number, form, filing_date, "
+        "acceptance_datetime) VALUES ('0001AAA','accn-pit','10-Q',"
+        f"'{V_PRICE}','{V_PRICE} 23:00:00')"
+    )
+    df = _vrun(db, ["AAA"], sec=sec)
+    assert pd.isna(df.iloc[0]["market_cap"])
+    # (c) acceptance before session close -> TIMESTAMP branch admits it
+    db.execute(
+        "INSERT OR REPLACE INTO filings (cik, accession_number, form, "
+        "filing_date, acceptance_datetime) VALUES ('0001AAA','accn-pit',"
+        f"'10-Q','{V_PRICE}','{V_PRICE} 17:00:00')"
+    )
+    df = _vrun(db, ["AAA"], sec=sec)
+    row = df.iloc[0]
+    assert row["market_cap"] == pytest.approx(100.0 * 1_000_000)
+    assert row["price_availability_rule"] == "TIMESTAMP"
+
+
+def test_sec_roll_forward_confirmed_event(tmp_path):
+    """Share-basis roll: a CONFIRMED FORWARD_SPLIT in
+    (instant, price_asof] rolls the sec count onto the price basis."""
+    db = _vdb(tmp_path, [("AAA", "0001AAA")])
+    sec = [
+        _sec("AAA", "COMMON", 1_000_000.0,
+             date(2026, 10, 1), date(2026, 10, 5)),
+    ]
+    events = {"AAA": [
+        {
+            "ex_date": date(2026, 10, 15),
+            "event_lineage_id": "ev-1",
+            "canonical_event_class": "FORWARD_SPLIT",
+            "classification_status": "CONFIRMED",
+            "factor_parse_status": "OK",
+            "capital_adjustment_factor_decimal": "2.0",
+        }
+    ]}
+    df = _vrun(db, ["AAA"], sec=sec, events_by_ticker=events)
+    row = df.iloc[0]
+    assert row["shares_on_price_basis"] == pytest.approx(2_000_000.0)
+    assert row["share_roll_factor"] == pytest.approx(2.0)
+    assert row["market_cap"] == pytest.approx(100.0 * 2_000_000)
+
+
+def test_sec_roll_unvalidated_event_nulls(tmp_path):
+    """An UNVERIFIED share-unit event in the roll window ->
+    UNPROVEN_EVENT -> NULL (never a guessed basis)."""
+    db = _vdb(tmp_path, [("AAA", "0001AAA")])
+    sec = [
+        _sec("AAA", "COMMON", 1_000_000.0,
+             date(2026, 10, 1), date(2026, 10, 5)),
+    ]
+    events = {"AAA": [
+        {
+            "ex_date": date(2026, 10, 15),
+            "event_lineage_id": "ev-1",
+            "canonical_event_class": "UNKNOWN",
+            "classification_status": "UNVERIFIED",
+            "factor_parse_status": "OK",
+            "capital_adjustment_factor_decimal": "2.0",
+        }
+    ]}
+    df = _vrun(db, ["AAA"], sec=sec, events_by_ticker=events)
+    row = df.iloc[0]
+    assert pd.isna(row["market_cap"])
+    assert _mcap_reason(row) == R.MISSING_DENOMINATOR
+
+
+def test_fox_class_wrong_value_bound_shares_null(tmp_path):
+    """Q4 regression: the FOX/FOXA defect class — one undifferentiated
+    normalized shares=1.0 fact bound to BOTH governed classes produced
+    market_cap=$119.44-equivalent. Legs now require a PROVEN class
+    binding (curated binding or member decode) -> NULL."""
+    db = _vdb(tmp_path, [("AAA", "0001FOX"), ("BBB", "0001FOX")])
+    instant, filed = date(2019, 3, 18), date(2019, 3, 18)
+    facts = [
+        _nfact("AAA", "shares_outstanding", 1.0, instant, filed),
+        _nfact("BBB", "shares_outstanding", 1.0, instant, filed),
+    ]
+    class_map, issuers = _governed_pair()
+    class_map["AAA"]["economic_class_id"] = "FOX-CLASS-A"
+    class_map["BBB"]["economic_class_id"] = "FOX-CLASS-B"
+    issuers["ISS1"][0]["economic_class_id"] = "FOX-CLASS-A"
+    issuers["ISS1"][1]["economic_class_id"] = "FOX-CLASS-B"
+    prices = {"AAA": _vprice("AAA", close=63.24),
+              "BBB": _vprice("BBB", close=56.20)}
+    df = _vrun(db, ["AAA", "BBB"], facts=facts, prices=prices,
+               class_map=class_map, issuers=issuers)
+    for _, row in df.iterrows():
+        # the old engine emitted close_A*1.0 + close_B*1.0 = 119.44;
+        # the binding rule now leaves the unbound fact unused
+        assert pd.isna(row["market_cap"])
+        assert _mcap_reason(row) == R.MISSING_DENOMINATOR
+
+
+def test_sec_idempotent_rerun_identical_frame(tmp_path):
+    """Second run over the same inputs reproduces the frame exactly."""
+    db = _vdb(tmp_path, [("AAA", "0001AAA")])
+    sec = [
+        _sec("AAA", "COMMON", 1_000_000.0,
+             date(2026, 10, 15), date(2026, 10, 20)),
+        _sec("AAA", "COMMON", 900_000.0,
+             date(2026, 9, 30), date(2026, 10, 5)),
+    ]
+    df1 = _vrun(db, ["AAA"], sec=sec)
+    df2 = _vrun(db, ["AAA"], sec=sec)
+    pd.testing.assert_frame_equal(df1, df2)
