@@ -270,7 +270,7 @@
     "id": "P38-I2",
     "title": "P3.8 implementation: upstream SEC filing-level acquisition for bucket-(a) shares gap (97 tickers)",
     "role": "executor",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "P38-I1"
     ],
@@ -280,7 +280,16 @@
       "docs/tasks/P3.8_r0_ledger.md",
       "data/fundamentals.duckdb"
     ],
-    "output_files": [],
+    "output_files": [
+      "src/stock_fundamental/sec/filing_shares.py",
+      "src/stock_fundamental/sec/client.py",
+      "src/stock_fundamental/storage/duckdb.py",
+      "scripts/acquire_p38_shares.py",
+      "tests/unit/test_shares_acquisition.py",
+      "docs/tasks/P3.8_i2_acquisition_notes.md",
+      "data/output/p38_manifest_c.json",
+      "data/output/p38_shares_acquisition_report.json"
+    ],
     "acceptance_criteria": "Implement per spec v8 AC2 + pom report sec.6 recommended path: submissions API -> latest 10-K/10-Q/20-F (8-K/S-1 fallback) -> iXBRL primary doc extraction of dei:ECS + us-gaap:CSSO instant-type xbrli:shares facts for all 97 ledger bucket-(a) tickers; explicitMember dims resolved; member->security-class map built per issuer (issuer_classes/issuer_class_fact_bindings populated); NON-COMMON members (Warrants/Preference/Founder etc.) excluded by member filter; extra dims (srt:ConsolidatedEntitiesAxis) handled by member-level filtering; per-fact accn/filed/instant provenance stored as raw_facts-compatible rows with R4 manifest entries; PIT eligibility filed<=D; class binding per O2 (no issuer-aggregate shortcuts); JD/YMM ADS conversion via live adr_ratio rows (r=2/r=20); per-ticker fallback ladder to stays-NULL with named clause. Gates: full test suite green; previously-valid market_caps preserved except verified corrections.",
     "assigned_to": "B"
   }

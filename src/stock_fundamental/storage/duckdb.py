@@ -773,6 +773,169 @@ class DuckDBManager:
                 f"ALTER TABLE classification_observations "
                 f"ADD COLUMN IF NOT EXISTS {_col} {_typ}")
 
+        # ---- P3.8-I2 filing-level iXBRL shares acquisition ----
+        # Append-only fact store for member-dimensioned dei:ECS /
+        # us-gaap:CSSO facts recovered from filing primary documents
+        # (the companyfacts bulk channel drops member dims structurally).
+        # raw_facts cannot represent the member dimension — this table
+        # carries it explicitly (context/member decode + full provenance).
+        # fact_id is a deterministic content hash: re-acquisition of the
+        # same immutable filing yields the same id, so the anti-join
+        # insert is idempotent (first-write-wins, existing rows never
+        # mutated).
+        self._con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS sec_shares_facts (
+                fact_id VARCHAR NOT NULL PRIMARY KEY,
+                ticker VARCHAR NOT NULL,
+                cik VARCHAR NOT NULL,
+                accession_number VARCHAR NOT NULL,
+                form VARCHAR,
+                filing_date DATE,
+                report_date DATE,
+                acceptance_datetime TIMESTAMP,
+                primary_document VARCHAR,
+                source_url VARCHAR,
+                source_sha256 VARCHAR,
+                concept VARCHAR NOT NULL,
+                taxonomy VARCHAR,
+                unit VARCHAR,
+                value DOUBLE,
+                raw_text VARCHAR,
+                scale INTEGER,
+                sign VARCHAR,
+                decimals VARCHAR,
+                context_ref VARCHAR,
+                instant_date DATE,
+                start_date DATE,
+                end_date DATE,
+                axis VARCHAR,
+                member VARCHAR,
+                extra_dims VARCHAR,
+                member_class VARCHAR,
+                member_disposition VARCHAR,
+                eligible BOOLEAN NOT NULL,
+                exclusion_reason VARCHAR,
+                entity_cik VARCHAR,
+                batch_id VARCHAR NOT NULL,
+                acquired_at TIMESTAMP NOT NULL,
+                pit_eligible BOOLEAN NOT NULL,
+                pit_ineligible_source BOOLEAN,
+                cutoff_date DATE NOT NULL
+            )
+            """
+        )
+        self._con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS sec_shares_acquisition_runs (
+                batch_id VARCHAR NOT NULL,
+                ticker VARCHAR NOT NULL,
+                cik VARCHAR,
+                outcome VARCHAR NOT NULL,
+                reason VARCHAR,
+                filings_considered INTEGER,
+                filings_fetched INTEGER,
+                facts_extracted INTEGER,
+                facts_eligible INTEGER,
+                winning_accn VARCHAR,
+                winning_form VARCHAR,
+                winning_filed DATE,
+                winning_instant DATE,
+                ran_at TIMESTAMP NOT NULL,
+                cutoff_date DATE NOT NULL,
+                PRIMARY KEY (batch_id, ticker)
+            )
+            """
+        )
+
+    def insert_sec_shares_facts(self, rows: list[dict[str, Any]]) -> int:
+        """Append filing-level share facts; idempotent on fact_id.
+
+        Anti-join dedupe: rows whose fact_id already exists are skipped
+        (first-write-wins — an immutable SEC filing's extracted facts
+        never change), so a re-run appends zero rows.
+        """
+        if not rows:
+            return 0
+        df = pd.DataFrame(rows)
+        for col in ("filing_date", "report_date", "instant_date",
+                    "start_date", "end_date", "cutoff_date"):
+            df[col] = pd.to_datetime(df[col], errors="coerce").dt.date
+        df["acceptance_datetime"] = pd.to_datetime(
+            df["acceptance_datetime"], errors="coerce", utc=True
+        ).dt.tz_localize(None)
+        df["acquired_at"] = pd.to_datetime(
+            df["acquired_at"], errors="coerce", utc=True
+        ).dt.tz_localize(None)
+        cols = [
+            "fact_id", "ticker", "cik", "accession_number", "form",
+            "filing_date", "report_date", "acceptance_datetime",
+            "primary_document", "source_url", "source_sha256",
+            "concept", "taxonomy", "unit", "value", "raw_text", "scale",
+            "sign", "decimals", "context_ref", "instant_date",
+            "start_date", "end_date", "axis", "member", "extra_dims",
+            "member_class", "member_disposition", "eligible",
+            "exclusion_reason", "entity_cik", "batch_id", "acquired_at",
+            "pit_eligible", "pit_ineligible_source", "cutoff_date",
+        ]
+        df = df.reindex(columns=cols)
+        # intra-batch dedupe: an identical fact tagged twice in one
+        # document shares fact_id — first occurrence wins
+        df = df.drop_duplicates(subset=["fact_id"], keep="first")
+        self._con.register("sec_shares_df", df)
+        before = self._con.execute(
+            "SELECT COUNT(*) FROM sec_shares_facts"
+        ).fetchone()[0]
+        col_list = ", ".join(cols)
+        self._con.execute(
+            f"INSERT INTO sec_shares_facts ({col_list}) "
+            f"SELECT {col_list} FROM sec_shares_df s "
+            f"WHERE NOT EXISTS (SELECT 1 FROM sec_shares_facts t "
+            f"WHERE t.fact_id = s.fact_id)"
+        )
+        self._con.unregister("sec_shares_df")
+        after = self._con.execute(
+            "SELECT COUNT(*) FROM sec_shares_facts"
+        ).fetchone()[0]
+        return int(after - before)
+
+    def upsert_sec_shares_runs(self, rows: list[dict[str, Any]]) -> int:
+        """Record per-ticker acquisition outcomes for a batch.
+
+        INSERT OR REPLACE keyed (batch_id, ticker): re-persisting the
+        same batch's run rows is byte-identical.
+        """
+        if not rows:
+            return 0
+        df = pd.DataFrame(rows)
+        df["winning_filed"] = pd.to_datetime(
+            df["winning_filed"], errors="coerce"
+        ).dt.date
+        df["winning_instant"] = pd.to_datetime(
+            df["winning_instant"], errors="coerce"
+        ).dt.date
+        df["cutoff_date"] = pd.to_datetime(
+            df["cutoff_date"], errors="coerce"
+        ).dt.date
+        df["ran_at"] = pd.to_datetime(
+            df["ran_at"], errors="coerce", utc=True
+        ).dt.tz_localize(None)
+        cols = [
+            "batch_id", "ticker", "cik", "outcome", "reason",
+            "filings_considered", "filings_fetched", "facts_extracted",
+            "facts_eligible", "winning_accn", "winning_form",
+            "winning_filed", "winning_instant", "ran_at", "cutoff_date",
+        ]
+        df = df.reindex(columns=cols)
+        self._con.register("sec_runs_df", df)
+        col_list = ", ".join(cols)
+        self._con.execute(
+            f"INSERT OR REPLACE INTO sec_shares_acquisition_runs "
+            f"({col_list}) SELECT {col_list} FROM sec_runs_df"
+        )
+        self._con.unregister("sec_runs_df")
+        return len(rows)
+
     def store_classification_observations(self, df: pd.DataFrame) -> int:
         """Append a batch of classification observations (P3.6).
 

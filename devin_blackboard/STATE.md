@@ -1,6 +1,59 @@
 # Project State — Canonical Source
-Last Updated: 2026-10-31 (P38-I1 PoM gate PASSED by Challenger C; P38-I2 registered for B)
+Last Updated: 2026-11-01 (P38-I2 SEC filing-level acquisition DONE by B — 97/97 ACQUIRED)
 Current Branch: main
+
+## P38-I2 — Executor B upstream SEC acquisition for the 97-ticker shares gap — DONE (2026-11-01)
+
+**97/97 tickers ACQUIRED, 0 UNRESOLVED** — PoM-proven path implemented
+end-to-end: submissions API -> latest eligible 10-K/10-Q/20-F (8-K/6-K/
+S-1/F-1/424B fallback ladder) -> primary iXBRL doc -> ix:nonFraction
+extraction of dei:ECS + us-gaap:CSSO with contextRef/explicitMember
+resolution. ~2 requests/ticker sequential <=5rps, config UA.
+
+**Outcome**: `sec_shares_facts` **931 rows / 783 eligible**, all instant
+xbrli:shares; every ticker >=1 class-decoded eligible fact. Winning
+filings 83x10-Q + 8x10-K + 6x20-F, all filed <= 2026-10-30 (PIT); ladder
+fallback never needed (first doc won every ticker). Excluded-stored:
+6 NON_COMMON (GRAB ifrs Warrants 25,999,981; AZN PreferenceShares
+50,000; SHOP FounderShare=1.0 x3 — FOX defect class excluded), 2
+CONVERSION (brka:EquivalentClassAMember — conversion evidence not
+counts), 99 non_aggregate_dims (equity-components/subsidiary scopes),
+41 unparseable textual disclosures (no/zero/dash — never fabricated).
+Member decode: **34 distinct class-axis members, 0 UNKNOWN** —
+CommonClassA/B/C/D/H/X + issuer extensions (v:B1/B2/B3, nu:A/B,
+ckNNN:OrdinaryShares, jd:A) + COMBINED: drift members + ifrs
+OrdinaryShares; 784 facts on us-gaap:StatementClassOfStockAxis, 7 on
+ifrs-full:ClassesOfShareCapitalAxis. Non-voting correctly stays common.
+
+**Persistence choice (documented in docs/tasks/P3.8_i2_acquisition_notes.md):**
+dedicated append-only `sec_shares_facts` + `sec_shares_acquisition_runs`
+(NOT raw_facts — it cannot represent member dims; table carries
+raw_facts-compatible provenance + context/member/decode). fact_id =
+sha256 content identity -> anti-join idempotent re-runs; verified:
+`p38i2-rerun-proof` (META+SHOP, new batch) appended **0** fact rows.
+NO engine wiring: normalized_facts/issuer_classes/bindings untouched —
+I3 scope. filings table upserted 93 accns (first real
+acceptance_datetime rows — prod table was empty: parse_recent_filings
+reads submissions["recent"], API nests under filings.recent).
+
+**Artifacts**: `data/output/p38_manifest_c.json` (R4 inputs: url/sha256/
+acquired_at/acceptance_datetime/pit_eligible + inputs_hash, unresolved=[])
++ `data/output/p38_shares_acquisition_report.json` (per-ticker outcomes,
+member-map coverage). Batch p38i2-20261101T000258Z.
+
+**Tests**: 53 new unit tests in test_shares_acquisition.py — member
+decode (incl. combined/B1 digits/IFRS/issuer-ext), non-common +
+conversion + unknown fail-closed exclusion, PIT gating, ladder order +
+post-cutoff split, scale/sign/entity-scope/extra-dim member filtering,
+idempotent re-run (byte-identical), end-to-end fake-client. Gate:
+`pytest tests/unit -q -k "acquisition or shares or marketdata"` =
+**98/98 PASS** (11.59s).
+
+Files: sec/filing_shares.py (new), sec/client.py (+get_bytes),
+storage/duckdb.py (+2 tables +2 methods), scripts/acquire_p38_shares.py
+(new), tests/unit/test_shares_acquisition.py (new),
+docs/tasks/P3.8_i2_acquisition_notes.md (new).
+Next: orchestrator -> Challenger C (verify) / P38-I3 (engine consumption).
 
 ## P38-I1 — Challenger C PoM adversarial verification — APPROVED (2026-10-31)
 

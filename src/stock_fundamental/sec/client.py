@@ -115,6 +115,10 @@ class SECClient:
         raw = self._get(url)
         return json.loads(raw)
 
+    def get_bytes(self, url: str) -> bytes:
+        """Rate-limited raw-bytes GET (filing-level documents)."""
+        return self._get(url)
+
     def _cik_url(self, cik: str, endpoint: str) -> str:
         cik_padded = cik.zfill(10)
         if endpoint == "submissions":
