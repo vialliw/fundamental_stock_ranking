@@ -1,6 +1,43 @@
 # Project State — Canonical Source
-Last Updated: 2026-11-01 (P38-I2 F1 repair — CHALLENGER-C delta APPROVED; P38-I2-D critic registered)
+Last Updated: 2026-11-01 (P38-I2 complete — CRITIC-D final gate PASS; ready for P38-I3)
 Current Branch: main
+
+## P38-I2 — Critic D final verification — PASS (2026-11-01)
+
+**CRITIC-D verdict: PASS** on the complete P38-I2 acquisition
+(commits a2fed3f + 1b75256, spec v8). Independent re-verification —
+B/C self-reports NOT trusted; production DB copied to %TEMP% and
+probed read_only; every acceptance element re-verified.
+(1) Persistence: `insert_sec_shares_facts` (duckdb.py:851-900) is
+INSERT-only with anti-join `WHERE NOT EXISTS fact_id` + intra-batch
+drop_duplicates; zero UPDATE/DELETE on either sec_shares table
+anywhere in duckdb.py; runs INSERT OR REPLACE (batch_id,ticker) log
+semantics; idempotency proven live — `p38i2-rerun-proof` (META+SHOP,
+extracted 14+15) appended **0** fact rows. (2) Counts vs DB: **931
+facts / 783 eligible / 931 distinct fact_id / 0 dupes; 99 run rows /
+97 tickers all ACQUIRED** (97 main + 2 rerun-proof). (3) Decode: 0
+eligible NULL/UNKNOWN member_class; eligible dist re-derived
+(CLASS_A 367, B 323, COMMON 35, C 30, D 10, B1 3, X 3, B2/B3 2+2,
+H 1, ORDINARY 1, 5 COMBINED drift variants); all 8 flagged exclusion
+cases stored eligible=FALSE w/ reasons (GRAB warrants 25,999,981;
+AZN pref 50,000; SHOP founder=1.0 x3; STZ convertible 25,733; BRK-B
+EquivalentClassA x2) + 99 non_aggregate_dims + 41 unparseable (value
+NULL, never fabricated). (4) PIT: 0 eligible filed>cutoff, 0 eligible
+instant>cutoff, 0 non-instant eligible, all 783 unit=shares, 0
+instant>filed, cutoff=2026-10-30. (5) Filings: 93/93/93/93
+acceptance_datetime/primary_document/report_date/filing_date
+populated; REGN 0000872589-26-000034 accepted 2026-10-30 10:55:31 +
+DASH 0001792789-26-000070 accepted 20:12:30 — real timestamps; 1:1
+accn coverage, 0 orphans. F1 fix real (filing_shares.py:708-711
+retains full parsed dict; repair_filings acquire_p38_shares.py:91-145
+submissions-only, insert_filings only). (6) Manifest-C: 97 inputs,
+all fields populated, inputs_hash, unresolved=[]. (7) Tests: 102/102
+PASS (19.14s). (8) Scope: both commits = declared outputs +
+blackboard only. (9) C-A2 caveat documented (notes:182-187).
+Advisories C-A1..C-A6 adjudicated: all confirmed non-blocking (C-A1
+reconciled notes:48-54; C-A6 INSERT OR REPLACE = intended repair).
+P38-I2 chain B -> C(NEEDS-WORK -> APPROVED) -> D(PASS) complete.
+Next: orchestrator -> P38-I3 (engine consumption).
 
 ## P38-I2 — Challenger C delta review of F1 repair — APPROVED (2026-11-01)
 

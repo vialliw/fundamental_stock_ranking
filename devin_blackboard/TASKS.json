@@ -297,7 +297,7 @@
     "id": "P38-I2-D",
     "title": "Critic re-verify of P38-I2 upstream SEC shares acquisition incl. F1 repair (independent full gate)",
     "role": "critic",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "P38-I2"
     ],
