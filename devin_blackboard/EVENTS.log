@@ -6102,3 +6102,4 @@ Verdict: PASS. P38-I3 chain B -> C(APPROVED) -> D(PASS) complete. Next: orchestr
 [ORCHESTRATOR] P38-I4 registered: manifest-C rerun + B->C diff; D ruling folded in — 6 zero-cap tickers enumerated as Q4 exception candidates (not silent widening).
 
 [2026-11-01T15:32:11.613737+00:00] [EXECUTOR] claimed P38-I4
+[2026-11-01T15:46:00.007057+00:00] [EXECUTOR] completed P38-I4 -> net_delta=-5 (newly_scored 1: RNGR; newly_unscored 6: FOX/FOXA/DDOG corrections + DIS/LYV/SIRI cascade); coverage 52.00%->51.56% (585->580/1125); 8 Q4 exception records written (FOX/FOXA engine-native + 6 zero-caps corrected to NULL); regression check: market_cap diffs on exactly 14 rows (6 NULL->val recoveries, 8 val->NULL exceptions), 0 non-NULL->non-NULL changes, 0 unreconciled absolute diffs (97 TIMESTAMP provenance = manifest-C F1 repair); 48+34 empty-absolute-{} rows preserved; AC5 deviation flagged: DIS/LYV/SIRI cascade needs orchestrator ruling

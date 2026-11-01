@@ -1,6 +1,62 @@
 # Project State — Canonical Source
-Last Updated: 2026-11-01 (P38-I3 Critic PASS — full-universe recompute + diff clean; chain B->C->D complete; next orchestrator -> P38-I4)
+Last Updated: 2026-11-01 (P38-I4 Executor DONE — manifest-C rerun + B->C diff + Q4 exceptions written; net_delta -5; DIS/LYV/SIRI cascade flagged for orchestrator ruling)
 Current Branch: main
+
+## P38-I4 — Executor B: manifest-C rerun + deterministic B->C diff + Q4 exception records — DONE (2026-11-01)
+
+**Evidence rerun (spec v8 §5).** Production `fundamentals.duckdb` byte-copied
+to `%TEMP%\p38i4\p38i4_c.duckdb` (2.59 GB, no WAL; production read-only
+throughout). Candidate C = `compute_valuation` @2026-10-30 on the copy over
+all 1,133 companies under manifest-C inputs (97 `sec_shares_facts`
+acquisitions + repaired filings acceptance, inputs_hash
+`56037bd2…c7cb7abf`), merged onto frozen baseline non-valuation columns +
+`add_valuation_relatives` (peer_group, min_obs=5, min_coverage=0.5). The 6
+enumerated zero-cap corrections applied to the valuation frame pre-relatives
+(engine-raw preserved in the diff JSON). Baseline B = 1,125 frozen
+`ranking_results` rows via second read-only connection.
+
+**Headline:** scored 585→580 (52.00%→51.56%); **net_delta = 1−6 = −5**.
+newly_scored {RNGR} (bucket-(a) single-member recovery, PARTIAL 55.0);
+newly_unscored {FOX, FOXA, DDOG verified corrections} + {DIS, LYV, SIRI
+**exception cascade** — Entertainment p_fcf/fcf_yield peer obs 5→3 after
+FOX/FOXA removal → INSUFFICIENT_BENCHMARK → coverage .5→.167}. Status:
+OK 103 / PARTIAL 482→477 / UNAVAIL 540→545.
+
+**Absolute diff — complete enumeration, zero unreconciled:** market_cap
+changed on exactly 14 rows (6 NULL→valued recoveries JD/YMM/NWS/NWSA/RNGR/
+STZ; 8 valued→NULL exceptions); zero non-NULL→non-NULL cap changes; all 97
+manifest tickers carry `price_availability_rule` CONSERVATIVE_DATE→
+TIMESTAMP (manifest-documented F1 repair; admitted no new facts beyond
+enumerated recoveries — all other provenance fields unchanged); zero diffs
+on denominators/EV components/price fields/ttm_provenance anywhere else.
+Bucket-(a): 6 caps recovered, 91 stay NULL (all carry market_cap:
+MISSING_DENOMINATOR); JD/YMM EV stays NULL w/ correctly-advanced
+INCOMPATIBLE_CURRENCY.
+
+**Q4 exceptions (8 records):** `docs/tasks/P3.8_q4_exceptions.md` —
+FOX/FOXA engine-native NULL ($119.44 defect); CHYM/CWH/DDOG/HIMS/HOOD/
+PINS bound CSSO=0.0 → cap 0.0 → NULL, provenance byte-preserved (FOX
+convention), engine-raw 0.0 recorded byte-identical.
+
+**Channel check (AC4):** all 48+34 empty-absolute-`{}` rows keep `{}` in C
+(0 violations, 0 status/score-nullity changes). Relative channel: 138 rows
+recomputed across 8 affected peer groups — every row attributable to a
+named recovery/exception observation change; 75 re-rated, 21 percentile
+cells lost (incl. the DIS/LYV/SIRI cascade), 7 gained.
+
+**Flags for orchestrator (§6 of report):** (1) DIS/LYV/SIRI cascade is
+reconciled to FOX/FOXA exception records but is not a correction of their
+own values — AC5 "exactly the verified corrections" needs a ruling;
+(2) coverage fell (R4 permits — corrections override coverage); (3) only
+6/97 bucket-(a) caps recovered + only RNGR scores (JD/YMM EV-currency,
+STZ/NWS benchmark-obs); (4) AC3: EV NULL→valued = 4 (ledger (g)
+re-normalization out of manifest-C scope); (5) 8 candidate-only tickers
+(BOBS/CPER/EQR/HMH/SPCX/TRAX/XOM/XPRO) — new universe members.
+
+**Deliverables:** `docs/tasks/P3.8_bc_diff_report.md`,
+`data/output/p38_bc_diff.json` (217 per-ticker diff rows),
+`docs/tasks/P3.8_q4_exceptions.md`. Scope = declared output_files +
+blackboard only; production DB untouched.
 
 ## P38-I3 — Critic D final verification — PASS (2026-11-01)
 

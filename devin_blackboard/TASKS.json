@@ -366,7 +366,7 @@
     "id": "P38-I4",
     "title": "P3.8 manifest-C rerun + deterministic B->C diff + Q4 exception records",
     "role": "executor",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "P38-I3"
     ],
