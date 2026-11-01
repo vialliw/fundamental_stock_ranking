@@ -66,7 +66,7 @@
     "output_files": [
       "src/stock_fundamental/cli.py"
     ],
-    "acceptance_criteria": "engine.store(m, ad) \u2014 metrics tagged with snapshot date not today",
+    "acceptance_criteria": "engine.store(m, ad) — metrics tagged with snapshot date not today",
     "assigned_to": "A (orchestrator-implemented, disclosed override)"
   },
   {
@@ -107,7 +107,7 @@
       "devin_blackboard/EVENTS.log",
       "devin_blackboard/STATE.md"
     ],
-    "acceptance_criteria": "Independent re-verification \u2014 do not trust B/C self-reports: re-run tests/unit/test_parity_probe.py; verify StoredReplayProvider fidelity (honors [start,end), replays stored V/provider_version vs hash inputs); confirm wiped-coverage full rebuild is genuine (price_coverage reads market_prices); confirm read-only source + WAL-copy safety; assess C advisories F1-F5 incl. 2446ba0 bundled-scope finding and V/version hash-divergence bucketing on real DB. Verdict PASS or FAIL with file:line evidence.",
+    "acceptance_criteria": "Independent re-verification — do not trust B/C self-reports: re-run tests/unit/test_parity_probe.py; verify StoredReplayProvider fidelity (honors [start,end), replays stored V/provider_version vs hash inputs); confirm wiped-coverage full rebuild is genuine (price_coverage reads market_prices); confirm read-only source + WAL-copy safety; assess C advisories F1-F5 incl. 2446ba0 bundled-scope finding and V/version hash-divergence bucketing on real DB. Verdict PASS or FAIL with file:line evidence.",
     "assigned_to": "D"
   },
   {
@@ -165,7 +165,7 @@
       "devin_blackboard/EVENTS.log",
       "devin_blackboard/STATE.md"
     ],
-    "acceptance_criteria": "Independent re-verification \u2014 do not trust B/C self-reports: re-run tests/unit/test_price_rows_asof.py + tests/unit -k 'valuation or marketdata'; verify QUALIFY row selection == price_row_asof semantics incl. the PK tie-break claim (ticker,price_date,source \u2014 duckdb.py:293), source default resolution, NULL-close/UNAVAILABLE rows, missing tickers; verify hasattr fallback dispatch (FakePriceStore test seam stays per-ticker) and prefetch-set completeness (companies \u222a issuer member tickers vs every _price_row call site, engine.py:480/826); assess C advisories A1-A3 (undeclared test file in output_files, ~1133-param IN-list untested at scale, duck-typed hasattr). Verdict PASS or FAIL with file:line evidence.",
+    "acceptance_criteria": "Independent re-verification — do not trust B/C self-reports: re-run tests/unit/test_price_rows_asof.py + tests/unit -k 'valuation or marketdata'; verify QUALIFY row selection == price_row_asof semantics incl. the PK tie-break claim (ticker,price_date,source — duckdb.py:293), source default resolution, NULL-close/UNAVAILABLE rows, missing tickers; verify hasattr fallback dispatch (FakePriceStore test seam stays per-ticker) and prefetch-set completeness (companies ∪ issuer member tickers vs every _price_row call site, engine.py:480/826); assess C advisories A1-A3 (undeclared test file in output_files, ~1133-param IN-list untested at scale, duck-typed hasattr). Verdict PASS or FAIL with file:line evidence.",
     "assigned_to": "D"
   },
   {
@@ -186,7 +186,7 @@
       "devin_blackboard/EVENTS.log",
       "devin_blackboard/STATE.md"
     ],
-    "acceptance_criteria": "Independent re-verification \u2014 do not trust B/C self-reports: re-run tests/unit/test_marketdata.py; verify RateLimiter lock bounds rate globally under N workers; verify serial-vs-parallel persisted-state parity (all market tables); verify exception/abort parity (consecutive_systemic, ProviderOutageError, rate abort); assess C findings F1 (except BaseException swallows KeyboardInterrupt during collect at runner.py:199-203) + F2 (dead getattr fetch_workers config shim, runner.py:183) + F4/F5/F6 advisories. Verdict PASS or FAIL with file:line evidence.",
+    "acceptance_criteria": "Independent re-verification — do not trust B/C self-reports: re-run tests/unit/test_marketdata.py; verify RateLimiter lock bounds rate globally under N workers; verify serial-vs-parallel persisted-state parity (all market tables); verify exception/abort parity (consecutive_systemic, ProviderOutageError, rate abort); assess C findings F1 (except BaseException swallows KeyboardInterrupt during collect at runner.py:199-203) + F2 (dead getattr fetch_workers config shim, runner.py:183) + F4/F5/F6 advisories. Verdict PASS or FAIL with file:line evidence.",
     "assigned_to": "D"
   },
   {
@@ -243,7 +243,7 @@
       "devin_blackboard/EVENTS.log",
       "devin_blackboard/STATE.md"
     ],
-    "acceptance_criteria": "Independent re-verification \u2014 do not trust B/C self-reports: re-derive bucket distribution + per-row primary causes from ranking_results (2026-10-30, P2.0) and diff vs Appendix A; re-probe the 97-ticker ECS/CSSO absence at cik level incl. alternate share-concept sweep; re-verify the 48 empty-reasons mechanism, FOX/FOXA $119.44, (c) events, (g) 186/10/3 split, EV formula verbatim (P3_ARCHITECTURE_SPEC.md:798 vs engine.py:1069), 307/743 staleness named examples; adjudicate C advisories C-A1 (ISRG mis-cited as no-newer-raw example \u2014 raw mapped capex through 2026-06-30), C-A2 (all-six-percentiles-NULL false on 7/48), C-A3 (7/97 have zero dei rows), C-A4 (19 metric names; MISSING/STALE shorthand). Verdict PASS or FAIL with file:line/query evidence.",
+    "acceptance_criteria": "Independent re-verification — do not trust B/C self-reports: re-derive bucket distribution + per-row primary causes from ranking_results (2026-10-30, P2.0) and diff vs Appendix A; re-probe the 97-ticker ECS/CSSO absence at cik level incl. alternate share-concept sweep; re-verify the 48 empty-reasons mechanism, FOX/FOXA $119.44, (c) events, (g) 186/10/3 split, EV formula verbatim (P3_ARCHITECTURE_SPEC.md:798 vs engine.py:1069), 307/743 staleness named examples; adjudicate C advisories C-A1 (ISRG mis-cited as no-newer-raw example — raw mapped capex through 2026-06-30), C-A2 (all-six-percentiles-NULL false on 7/48), C-A3 (7/97 have zero dei rows), C-A4 (19 metric names; MISSING/STALE shorthand). Verdict PASS or FAIL with file:line/query evidence.",
     "assigned_to": "D"
   },
   {
@@ -316,7 +316,7 @@
       "devin_blackboard/EVENTS.log",
       "devin_blackboard/STATE.md"
     ],
-    "acceptance_criteria": "Independent re-verification \u2014 do not trust B/C self-reports: re-run pytest tests/unit -q -k \"acquisition or shares or marketdata\"; re-probe data/fundamentals.duckdb read_only (sec_shares_facts 931/783 eligible, 0 fact_id dupes, append-only; runs 99 all ACQUIRED; filings 93/93/93/93 acceptance_datetime+primary_document+report_date populated incl. REGN 0000872589-26-000034 + DASH 0001792789-26-000070 accepted 2026-10-30); verify member->class decode + 8 exclusion cases + PIT gating on live rows; verify manifest-C 97 inputs + inputs_hash + unresolved=[]; verify --repair-filings semantics (submissions-only, INSERT OR REPLACE idempotent, no fact/run/manifest writes) and F1 root fix (filings_tried retains full parsed submissions dicts -> _filing_row -> insert_filings); adjudicate C advisories C-A1..C-A6 (run-count dedupe reconciliation now in notes, AGGREGATE-not-class-bound caveat, dead post ladder, entity_ok default, fact_id field scope, INSERT OR REPLACE mutation). Verdict PASS or FAIL with file:line/query evidence.",
+    "acceptance_criteria": "Independent re-verification — do not trust B/C self-reports: re-run pytest tests/unit -q -k \"acquisition or shares or marketdata\"; re-probe data/fundamentals.duckdb read_only (sec_shares_facts 931/783 eligible, 0 fact_id dupes, append-only; runs 99 all ACQUIRED; filings 93/93/93/93 acceptance_datetime+primary_document+report_date populated incl. REGN 0000872589-26-000034 + DASH 0001792789-26-000070 accepted 2026-10-30); verify member->class decode + 8 exclusion cases + PIT gating on live rows; verify manifest-C 97 inputs + inputs_hash + unresolved=[]; verify --repair-filings semantics (submissions-only, INSERT OR REPLACE idempotent, no fact/run/manifest writes) and F1 root fix (filings_tried retains full parsed submissions dicts -> _filing_row -> insert_filings); adjudicate C advisories C-A1..C-A6 (run-count dedupe reconciliation now in notes, AGGREGATE-not-class-bound caveat, dead post ladder, entity_ok default, fact_id field scope, INSERT OR REPLACE mutation). Verdict PASS or FAIL with file:line/query evidence.",
     "assigned_to": "D"
   },
   {
@@ -359,14 +359,14 @@
       "devin_blackboard/EVENTS.log",
       "devin_blackboard/STATE.md"
     ],
-    "acceptance_criteria": "Independent re-verification \u2014 do not trust B/C self-reports: copy production DB to %TEMP%, probe read_only, re-run own compute_valuation at 2026-10-30 on the 97-ticker sec-facts universe + FOX/FOXA + AAPL/MSFT; re-derive per-leg member->governed-letter bindings for every computed cap (no unproven binding priced); verify FOX/FOXA NULL + exception-record semantics (bindings_by_hash check at engine.py:1214-1218, issuer_class_fact_bindings EMPTY); verify NWS/NWSA same-session two-leg sum, JD/YMM ADR ratio direction (ordinary-per-ADS, r=2/r=20) and underlying sums, MSTR/STRC sibling-CIK NULL, COMBINED-overlap NULL (V), unmapped multi NULL (META/DASH/ABNB/SHOP/BRK-B), HRL/MKC same-precedence conflict NULL, AZN unvalidated-roll NULL; verify PIT TIMESTAMP branch on REGN/DASH accns; verify AAPL/MSFT byte-identical + FOX/FOXA are the ONLY baseline multi-leg caps changed; adjudicate C advisories C-A1 (conflict-drop survivor-universe len check, latent fail-open engine.py:358-415), C-A2 (ADR aggregate-member double-count latent), C-A3 (syntactic letter binding residual \u2014 external-review economic-equivalence risk), C-A4..C-A7; re-run pytest tests/unit -q -k 'valuation or shares or marketdata' expecting 253; scope = declared outputs + blackboard only. Verdict PASS or FAIL with file:line/query evidence.",
+    "acceptance_criteria": "Independent re-verification — do not trust B/C self-reports: copy production DB to %TEMP%, probe read_only, re-run own compute_valuation at 2026-10-30 on the 97-ticker sec-facts universe + FOX/FOXA + AAPL/MSFT; re-derive per-leg member->governed-letter bindings for every computed cap (no unproven binding priced); verify FOX/FOXA NULL + exception-record semantics (bindings_by_hash check at engine.py:1214-1218, issuer_class_fact_bindings EMPTY); verify NWS/NWSA same-session two-leg sum, JD/YMM ADR ratio direction (ordinary-per-ADS, r=2/r=20) and underlying sums, MSTR/STRC sibling-CIK NULL, COMBINED-overlap NULL (V), unmapped multi NULL (META/DASH/ABNB/SHOP/BRK-B), HRL/MKC same-precedence conflict NULL, AZN unvalidated-roll NULL; verify PIT TIMESTAMP branch on REGN/DASH accns; verify AAPL/MSFT byte-identical + FOX/FOXA are the ONLY baseline multi-leg caps changed; adjudicate C advisories C-A1 (conflict-drop survivor-universe len check, latent fail-open engine.py:358-415), C-A2 (ADR aggregate-member double-count latent), C-A3 (syntactic letter binding residual — external-review economic-equivalence risk), C-A4..C-A7; re-run pytest tests/unit -q -k 'valuation or shares or marketdata' expecting 253; scope = declared outputs + blackboard only. Verdict PASS or FAIL with file:line/query evidence.",
     "assigned_to": "D"
   },
   {
     "id": "P38-I4",
     "title": "P3.8 manifest-C rerun + deterministic B->C diff + Q4 exception records",
     "role": "executor",
-    "status": "todo",
+    "status": "in_progress",
     "depends_on": [
       "P38-I3"
     ],
