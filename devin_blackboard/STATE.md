@@ -1,6 +1,49 @@
 # Project State — Canonical Source
-Last Updated: 2026-11-01 (P38-I4 Executor DONE — manifest-C rerun + B->C diff + Q4 exceptions written; net_delta -5; DIS/LYV/SIRI cascade flagged for orchestrator ruling)
+Last Updated: 2026-11-01 (P38-I4 Challenger C APPROVED — diff/cascade/exceptions/channel/attribution/coverage/prod-safety/scope all independently verified; P38-I4-D registered)
 Current Branch: main
+
+## P38-I4 — Challenger C adversarial verification — APPROVED (2026-11-01)
+
+**CHALLENGER-C verdict: APPROVED** (commit e5216ec, spec v8 §5
+AC2–AC6 + orchestrator DIS/LYV/SIRI cascade ruling). B self-report
+NOT trusted — every claim re-derived from B's own reproduction
+artifacts (`%TEMP%\p38i4\`: run_i4.py driver, b_frame/c_frame/
+vdf_raw/vdf_corr parquets, diff_rows.pkl) + both DBs read_only.
+
+(1) **Diff integrity:** own elementwise diff reproduces 217 rows /
+48 columns; JSON before/after match on all 1,689 cells. net_delta =
+{RNGR} − {DDOG,DIS,FOX,FOXA,LYV,SIRI} = 1−6 = **−5**. market_cap on
+exactly 14 rows (6 NULL→valued JD/YMM/NWS/NWSA/RNGR/STZ, 8 valued→
+NULL); **zero non-NULL→non-NULL**. EV NULL→valued=4, valued→NULL=3.
+(2) **Cascade real:** Entertainment p_fcf/fcf_yield obs 5→3 driven
+exactly by FOX/FOXA removal (recomputed from frames; pe 6→6,
+ev_sales 4→4 via NWS/NWSA adds, ev_ebitda 3→1); DIS/LYV/SIRI absolute
+payload byte-identical, coverage 0.5→0.167 → UNAVAILABLE.
+(3) **8 exception records real:** FOX/FOXA $119.44 + components
+byte-verbatim; 6 zero-caps bound CSSO=0.0 accn/instant + pool claims
+verified in copy DB (CHYM 6-fact pool, CWH 2-fact all-zero);
+engine-raw preserved in diff JSON. (4) **Channel check:** all 82
+(48+34) keep absolute `{}`, 0 violations; AC6 sweep: 0 NULL metrics
+without formal reasons, vocab intact. (5) **Zero unreconciled:**
+6+8+3+91+109 = 217, every manifest row's only absolute change =
+price_availability_rule→TIMESTAMP; 8-group obs-driver table
+re-verified; 7/21 percentile transitions + 222 cells + 75 re-rated
+all exact. (6) **Coverage:** 585→580 = 52.00%→51.56%; RNGR
+351,498,396.17 = 15.02×23,402,023 verified (accn
+0001628280-26-050161 accepted 20:10:51Z = manifest); JD/YMM
+INCOMPATIBLE_CURRENCY real (total_debt CNY-only); STZ/NWS/NWSA
+benchmark-obs blocked real. (7) **Prod untouched:** 1,125 rows,
+FOX cap 119.44000244140625 still live; copy DB row-counts +
+sec_shares_facts fact_id md5 identical to prod. (8) **Scope:**
+e5216ec = declared outputs + blackboard only.
+
+**Advisories (non-blocking):** C-A1 report §4 "138 rows carry
+relative-channel diffs" — actual 151 (112 rel-only + 26 manifest +
+13 recovery/exception rows; decomposition internally consistent);
+C-A2 O&G "(23-29 obs)" — actual 17–29; C-A3 exception group_drivers
+cite same-group driver not self-record (correct by construction).
+**P38-I4-D registered** (critic, todo, D) for the independent full
+gate.
 
 ## P38-I4 — Executor B: manifest-C rerun + deterministic B->C diff + Q4 exception records — DONE (2026-11-01)
 

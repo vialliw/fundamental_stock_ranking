@@ -381,5 +381,28 @@
     ],
     "acceptance_criteria": "rerun valuation at analysis_date 2026-10-30 under manifest-C inputs on a temp DB copy (never production); row-level B->C diff vs frozen baseline: net_delta = newly_scored - newly_unscored with both sets reconciled to ledger buckets + manifest changes + exception records; zero changed values outside enumerated recoveries + exception records; FOX/FOXA + the 6 zero-cap tickers (HOOD/PINS/DDOG/CHYM/CWH/HIMS, D ruling) corrected to NULL with explicit exception records incl before/after evidence; channel-scoped reason check (48+34 relative-channel rows keep empty absolute {}); report written to docs/tasks/P3.8_bc_diff_report.md",
     "assigned_to": "B"
+  },
+  {
+    "id": "P38-I4-D",
+    "title": "Critic re-verify of P38-I4 manifest-C rerun + B->C diff + Q4 exception records (independent full gate)",
+    "role": "critic",
+    "status": "in_progress",
+    "depends_on": [
+      "P38-I4"
+    ],
+    "input_files": [
+      "docs/tasks/P3.8_valuation_coverage_remediation.md",
+      "docs/tasks/P3.8_bc_diff_report.md",
+      "docs/tasks/P3.8_q4_exceptions.md",
+      "data/output/p38_bc_diff.json",
+      "data/output/p38_manifest_c.json",
+      "data/fundamentals.duckdb"
+    ],
+    "output_files": [
+      "devin_blackboard/EVENTS.log",
+      "devin_blackboard/STATE.md"
+    ],
+    "acceptance_criteria": "Independent re-verification — do not trust B/C self-reports: copy production DB to %TEMP%, probe read_only; own compute_valuation @2026-10-30 under manifest-C on the copy incl. the 6 enumerated zero-cap corrections; re-derive the B->C diff independently (net_delta = 1-6 = -5; 6 NULL->valued recoveries + 8 valued->NULL exceptions + 0 non-NULL->non-NULL cap changes; all 217 diff rows attributable = 6+8+3+91+109); verify DIS/LYV/SIRI Entertainment cascade (p_fcf/fcf_yield obs 5->3 from FOX/FOXA removal) and the orchestrator ruling implementation; verify all 8 Q4 exception records' before/after evidence incl. bound CSSO=0.0 pools; verify 48+34 channel check and AC6 reason completeness; verify 585->580 coverage math and RNGR/JD/YMM/STZ/NWS/NWSA block reasons; verify production ranking_results untouched (1125 rows, FOX cap 119.44); scope = declared outputs + blackboard only; adjudicate C advisories C-A1..C-A3 (SS4 '138 rows' vs actual 151 relative-diff rows; O&G '23-29 obs' vs actual 17-29; exception group_drivers self-vs-group semantics). Verdict PASS or FAIL with file:line/query evidence.",
+    "assigned_to": "D"
   }
 ]
