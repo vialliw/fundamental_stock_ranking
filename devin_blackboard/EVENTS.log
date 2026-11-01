@@ -6080,3 +6080,5 @@ C-A6. `sec_shares_facts` default load wraps query in bare `except Exception -> e
 C-A7. operand_error=SHARE_AMBIGUITY short-circuits cap_reason before sec resolution (engine.py:983-984) — normalized ambiguity cannot be repaired by a proven sec count; conservative, possibly over-NULLs a recoverable.
 
 Verdict: APPROVED — all 9 adversarial checks verified on independent evidence; latent paths flagged for hardening. P38-I3-D registered (critic, todo, D) for the independent full gate.
+
+[2026-11-01T14:42:51.450673+00:00] [CRITIC] claimed P38-I3-D
