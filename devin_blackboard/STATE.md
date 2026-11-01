@@ -1,8 +1,81 @@
 # Project State — Canonical Source
-Last Updated: 2026-11-01 (P38-I3 Challenger APPROVED — engine consumption verified; critic gate P38-I3-D registered)
+Last Updated: 2026-11-01 (P38-I3 Critic PASS — full-universe recompute + diff clean; chain B->C->D complete; next orchestrator -> P38-I4)
 Current Branch: main
 
-## P38-I3 — Challenger C adversarial verification — APPROVED (2026-11-01)
+## P38-I3 — Critic D final verification — PASS (2026-11-01)
+
+**CRITIC-D verdict: PASS** (commit b270358, spec v8 R1/O2/O3/Q4,
+AC2/AC5). Independent re-verification — B/C self-reports NOT trusted;
+production DB copied to %TEMP% (p38i3d_probe.duckdb), probed
+read_only; OWN compute_valuation run on the copy @2026-10-30 over the
+FULL companies universe (1133 rows) and diffed bit-exact against all
+1,125 baseline ranking_results rows; own survivor-universe simulation
+over the 97-ticker sec-facts pool; gate re-run.
+
+**(1) FOX correction genuine:** FOX/FOXA market_cap NULL live
+(baseline $119.44, the only baseline multi-leg caps — scanned all
+1,008 non-null components). Binding is proven-only: normalized legs
+require curated `issuer_class_fact_bindings` hit ==
+`m["economic_class_id"]` (engine.py:1214-1220) else member-letter
+match; bindings table = **0 rows** and FOX/FOXA hold **0
+sec_shares_facts rows at all** -> no path can produce a cap.
+shares_asof/basis=1.0 + 2019 accn retained (C-A4, byte-preserved).
+**(2) Multi-class completeness verified live + sim:** every surviving
+member_class must bind exactly one governed letter
+(engine.py:1163-1167); V COMBINED-overlap conflict NULL; CENT/CENTA
+ungoverned-COMMON NULL; Z/ZG ungoverned-B NULL; MSTR/STRC
+sibling-CIK NULL; unmapped multi NULL (META/DASH/ABNB/SHOP/BRK-B/
+CRWV/VIRT/LBRT); HRL/MKC same-precedence conflict NULL (verified:
+HRL 550,350,800 vs 0.0, MKC 14,522,864 vs 254,541,615 at identical
+precedence -> 0 survivors). **(3) ADR verified numerically:** JD
+25.68 x (2,426,357,703+321,776,028)/2 = 35,286,037,525.37 (~$35.3B);
+YMM 8.37 x (18,752,052,944+2,100,682,281)/20 = 8,726,869,572.34
+(~$8.7B); r direction = ordinary-per-ADS correct; missing r -> NULL.
+**(4) PIT TIMESTAMP boundary both directions** via engine's own
+_fact_available: REGN accn accepted 10:55:31 <= 20:00Z close ->
+admitted; DASH 20:12:30 > close -> excluded (both filed 2026-10-30;
+strict filed<asof would have excluded REGN — TIMESTAMP branch is the
+live mechanism). **(5) Zero regression (full-universe diff):**
+0 changed non-null caps, 0 shares-basis/provenance-field diffs,
+0 components diffs; AAPL/MSFT bit-identical; newly_null = FOX+FOXA
+only (the enumerated Q4 exceptions, now carry
+market_cap:MISSING_DENOMINATOR). **(6) Recoveries recomputed:**
+NWS/NWSA $16,228,491,174.20 (A 360,503,747x29.12 + B
+180,548,891x31.74, legs same session 2026-10-30 — price_dates
+verified in market_prices); RNGR $351,498,396.17 (15.02 x
+23,402,023, unmapped single-member max-instant winner); STZ
+$22,897,631,555.52 (169,198,487 CLASS_A; NON_COMMON convertible
+excluded); AZN stays NULL — verified mechanism: 2026-02-02
+CONFIRMED/OTHER event lacks share_count_factor ->
+MISSING_SHARE_FACTOR roll fail-closed. **(7) Tests: 253/253 PASS**
+(69.98s). **(8) Scope:** b270358 = engine.py (+524) +
+filing_shares.py (+24) + test (+500) + blackboard/lock only.
+**(9) Reasons:** every surviving NULL carries
+market_cap:MISSING_DENOMINATOR; JD/YMM EV reason advanced
+MISSING_DENOMINATOR -> INCOMPATIBLE_CURRENCY (correct — cap now
+computed, actual failed component is CNY debt/cash vs USD).
+
+**Advisory adjudications:** C-A1 CONFIRMED latent + unreachable (own
+sim: only drops are DASH availability + HRL/MKC conflicts -> 0
+survivors; zero single-survivor bindings; sister-path completeness
+loop at :1163 also iterates survivors — same latent family, 0 drops
+across governed-multi issuers). C-A2 CONFIRMED latent + unreachable
+(only JD/YMM governed ADRs have facts; clean A+B; 0 empty-letter
+survivors across all 15 ADRs). C-A5 CONFIRMED — 0.0 caps
+HOOD/PINS/DDOG/CHYM/CWH/HIMS verified live, byte-identical; **D
+ruling: same wrong-value class but OUT of the enumerated Q4 scope —
+I3's correction set is frozen to FOX/FOXA (R4 "explicitly
+enumerated"); they are preserved byte-identical, NOT silently
+corrected. Mandatory handoff: orchestrator must enumerate them as
+pending Q4-class exception candidates in P38-I4 — the evidence
+rerun corrects them to NULL with per-ticker exception records (then
+reconcilable under AC5 newly_unscored=verified-corrections) or
+documents retention.** C-A3/C-A4/C-A6/C-A7 confirmed non-blocking.
+Note: 8 candidate-only tickers (BOBS/CPER/EQR/HMH/SPCX/TRAX/XOM/
+XPRO) are companies never present in any ranking_results snapshot —
+new universe members, outside the frozen B baseline; no diff claim.
+P38-I3 chain B -> C(APPROVED) -> D(PASS) complete. Next: orchestrator
+-> P38-I4 (evidence rerun + C-A5 enumeration).
 
 **CHALLENGER-C verdict: APPROVED** (commit b270358). Independent
 re-verification — B's self-report NOT trusted; production DB copied to

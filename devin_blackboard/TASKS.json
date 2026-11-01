@@ -344,7 +344,7 @@
     "id": "P38-I3-D",
     "title": "Critic re-verify of P38-I3 engine consumption of sec_shares_facts + FOX correction (independent full gate)",
     "role": "critic",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "P38-I3"
     ],
