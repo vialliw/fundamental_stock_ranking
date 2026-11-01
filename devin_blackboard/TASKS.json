@@ -339,5 +339,27 @@
     ],
     "acceptance_criteria": "eligible sec_shares_facts feed market_cap per spec v8 R1: per-class share count resolved per ticker (class-matched or proven issuer-aggregated per O2); multi-class aggregation prices all component classes on same price_asof session; ADR ratio from adr_ratio_history (JD r=2, YMM r=20); non-common/conversion/AGGREGATE-dimensionless never used; FOX/FOXA-class invalid bound-shares -> NULL with exception records (Q4); previously-valid market_caps preserved except verified corrections; PIT gating honored incl. filings.acceptance_datetime TIMESTAMP branch; unit tests cover multi-class, ADR, exclusion classes, and the FOX wrong-value correction",
     "assigned_to": "B"
+  },
+  {
+    "id": "P38-I3-D",
+    "title": "Critic re-verify of P38-I3 engine consumption of sec_shares_facts + FOX correction (independent full gate)",
+    "role": "critic",
+    "status": "todo",
+    "depends_on": [
+      "P38-I3"
+    ],
+    "input_files": [
+      "src/stock_fundamental/valuation/engine.py",
+      "src/stock_fundamental/sec/filing_shares.py",
+      "src/stock_fundamental/valuation/governance.py",
+      "tests/unit/test_shares_acquisition.py",
+      "data/fundamentals.duckdb"
+    ],
+    "output_files": [
+      "devin_blackboard/EVENTS.log",
+      "devin_blackboard/STATE.md"
+    ],
+    "acceptance_criteria": "Independent re-verification — do not trust B/C self-reports: copy production DB to %TEMP%, probe read_only, re-run own compute_valuation at 2026-10-30 on the 97-ticker sec-facts universe + FOX/FOXA + AAPL/MSFT; re-derive per-leg member->governed-letter bindings for every computed cap (no unproven binding priced); verify FOX/FOXA NULL + exception-record semantics (bindings_by_hash check at engine.py:1214-1218, issuer_class_fact_bindings EMPTY); verify NWS/NWSA same-session two-leg sum, JD/YMM ADR ratio direction (ordinary-per-ADS, r=2/r=20) and underlying sums, MSTR/STRC sibling-CIK NULL, COMBINED-overlap NULL (V), unmapped multi NULL (META/DASH/ABNB/SHOP/BRK-B), HRL/MKC same-precedence conflict NULL, AZN unvalidated-roll NULL; verify PIT TIMESTAMP branch on REGN/DASH accns; verify AAPL/MSFT byte-identical + FOX/FOXA are the ONLY baseline multi-leg caps changed; adjudicate C advisories C-A1 (conflict-drop survivor-universe len check, latent fail-open engine.py:358-415), C-A2 (ADR aggregate-member double-count latent), C-A3 (syntactic letter binding residual — external-review economic-equivalence risk), C-A4..C-A7; re-run pytest tests/unit -q -k 'valuation or shares or marketdata' expecting 253; scope = declared outputs + blackboard only. Verdict PASS or FAIL with file:line/query evidence.",
+    "assigned_to": "D"
   }
 ]

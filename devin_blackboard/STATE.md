@@ -1,6 +1,59 @@
 # Project State — Canonical Source
-Last Updated: 2026-11-01 (P38-I3 complete — engine consumption wired + FOX-class correction; gate 253/253)
+Last Updated: 2026-11-01 (P38-I3 Challenger APPROVED — engine consumption verified; critic gate P38-I3-D registered)
 Current Branch: main
+
+## P38-I3 — Challenger C adversarial verification — APPROVED (2026-11-01)
+
+**CHALLENGER-C verdict: APPROVED** (commit b270358). Independent
+re-verification — B's self-report NOT trusted; production DB copied to
+%TEMP% (2.6GB), probed read_only; own compute_valuation run on the copy
+@2026-10-30 over the 23 named tickers; own survivor-universe simulation
+over the full 97-ticker sec-facts pool; gate re-run 253/253 PASS.
+
+**External-review RISK check (syntactic decode != economic equivalence):**
+the letter binding is genuinely the only live binder
+(issuer_class_fact_bindings = 0 rows) and is exact-match only — a
+B-member cannot bind an A-letter leg (`member_class_letters(mc) ==
+frozenset({letter})`, engine.py:1243-1254); completeness forces every
+disclosed member_class onto exactly one governed letter
+(engine.py:1118-1127) and every governed leg needs its own proven count
+— both directions closed. Live: V COMBINED-overlap NULL, CENT/CENTA
+ungoverned-COMMON NULL, Z/ZG ungoverned-B NULL, MSTR/STRC sibling-CIK
+NULL, META/DASH/ABNB/SHOP/BRK-B unmapped-multi NULL, HRL/MKC
+same-precedence-conflict NULL, AZN unvalidated-roll NULL. Residual
+(advisory C-A3): the disclosed universe is trusted as complete (STZ
+single-member recovery) and letter equality is name-level — the
+CENT map quirk (CENT governed as CLASS-B leg) is only saved by the
+ungoverned COMMON member forcing completeness NULL.
+
+**FOX correction real (not renamed shortcut):** normalized legs now
+require curated `issuer_class_fact_bindings` hit ==
+`m["economic_class_id"]` (engine.py:1214-1218) or member-letter match;
+FOX/FOXA have ZERO eligible COMMON sec facts and bindings table is
+empty -> live NULL (was $119.44, exception records recorded). The
+distinct<=1 shortcut can no longer bind a leg. FOX retains
+shares_asof=1.0 provenance with cap NULL (cosmetic, C-A4).
+
+**Advisories C-A1..C-A7 (all non-blocking, latent/unreachable):**
+C-A1 conflict-drop survivor gap — `_sec_class_winners` returns winners
+only; `_sec_single_class_winner` tests `len(sec_classes)==1` on the
+SURVIVING universe, not the disclosed one — {conflicted member + 1
+survivor} unmapped issuer would bind survivor -> wrong cap (FOX
+class). PROVEN unreachable: survivor simulation over all 97 — only
+HRL/MKC dropped, both ->0 survivors ->NULL.
+C-A2 ADR `elif sec_classes and not sec_conflict` sums all member
+winners — an aggregate COMMON/ORDINARY member alongside class members
+carries empty letters -> never conflicts -> would double-count.
+Unreachable: JD/YMM are the only governed ADRs with facts (clean A+B).
+C-A3 syntactic-binding residual (above). C-A4 FOX basis=1.0 provenance
+retained. C-A5 pre-existing 0.0 caps (HOOD/PINS/DDOG/CHYM/CWH/HIMS,
+normalized path) = same wrong-value class, unenumerated -> preserved
+per R4; surface to orchestrator/I4. C-A6 bare `except Exception` on
+sec load masks DB errors. C-A7 SHARE_AMBIGUITY hard-blocks before sec
+recovery (conservative; may leave recoverable NULLs).
+
+Evidence detail in EVENTS.log [CHALLENGER-C] entry. **P38-I3-D
+registered** (critic, todo, D) for the independent full gate.
 
 ## P38-I3 — Executor B: sec_shares_facts -> market_cap wiring + FOX fix — DONE (2026-11-01)
 
