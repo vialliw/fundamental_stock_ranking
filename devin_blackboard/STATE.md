@@ -1,6 +1,27 @@
 # Project State — Canonical Source
-Last Updated: 2026-11-01 (P38-I2 F1 repair by B — filings provenance populated, claims corrected)
+Last Updated: 2026-11-01 (P38-I2 F1 repair — CHALLENGER-C delta APPROVED; P38-I2-D critic registered)
 Current Branch: main
+
+## P38-I2 — Challenger C delta review of F1 repair — APPROVED (2026-11-01)
+
+**CHALLENGER-C verdict: APPROVED** (commit 1b75256, delta-only —
+rest of P38-I2 already cleared; B self-report NOT trusted, all
+probes re-run independently). F1 blocking finding fully resolved:
+root fix is real (`tried.append(filing)` retains the full parsed
+submissions dict — filing_shares.py:709-711 feeds _filing_row ->
+insert_filings with all provenance cols, duckdb.py:1000-1014);
+`--repair-filings` re-fetched submissions only, wrote filings rows
+only (facts 931/783 + runs 99 unchanged, 0 fact_id dupes); live
+probe filings = 93/93/93/93 (acceptance_datetime/primary_document/
+report_date all populated, 0 NULL); REGN 0000872589-26-000034
+accepted 2026-10-30 10:55:31 + DASH 0001792789-26-000070 accepted
+2026-10-30 20:12:30 — real timestamps, filed=analysis-date hazard
+closed for the engine TIMESTAMP branch; 1:1 facts<->filings accn
+coverage, 0 orphans; no UPDATE/DELETE in commit; tests 102/102
+PASS; notes + STATE claims corrected (retraction + C-A1/C-A2
+advisories folded in). Scope: declared files + blackboard only.
+**P38-I2-D registered** (critic, todo, D) for the independent full
+gate.
 
 ## P38-I2 — Executor B F1 repair: filings provenance populated — DONE (2026-11-01)
 
