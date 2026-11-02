@@ -487,5 +487,27 @@
     ],
     "acceptance_criteria": "Per spec v4 AC3-AC6 on frozen 2026-10-30 baseline (temp-DB copy, production untouched): manifest-C provenance for every input row (source hashes, filing accepted_at, event known_at, review approval_at — all <= exact cutoff instant; later approvals must not appear); every newly-computed market_cap traces to complete R8 inventory + full binding set + APPROVED reviews; zero caps from partial capitalization/unproven bindings; previously-valid caps byte-identical; net_delta = newly_scored - newly_unscored fully reconciled; exception records for scored->unscored corrections; 100% independent-verification records for every valuation-authorizing binding used (>=10 NONBINDING spot-checks supplementary only); report quotes ACs verbatim; R5/R6 tests pass.",
     "assigned_to": "B"
+  },
+  {
+    "id": "P39-T1-D",
+    "title": "Critic re-verify of P39-T1 registry schema + append-only machinery + as-of resolver (independent full gate)",
+    "role": "critic",
+    "status": "in_progress",
+    "depends_on": [
+      "P39-T1"
+    ],
+    "input_files": [
+      "docs/tasks/P3.9_class_binding_registry.md",
+      "docs/tasks/P3.9_class_binding_registry_review3.md",
+      "src/stock_fundamental/storage/duckdb.py",
+      "src/stock_fundamental/valuation/bindings.py",
+      "tests/test_p39_registry.py"
+    ],
+    "output_files": [
+      "devin_blackboard/EVENTS.log",
+      "devin_blackboard/STATE.md"
+    ],
+    "acceptance_criteria": "Independent re-verification — do not trust B/C self-reports: re-run tests/test_p39_registry.py on fresh tmp DBs; re-derive the usability predicate (dual PIT instants <= cutoff, latest-decision-APPROVED R9 gate, event replay (effective_from,known_at,event_id) with TERMINATED final, usable-descendant transitive shadowing, conflicting terms -> NULL, tie-break earliest accepted_at then lowest binding_id) with own adversarial probes; verify write-time supersession-cycle rejection on self/2-cycle/N-cycle/forward-dangling/intra-batch paths; verify zero UPDATE/DELETE on the 4 registry tables; verify duckdb.py diff has zero deletions to pre-existing DDL; verify scope = declared outputs + blackboard only; adjudicate C advisories C-A1..C-A8 (esp. C-A1 inventory created_at non-PIT retroactive-certification design, C-A2 UNLISTED_EQUIVALENT rights-field gap); production DB untouched.",
+    "assigned_to": "D"
   }
 ]
