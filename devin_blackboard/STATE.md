@@ -2847,3 +2847,53 @@ PERF-T7 parallel fetch: B->C->D all PASS. PERF-T8 batch price lookup: B->C->D al
 
 ## P38-I4 cascade ruling
 DIS/LYV/SIRI = correction-cascade exceptions (FOX/FOXA removal dropped Entertainment obs 5->3 -> INSUFFICIENT_BENCHMARK). Coverage 52.00->51.56% (net -5); 6 caps recovered, 8 exception records, 0 unreconciled diffs. Ruling logged in EVENTS.log.
+
+## P39-T1 — Critic D final verification — PASS (2026-11-02)
+
+**CRITIC-D verdict: PASS** (commit 15ca5fd, spec v4 R0/R4/R7/R9/R10 +
+review3 rulings). B/C self-reports NOT trusted — every acceptance
+element re-derived on own fresh tmp DuckDBs in %TEMP% (3 probe
+scripts, 71 checks total, zero failures); production DB never opened;
+own pytest run.
+
+- **Schema:** 4 append-only tables verified via information_schema on a
+  fresh DB (duckdb.py:867-934); class_bindings has all R0 fields and NO
+  status column; CHECK constraints empirically fire on
+  binding_type/event_type/decision.
+- **Immutability:** repo-wide grep = zero UPDATE/DELETE/ALTER/DROP/
+  TRUNCATE/MERGE on registry tables; module exposes INSERT helpers
+  only; dup binding_id refused.
+- **Cycle rejection (own probes, all refused):** self-loop, intra-batch
+  2/3-cycles, forward-dangling + cross-batch close, 3-hop cross-batch
+  close (bindings.py:323-335).
+- **Usability predicate (23-check matrix + 14-check supersession/
+  conflict matrix + 5 edge probes):** dual PIT instants inclusive at
+  cutoff equality; date→ValueError; aware-tz→UTC; approval gate full
+  matrix (pending/REJECTED/REVOKED→NULL, re-APPROVED re-enables,
+  post-cutoff approval invisible, INVENTORY-subject doesn't authorize,
+  same-day post-close approval NULL at close/usable later); event
+  replay ordered (effective_from,known_at,event_id) with TERMINATED
+  final (incl. REINSTATED-after at cutoff and far-future cutoff),
+  REINSTATED clears only SUSPENDED, suspensions non-retroactive;
+  usable-descendant transitive shadowing; conflicting terms→NULL;
+  tie-break earliest accepted_at then lowest binding_id deterministic.
+- **Tests:** own run 41/41 PASS (14.74s). **Scope:** 15ca5fd =
+  declared outputs + blackboard only; duckdb.py diff = zero deletions
+  to pre-existing DDL (facts_extracted intact).
+
+**Advisory adjudications:** all C-A1..C-A8 confirmed non-blocking for
+T1 scope. C-A1: reproduced — created_at is bookkeeping-only everywhere
+and T4's retroactive-certification mint requires it ungated; **T3 must
+enforce R8 content-PIT** (incorporated_filings coverage +
+latest_filing_accepted_at<=as_of) — a blind trust of the returned row
+is the only corruption path. C-A2: rights field enforced only for
+CONVERTIBLE/ADR; APPROVED-review gate compensates — T2 must populate
+per R1. C-A4: ghost INVENTORY-subject review accepted (spec R9
+sanctions generic subject; BINDING subjects do get existence check) —
+T3 should match INVENTORY reviews to real ids. C-A7: terminated-newest
+resurrects ancestor is literal-spec consistent. P2b stricter-than-
+literal latest-decision gate (APPROVED→REJECTED→NULL) verified
+fail-closed consistent with R3-B2.
+
+P39-T1 chain complete: B → C(APPROVED) → D(PASS). Next: orchestrator
+scheduling of P39-T2 (seeding, frozen 91-ticker population).

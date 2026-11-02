@@ -492,7 +492,7 @@
     "id": "P39-T1-D",
     "title": "Critic re-verify of P39-T1 registry schema + append-only machinery + as-of resolver (independent full gate)",
     "role": "critic",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "P39-T1"
     ],
