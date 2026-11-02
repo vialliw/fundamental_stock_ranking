@@ -848,6 +848,91 @@ class DuckDBManager:
             """
         )
 
+        # ---- P3.9 class-binding registry (v4 spec R0/R4/R7/R9/R10) ----
+        # Append-only governance tables. Rows are immutable evidence
+        # records: the Python write path (stock_fundamental.valuation.
+        # bindings) exposes only INSERT helpers; no code path mutates or
+        # removes registry rows. Lifecycle lives in binding_events, human
+        # adjudication in binding_reviews, per-issuer-as-of economic-unit
+        # enumeration in class_inventory. class_bindings deliberately has
+        # NO status column — usability is derived at read time from the
+        # dual PIT timestamps + review approvals + event stream.
+        #
+        # R7 (O3 ruling): this registry is the sole authority for class
+        # equivalence. issuer_class_fact_bindings is a deterministic
+        # derived cache carrying registry row ids + version provenance;
+        # it must never independently authorize equivalence.
+        self._con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS class_bindings (
+                binding_id VARCHAR NOT NULL PRIMARY KEY,
+                cik VARCHAR NOT NULL,
+                class_label VARCHAR NOT NULL,
+                binding_type VARCHAR NOT NULL CHECK (binding_type IN (
+                    'LISTED_TICKER', 'CONVERTIBLE_EQUIVALENT',
+                    'UNLISTED_EQUIVALENT', 'UNLISTED_NONBINDING',
+                    'ADR_RATIO')),
+                target_ticker VARCHAR,
+                conversion_direction VARCHAR,
+                conversion_ratio DECIMAL(38,18),
+                conversion_restrictions TEXT,
+                economic_rights TEXT,
+                evidence_accn VARCHAR NOT NULL,
+                evidence_section VARCHAR,
+                evidence_sha256 VARCHAR NOT NULL,
+                effective_from TIMESTAMP NOT NULL,
+                evidence_accepted_at TIMESTAMP NOT NULL,
+                supersedes VARCHAR,
+                created_at TIMESTAMP NOT NULL,
+                source VARCHAR NOT NULL
+            )
+            """
+        )
+        self._con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS binding_events (
+                event_id VARCHAR NOT NULL PRIMARY KEY,
+                binding_id VARCHAR NOT NULL,
+                event_type VARCHAR NOT NULL CHECK (event_type IN (
+                    'SUSPENDED', 'REINSTATED', 'TERMINATED')),
+                effective_from TIMESTAMP NOT NULL,
+                evidence_known_at TIMESTAMP NOT NULL,
+                provenance VARCHAR NOT NULL,
+                created_at TIMESTAMP NOT NULL
+            )
+            """
+        )
+        self._con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS binding_reviews (
+                review_id VARCHAR NOT NULL PRIMARY KEY,
+                subject_type VARCHAR NOT NULL DEFAULT 'BINDING',
+                binding_id VARCHAR NOT NULL,
+                reviewer VARCHAR NOT NULL,
+                evidence_inspected TEXT NOT NULL,
+                decision VARCHAR NOT NULL CHECK (decision IN (
+                    'APPROVED', 'REJECTED', 'REVOKED')),
+                rationale TEXT,
+                review_at TIMESTAMP NOT NULL,
+                created_at TIMESTAMP NOT NULL
+            )
+            """
+        )
+        self._con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS class_inventory (
+                inventory_id VARCHAR NOT NULL PRIMARY KEY,
+                cik VARCHAR NOT NULL,
+                as_of TIMESTAMP NOT NULL,
+                economic_units TEXT NOT NULL,
+                incorporated_filings TEXT NOT NULL,
+                latest_filing_accepted_at TIMESTAMP,
+                provenance VARCHAR NOT NULL,
+                created_at TIMESTAMP NOT NULL
+            )
+            """
+        )
+
     def insert_sec_shares_facts(self, rows: list[dict[str, Any]]) -> int:
         """Append filing-level share facts; idempotent on fact_id.
 

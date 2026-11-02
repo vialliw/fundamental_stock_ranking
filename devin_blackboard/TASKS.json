@@ -409,7 +409,7 @@
     "id": "P39-T1",
     "title": "P3.9 registry schema + append-only machinery + deterministic as-of resolver (R0/R4/R10 core)",
     "role": "executor",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [],
     "input_files": [
       "docs/tasks/P3.9_class_binding_registry.md",
