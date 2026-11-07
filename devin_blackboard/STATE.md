@@ -1,6 +1,44 @@
 # Project State — Canonical Source
-Last Updated: 2026-11-13 (P39-T3 Executor B — registry consumption DONE: 59 registry-recovered caps on frozen baseline, 1006/1008 previously-valid byte-identical)
+Last Updated: 2026-11-07 (P39-T3 Challenger C — APPROVED: own full recompute verifies 1017/1017 byte-identical non-NULL-cap rows, 59 registry caps w/ complete provenance, all fail-closed paths confirmed; P39-T3-D registered)
 Current Branch: main
+
+## P39-T3 — Challenger C adversarial verification — APPROVED (2026-11-07)
+
+**CHALLENGER-C verdict: APPROVED** (commit f92785b). B self-report NOT
+trusted — fresh TEMP copies only (%TEMP%/p39c3/verify.duckdb byte-copy;
+%TEMP%/p39t3 artifacts read_only; prod read_only = 0 registry rows).
+Own in-memory recompute (engine + overlay @2026-10-30, ~17 min):
+
+- **Zero-regression stronger than claimed:** 1017 engine-capped rows →
+  **0 byte-level cell violations across ALL columns** (float64
+  .tobytes()); 57 still-NULL rows → 0 changes; the 59 filled rows
+  changed ONLY the 11 expected columns. FOX/FOXA = the only diffs vs
+  stored baseline (119.44000244140625 = documented P38 stale value;
+  engine fail-closed, verified not an overlay regression).
+- **Caps hand-checked:** META 1,572,062,783,219.18 = (2,214,472,367 A
+  + 341,768,886 B×1:1) × $614.99 exact; MA/MSTR/CENT(3-leg)/Z(3-leg)
+  leg sums == caps to float precision.
+- **Real combined-member data:** V's `B1B2AndB3` member →
+  excluded_decomposed (no double count); CME's `B+B1` undecomposable →
+  inventory invalid → NULL.
+- **Fail-closed paths live-verified:** DASH post-close 10-Q
+  (20:12:30Z > 20:00Z XNYS close) → inventory_empty → NULL; 19-
+  incomplete + BRK-B unpriced-target + HRL/MKC conflation all NULL +
+  MISSING_DENOMINATOR. R10 cutoff = scheduled session close via
+  exchange_calendars (early closes/DST honored, not hardcoded).
+- **Provenance:** every leg of all 59 caps carries binding_id +
+  critic-certification review + evidence accn/sha256 + fact
+  accn/instant + DYN inventory_id — 0 missing fields.
+- **Tests:** 62/62 (21 engine-overlay + 41 registry), property
+  assertions. **Scope:** commit = exact declared outputs + blackboard.
+- **Advisories C-A1'–A5'** (non-blocking, in EVENTS.log): foreign-pool
+  reason reconstruction slightly broader than engine (label-only);
+  Up-C pairing gate regex-heuristic (bounded by certification; real
+  legs carried verbatim pairing clauses); leg roll uses target-ticker
+  events; B's CSV artifact has float64 round-trip noise; 5 extra caps
+  are non-baseline companies. **T4 note stands:** cli.py:159 rank path
+  must call compute_valuation_with_registry.
+- **P39-T3-D registered** (critic final gate, depends_on P39-T3).
 
 ## P39-T3 — Executor B: R3/R8/R10 engine consumption — DONE (2026-11-13)
 

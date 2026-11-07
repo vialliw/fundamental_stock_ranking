@@ -468,6 +468,28 @@
     "assigned_to": "B"
   },
   {
+    "id": "P39-T3-D",
+    "title": "Critic final gate: P39-T3 chain closure (registry consumption overlay) + residual adjudication",
+    "role": "critic",
+    "status": "in_progress",
+    "depends_on": [
+      "P39-T3"
+    ],
+    "input_files": [
+      "docs/tasks/P3.9_class_binding_registry.md",
+      "src/stock_fundamental/valuation/bindings.py",
+      "src/stock_fundamental/valuation/consumer.py",
+      "tests/test_p39_engine.py",
+      "devin_blackboard/EVENTS.log"
+    ],
+    "output_files": [
+      "devin_blackboard/EVENTS.log",
+      "devin_blackboard/STATE.md"
+    ],
+    "acceptance_criteria": "Independent final gate over the P39-T3 registry-consumption overlay (commit f92785b), with Challenger C's adversarial APPROVED findings as input — NOT a re-run of C's probes: (1) confirm the overlay design is sound as the declared-scope consumption path (engine.py not a T3 output): apply_registry_market_cap touches only NULL-cap evaluated rows, previously-valid caps byte-identical (C verified 1017/1017 rows, 0 cell violations, all columns, on a fresh TEMP copy); (2) adjudicate C's advisories C-A1'..C-A5': _exists_foreign_pool reason-code reconstruction slightly broader than engine's (cosmetic reason-string only); Up-C pairing gate is regex-heuristic over certified terms (consumed real documented pairing language on all 4 flagged legs; SEI B passed without flag since its certified terms carry no Up-C hint); leg share-roll uses the target ticker's event stream; B's frame_registry.csv artifact carries float64 CSV round-trip noise (byte-identical holds in-memory only); 5 extra caps on non-baseline companies reconciled; (3) confirm the documented orchestrator/T4 note stands: cli.py:159 calls compute_valuation directly — production rank path not yet routed through compute_valuation_with_registry (cli.py outside T3 scope; T4 manifest-C rerun MUST call the wrapper); (4) confirm 59 registry caps carry complete binding+review+inventory provenance, 19-incomplete + unpriced-target issuers fail closed NULL+MISSING_DENOMINATOR, DASH R10-gated, HRL/MKC conflation-gated, FOX/FOXA diff = documented P38 stale stored baseline (engine fail-closed, not an overlay regression); (5) verdict whether T3 acceptance criteria (spec v4 R3/R8/R10+R4) are met and P39-T4 may proceed. PASS or FAIL with evidence.",
+    "assigned_to": "D"
+  },
+  {
     "id": "P39-T4",
     "title": "P3.9 acceptance evidence: frozen-baseline manifest-C rerun + deterministic B->C diff + verification records (AC3-AC6)",
     "role": "executor",
