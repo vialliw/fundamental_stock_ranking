@@ -44,6 +44,29 @@ P39-T2-F1 (orchestrator rulings R-P39-1/2/3):
   their citation instead of emitting zero-row PENDING verdicts
   (EL/FLWS/MSGE/TEAM/UNF CLASS_B get explicit rows).
 
+P39-T2-F2 addendum (orchestrator residual rulings from P39-T2-D):
+- AZN ORDINARY re-cited (append-only): P39-T2-CERT rejected
+  P39S1-0000901832-ORDINARY — the cited 20-F registers 'Ordinary
+  Shares of 25c each' on NYSE but its TradingSymbol cell is blank
+  (dei NoTradingSymbolFlag=true; all dei:TradingSymbol values are
+  AZN debt notes). The 2026-02-02 direct-listing 6-K
+  (accn 0001654954-26-000792, doc a2714r.htm, accepted
+  2026-02-02T12:25:40Z — pre-cutoff) states verbatim that
+  AstraZeneca ordinary shares trade on the NYSE 'under the ticker
+  symbol "AZN"'. The replacement row mints a NEW binding_id
+  (P39F2-...) with supersedes -> the rejected row, which stays in
+  the registry untouched (append-only).
+- H CLASS_B missed-candidate recovery: the cached Hyatt FY2025 10-K
+  (accn 0001468174-26-000007) documents B->A conversion verbatim —
+  'Class B common stock were converted on a share-for-share basis
+  into shares of Class A common stock' + holder-conversion
+  risk-factor language + charter retirement mechanics. The
+  CONVERTIBLE_EQUIVALENT row mints a NEW binding_id superseding the
+  prior NONBINDING row.
+- F2 emits review packets for both new rows
+  (certification_state=PENDING_CERTIFICATION); certification itself
+  is a separate independent re-verification pass.
+
 Usage:
     python scripts/seed_p39_bindings.py --db <path> [--emit-only]
 """
@@ -83,7 +106,7 @@ T = {
                "CLASS_X": ("N",None,None,None,None,"issuer may redeem any Class X share at its option for par value; redemption/exchange to A is issuer-elective — no holder-equivalent right to A","W","redeemable at issuer option (par), not equivalent")},
 "0000091142": {"COMMON": ("L","AOS",None,None,None,"Common Stock registered 12(b), NYSE","W","listed common"),
                "CLASS_A": ("C","AOS","CLASS_A->COMMON",1,"convertible to Common one-for-one; non-voting-trust shares auto-exchange","equal dividend rights documented","K","A->Common documented")},
-"0000901832": {"ORDINARY": ("L","AZN",None,None,None,"Ordinary shares directly listed NYSE eff. 2026-02-02; ADR programme terminated (Form 25, ADS delisted Nasdaq 2026-01-30)","W","direct listing documented; no live ADR ratio needed")},
+"0000901832": {"ORDINARY": ("L","AZN",None,None,None,"Ordinary shares directly listed NYSE eff. 2026-02-02; ADR programme terminated (Form 25, ADS delisted Nasdaq 2026-01-30)","A","F2 re-citation: direct-listing 6-K (2026-02-02) states ordinary shares trade on NYSE under ticker symbol \"AZN\"; supersedes rejected P39S1 row (20-F had blank TradingSymbol cell)")},
 "0001937926": {"CLASS_A": ("L","BAM",None,None,None,"Class A Limited Voting registered 12(b), NYSE","W","listed"),
                "CLASS_B": ("N",None,None,None,None,"Class B held by BN; exchangeable for Class A or BN Class A at relative market values — no fixed equivalence documented","K","market-value exchange, not fixed equivalence")},
 "0001958140": {"CLASS_A": ("L","BATRA",None,None,None,"Series A common registered 12(b), Nasdaq","W","listed"),
@@ -157,7 +180,7 @@ T = {
 "0001802255": {"CLASS_A": ("L","GRDN",None,None,None,"Class A common registered 12(b), NYSE","W","listed"),
                "CLASS_B": ("C","GRDN","CLASS_B->CLASS_A",1,"auto-converts into equal number of A over 2-yr post-issuance period; board may accelerate","identical rights except pre-conversion transfer restrictions","K","B->A documented")},
 "0001468174": {"CLASS_A": ("L","H",None,None,None,"Class A common registered 12(b), NYSE","W","listed"),
-               "CLASS_B": ("U",None,None,None,None,"Class B->A conversions occur under Global Hyatt Agreement but ratio/terms not fully established in reviewed evidence","K","UNRESOLVED_EVIDENCE")},
+               "CLASS_B": ("C","H","CLASS_B->CLASS_A",1,"B->A conversions occur under the Amended and Restated Global Hyatt Agreement / Amended and Restated Certificate of Incorporation; converted B shares must be retired and may not be reissued","B converts share-for-share into the NYSE-listed Class A — economic rights via the listed class","K","F2 missed-candidate recovery: 10-K documents B->A share-for-share conversions verbatim + holder-conversion risk-factor language + charter retirement mechanics (P39-T2-CERT adjudication); supersedes prior NONBINDING row")},
 "0000048465": {"COMMON": ("L","HRL",None,None,None,"Common Stock registered 12(b), NYSE","W","listed common; two member QNames (voting/nonvoting) conflate under COMMON — completeness is an R8-inventory concern")},
 "0000216085": {"COMMON": ("L","HVT",None,None,None,"Common Stock registered 12(b), NYSE","W","listed"),
                "CLASS_A": ("L","HVTA",None,None,None,"Class A common registered 12(b), NYSE","W","listed (no price feed)")},
@@ -289,8 +312,36 @@ ALT_DOCS = {
             "4050c87c27daaf82aaedaa0696d2c73c1b98f4d05d0cc938d191acd6d6a7e092",
         "bytes": 1351204,
         "accepted": "2016-02-12T14:01:57.000Z",
-    }
+    },
+    # P39-T2-F2: AZN symbol-bearing re-citation — 6-K press release
+    # "AstraZeneca begins trading on NYSE" (2026-02-02): ordinary
+    # shares 'will continue to trade under the ticker symbol "AZN"'.
+    "0000901832": {
+        "accn": "0001654954-26-000792", "form": "6-K",
+        "filed": "2026-02-02", "doc": "a2714r.htm",
+        "fetched_sha":
+            "e609341048a80d056c340124d935dc8e5010faa72f24435e4e7afeb4f809daab",
+        "bytes": 22027,
+        "accepted": "2026-02-02T12:25:40.000Z",
+    },
 }
+
+# P39-T2-F2 addendum — replacement rows mint NEW binding_ids
+# (registry is append-only) and carry a ``supersedes`` edge to the
+# adjudicated-away row, which stays in the registry untouched.
+F2 = {
+    ("0000901832", "ORDINARY"): {
+        "bid": "P39F2-0000901832-ORDINARY",
+        "supersedes": "P39S1-0000901832-ORDINARY",
+        "section": "6-K press release — NYSE direct listing "
+                   "announcement (ticker symbol statement)",
+    },
+    ("0001468174", "CLASS_B"): {
+        "bid": "P39F2-0001468174-CLASS_B",
+        "supersedes": "P39S1-0001468174-CLASS_B",
+    },
+}
+F2_SOURCE = "P39-T2-F2-seed"
 
 
 def _ts(s):
@@ -569,8 +620,10 @@ def main() -> int:
                 full = False
                 continue
             accn, sha, eff, accd, docname, form = meta
-            bid = f"P39S1-{cik}-{lab}"
-            sec = COVER if kind == "L" else EQNOTE
+            f2 = F2.get((cik, lab))
+            bid = f2["bid"] if f2 else f"P39S1-{cik}-{lab}"
+            sec = (f2.get("section") if f2 else None) or (
+                COVER if kind == "L" else EQNOTE)
             btype = {"L": "LISTED_TICKER", "C": "CONVERTIBLE_EQUIVALENT",
                      "E": "UNLISTED_EQUIVALENT", "N": "UNLISTED_NONBINDING",
                      "U": "UNLISTED_NONBINDING"}[kind]
@@ -586,7 +639,8 @@ def main() -> int:
                 "evidence_sha256": sha,
                 "effective_from": _ts(eff),
                 "evidence_accepted_at": _ts(accd),
-                "source": SRC,
+                "supersedes": f2.get("supersedes") if f2 else None,
+                "source": F2_SOURCE if f2 else SRC,
             })
             passage = None
             if btype in AUTHORIZING:
@@ -729,7 +783,7 @@ def main() -> int:
               open(args.packets_out, "w"), indent=1)
 
     lines = [
-        "# P3.9 seed verdicts — frozen 91-ticker population (P39-T2 + F1)",
+        "# P3.9 seed verdicts — frozen 91-ticker population (P39-T2 + F1 + F2)",
         "",
         "P39-T2-F1 rework per orchestrator rulings R-P39-1/2/3:",
         "- **No self-approval (R-P39-1):** ZERO `binding_reviews` rows "
@@ -759,6 +813,16 @@ def main() -> int:
         "binding rows — their latest 10-K IS the winning doc "
         "(k10='same-as-winning' fallback, previously emitted as "
         "zero-row pending verdicts).",
+        "- **P39-T2-F2 addendum:** AZN ORDINARY re-cited to the "
+        "2026-02-02 direct-listing 6-K (accn 0001654954-26-000792 — "
+        "ordinary shares trade on NYSE under ticker symbol \"AZN\" "
+        "verbatim); new binding `P39F2-0000901832-ORDINARY` "
+        "supersedes the CERT-rejected `P39S1-0000901832-ORDINARY` "
+        "(blank TradingSymbol cell). H CLASS_B recovered as "
+        "CONVERTIBLE_EQUIVALENT (10-K share-for-share B→A clause, "
+        "P39-T2-CERT missed-candidate adjudication); new binding "
+        "`P39F2-0001468174-CLASS_B` supersedes the prior NONBINDING "
+        "row. Old rows stay in the registry (append-only).",
         "",
         f"Tickers: {summary['tickers']}  ·  binding rows: "
         f"{summary['bindings_rows']}  ·  authorizing: "

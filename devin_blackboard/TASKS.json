@@ -602,7 +602,7 @@
     "id": "P39-T2-F2",
     "title": "P3.9 seed addendum: AZN symbol-bearing re-citation + H CLASS_B authorizing binding (pre-T4)",
     "role": "executor",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "P39-T2-CERT"
     ],
