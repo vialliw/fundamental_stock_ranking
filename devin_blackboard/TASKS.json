@@ -449,7 +449,7 @@
     "id": "P39-T3",
     "title": "P3.9 engine consumption: R8 inventory gate + complete-capitalization aggregation + R10 cutoff in compute_valuation (R3/R8)",
     "role": "executor",
-    "status": "todo",
+    "status": "in_progress",
     "depends_on": [
       "P39-T1",
       "P39-T2"
