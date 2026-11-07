@@ -1,6 +1,64 @@
 # Project State — Canonical Source
-Last Updated: 2026-11-13 (P39-T2-CERT Critic D certification COMPLETE — 165 APPROVED + 1 REJECTED (AZN ORDINARY: no TradingSymbol in cited 20-F); 72/91 tickers resolve complete authorizing sets at cutoff; prod untouched)
+Last Updated: 2026-11-13 (P39-T2-D Critic D FINAL GATE — PASS: T2 chain closes, T3 unblocked; residuals AZN re-citation + H CLASS_B missed-candidate → recommend small P39-T2-F2 addendum before T4 baseline rerun, not T3-blocking)
 Current Branch: main
+
+## P39-T2-D — Critic D final gate — PASS (2026-11-13)
+
+**CRITIC-D verdict: PASS** — P39-T2 chain closes; P39-T3 unblocked.
+Own probes on `%TEMP%/p39f1/seed.duckdb` read_only (CERT/B/C
+self-reports NOT trusted); prod `data/fundamentals.duckdb` read_only.
+
+**(1) Review integrity:** 194 bindings (101 LISTED/65 CONV/28 NONBINDING);
+166 authorizing each carry EXACTLY ONE `critic-certification` review —
+165 APPROVED + 1 REJECTED. R-P39-2 correctly implemented: review_at =
+2026-10-30T20:00Z uniform 166/166, created_at = true write time
+>review_at 166/166, rationale documents 'retroactive certification'
+166/166, evidence_inspected populated 166/166. ZERO `executor-B research`
+reviews on authorizing bindings; 25 informational APPROVED reviews exist
+only on UNLISTED_NONBINDING rows at post-cutoff write time — verified
+baseline-invisible (0 NONBINDING rows resolve at cutoff).
+
+**(2) Own resolve_bindings() @2026-10-30T20:00Z:** 72/91 tickers
+BINDING_COMPLETE; 19 incomplete exactly matching cert report
+(ACN/AZN/BAM/BSY/CME/DKNG/FCNCA/FIGR/FWONK/GHC/H/LBRT/MSGE/SPHR/TKO/TPG/
+V/VIRT/WOOF). AZN resolves {} — REJECTED fails closed. Every incomplete
+class carries exactly one NONBINDING row except AZN (REJECTED
+LISTED_TICKER) — fully reconciled to documented adjudications
+(no-economic-rights, seat-bundled, formula-rate, market-value exchange,
+issuer-option redemption, unproven, unresolved-evidence,
+missed-candidate); no unexpected names.
+
+**(3) PIT/idempotency/prod:** 0 bindings with evidence_accepted_at or
+effective_from > cutoff (max 10:55:31Z); 0 events, 0 class_inventory
+(T3 scope). Post-cert seeder rerun on own copy appended 0/0 (skipped
+194+25; 166 cert reviews intact → 191 reviews total). Prod = 0 registry
+rows in all 4 tables.
+
+**(4) Evidence spot-verified in cache:** AZN 20-F
+0001104659-26-019130 — 12(b) 'Ordinary Shares of 25¢ each' row has BLANK
+TradingSymbol cell; all 20 dei:TradingSymbol values are debt notes
+(AZN 26..51) → REJECTION is correct fail-closed. Hyatt 10-K
+0001468174-26-000007 — share-for-share B→A conversion verbatim +
+holder-conversion risk-factor language + charter retirement mechanics →
+missed-candidate adjudication CONFIRMED.
+
+**(5) Unpriced bound targets:** 11 (BRK.B→BRK-B fixed by F1, 3,030
+price rows) — harmless for T3: legs resolve, price NULL → issuer NULL;
+T3 must never substitute issuer-ticker price (already a T3 AC).
+
+**Residual rulings:** (a) AZN re-citation (direct NYSE listing real
+but uncited — needs symbol-bearing pre-cutoff doc, e.g. direct-listing
+6-K) and (b) H CLASS_B missed-candidate → recommend small **P39-T2-F2
+addendum** (2 new binding rows + packets + cert reviews) landing BEFORE
+P39-T4's frozen-baseline rerun so both remain recoverable in the
+evidence diff; **NOT T3-blocking** — both fail closed conservative.
+(c) 19-incomplete reconciled, no anomalies. (d) 11 unpriced targets
+harmless. T2 ACs all satisfied (exact 91 frozen set — 0 overlap with
+P38 recovered-6; 202 class verdicts, no silent skips; no self-approval;
+idempotent; PIT clean; prod untouched). T3 certified input sufficient.
+Chain: T2 B → C NEEDS-WORK (B-1/2/3) → rulings R-P39-1/2/3 → F1 →
+C APPROVED → CERT (165/1) → D PASS.
+
 
 ## P39-T2-CERT — Critic D independent certification — COMPLETE (2026-11-13)
 
