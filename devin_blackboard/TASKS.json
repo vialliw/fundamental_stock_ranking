@@ -559,7 +559,7 @@
     "id": "P39-T2-D",
     "title": "Critic final gate: P39-T2 chain closure (seeding + rulings + cert) + residual adjudication",
     "role": "critic",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "P39-T2-CERT"
     ],
