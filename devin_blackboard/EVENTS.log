@@ -6338,3 +6338,5 @@ B self-report NOT trusted; own probes on prod data/fundamentals.duckdb read_only
 10. DETERMINISM: artifact sha256 == recorded hash; rerun claim not independently re-runnable (frames gone) but self-consistent.
 ADVISORIES (non-blocking): C-T4-A1 report '30 affected groups' vs 31 actual driver groups. C-T4-A2 report '2 pending events (MDGL/WMB)' vs actual 5 pending (ARWR/GIS/HLT/MDGL/WMB 2026-11-06 23:05-23:09Z un-acked) - skip rationale sound. C-T4-A3 same-actor F2 cert provenance (carried C-F2-A1).
 VERDICT: APPROVED. P39-T4-D registered (critic final gate).
+
+[2026-11-07T22:33:02.738026+00:00] [CRITIC] claimed P39-T4-D
