@@ -1,6 +1,46 @@
 # Project State — Canonical Source
-Last Updated: 2026-11-13 (P39-T2-F1 Challenger C delta review APPROVED — all blocking findings B-1/B-2/B-3 resolved per R-P39-1/2/3; P39-T2-CERT ready to certify packets + write baseline-dated APPROVED reviews)
+Last Updated: 2026-11-13 (P39-T2-CERT Critic D certification COMPLETE — 165 APPROVED + 1 REJECTED (AZN ORDINARY: no TradingSymbol in cited 20-F); 72/91 tickers resolve complete authorizing sets at cutoff; prod untouched)
 Current Branch: main
+
+## P39-T2-CERT — Critic D independent certification — COMPLETE (2026-11-13)
+
+**CERT verdict: 165 APPROVED / 1 REJECTED / 0 uncertified** (seed
+`%TEMP%/p39f1/seed.duckdb` only; prod `data/fundamentals.duckdb`
+verified untouched = 0 registry rows). 100% independent verification
+of all 166 valuation-authorizing binding packets — own doc re-hash
+(sha256 166/166 match across 141 unique cached docs), own plain-text
+extraction, quoted passages re-located verbatim, claims re-derived
+from document text (LISTED: 12(b)-cover class↔ticker pairing;
+CONVERTIBLE: direction+ratio+restrictions+rights). 39 flagged packets
+individually adjudicated against excerpts.
+
+**Reviews:** reviewer `critic-certification`, review_at =
+2026-10-30T20:00Z (R-P39-2 retroactive certification, rationale
+documents it), created_at = true write time; exactly one review per
+authorizing binding. **REJECTED:** `P39S1-0000901832-ORDINARY` (AZN)
+— 20-F registers Ordinary Shares on NYSE verbatim but the
+TradingSymbol cell is blank; no dei:TradingSymbol for the ordinary
+class; target rests on external direct-listing event → fail closed,
+re-cite a symbol-bearing doc to remediate.
+
+**Caveated approvals** (in rationale+report): Up-C pairing dependency
+(VIRT/FLOC/IIIV/LGN/SEI/WBI B — advisory A-5 carried to T3);
+implicit-1:1 ratio (S/LAMR B, TPG COMMON); title-name/member-label
+equivalence (UNF/SPG/DKS CLASS_A); UNF B 125%-dividend differential
+(conversion right → conservative floor); Z B FY2015 10-K clause
+verbatim (R-P39-3); BRK-B feed-convention target.
+
+**Adjudications:** UNRESOLVED stays fail-closed — FIGR B (no standing
+conversion clause located), FIGR COMMON (Blockchain→A 1:1 documented
+but member-label ambiguous); **H CLASS_B = missed authorizing
+candidate** (Hyatt 10-K documents B→A share-for-share verbatim in
+cache — flagged for follow-up; certifier mints no new bindings).
+28 NONBINDING all correct (CME B arguable but seat-bundled — stands).
+
+**Post-cert probe:** 72/91 tickers BINDING_COMPLETE at cutoff
+(73 − 1 rejection); incomplete 19 listed in
+`data/output/p39_cert_report.json`. Chain: B→C(APPROVED)→D(COMPLETE).
+Next: orchestrator close-out / P39-T3 consumption.
 
 ## P38-I4 — Critic D final verification — PASS (2026-11-01)
 

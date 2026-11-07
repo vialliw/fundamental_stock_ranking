@@ -537,7 +537,7 @@
     "id": "P39-T2-CERT",
     "title": "P3.9 independent certification: verify evidence packets + write APPROVED binding_reviews",
     "role": "critic",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "P39-T2-F1"
     ],
