@@ -1,5 +1,5 @@
 # Project State — Canonical Source
-Last Updated: 2026-11-13 (P39-T4 Executor B — DONE: cli.py registry routing + frozen-baseline manifest-C rerun, 60 caps / +48 net_delta, AC3-AC6 evidence emitted)
+Last Updated: 2026-11-13 (P39-T4 Challenger C — APPROVED; P39-T4-D registered: cli.py registry routing + frozen-baseline manifest-C rerun, 60 caps / +48 net_delta, AC3-AC6 evidence emitted)
 Current Branch: main
 
 ## P39-T4 — Executor B production wiring + acceptance evidence — DONE (2026-11-13)
@@ -44,6 +44,67 @@ P38-C exactly (580 scored).
   operational freshness, orthogonal — P38-I4 precedent); 8
   candidate-only universe tickers (same as P38).
 - Report: `docs/tasks/P3.9_bc_diff_report.md` (ACs quoted verbatim).
+
+## P39-T4 — Challenger C adversarial review — APPROVED (2026-11-13)
+
+**CHALLENGER-C verdict: APPROVED** (commit 0675afd). B self-report NOT
+trusted — own probes: prod `data/fundamentals.duckdb` (junction →
+`D:\data`) read_only; artifacts re-hashed/re-parsed; no TEMP work DB
+available (`%TEMP%/p39t4` cleaned) so verification = code audit +
+artifact-internal + prod-state checks.
+
+- **cli routing VERIFIED:** `_valuation_merge` →
+  `compute_valuation_with_registry` (cli.py:166); rank/pipeline/
+  historical all share it; `InvalidationConsumer._recompute` routed
+  (consumer.py:504); no other production `compute_valuation` call
+  sites. No-op live-verified on prod (0 `class_bindings` rows →
+  identical frame, consumer.py:1105-1115 early return + try/except
+  missing-table).
+- **net_delta +48 VERIFIED:** 48 newly_scored = 36 direct caps
+  (34 UNAVAILABLE→PARTIAL + 2→OK) + 12 sufficiency cascades (named,
+  drivers ⊆ new caps); 24 of 60 caps stay UNAVAILABLE below coverage
+  floor; 0 newly_unscored. scored 580→628 = coverage 51.56%→55.82%
+  exact; B side = documented P38-C 580 (prod stored 585 = pre-Q4 P38-B,
+  consistent — P38-C never persisted to prod).
+- **Zero nonnull changes VERIFIED:** artifact nonnull_changed=0,
+  valued→null=0, previously_valid 1006/1006 byte-identical; overlay
+  structurally cannot touch non-NULL caps (consumer.py:1155); 0
+  relative-channel rows touch absolute cols; absolute_columns_changed
+  ⊆ the 11 payload cols; percentile transitions 224 NULL→valued /
+  0 valued→NULL / 911 re-valued — all match report §4 exactly.
+- **PIT/manifest VERIFIED:** 196 inputs, 0 violations on
+  filing_accepted_at / effective_from / review approval_at ≤
+  2026-10-30T20:00Z (created_at = documented write-time field). 168
+  authorizing (167 usable — AZN ancestor REJECTED fails closed); both
+  F2 rows carry supersedes→P39S1 ancestors; superseded ancestors
+  usable=False and correctly absent from `unresolved`. 25 post-cutoff
+  'executor-B research' reviews all on NONBINDING rows — 0 authorizing,
+  documented + excluded.
+- **Complete-cap VERIFIED sweep-wide (all 60, not just spot):** legs
+  == enumerated non-COMBINED/ADR COMMON `member_class` units per cik
+  exactly — 0 enumerated-but-unlegged, 0 phantom legs. H cap
+  hand-verified EXACT: (40,754,281 A + 52,635,807 B×1:1) ×
+  180.57000732421875 = 16,863,448,874.169434 (F2 binding
+  `P39F2-0001468174-CLASS_B` in its legs); META exact.
+- **AZN residual VERIFIED fail-closed:** 2026-02-02 CONFIRMED event
+  has share_count_factor=NaN/status=None → roll can't cross the
+  ADS→ordinary transition → MISSING_SHARE_FACTOR → NULL; ORDINARY
+  binding resolves fine, denominator fails. Documented §6.1.
+- **Drain skip VALID in substance:** drain writes only
+  `ranking_results` (consumer.py:493 UPDATE) — orthogonal to the
+  frame-computed diff; 0 pending p32 events. Count off (see C-T4-A2).
+- **Tests:** own run test_p39_engine+registry = **62/62**.
+- **Scope:** 0675afd --stat = cli.py + report + blackboard; JSON
+  artifacts gitignored per convention; artifact sha256
+  `a4e0efd5…09fb` == bytes; manifest inputs_hash matches.
+- **Advisories (non-blocking):** C-T4-A1 report says "30 affected
+  groups" — artifact has 31 distinct driver groups (all drivers ⊆
+  new-cap tickers; cosmetic). C-T4-A2 report says "2 pending P3.1
+  events (MDGL/WMB)" — actual un-acked pending = 5
+  (ARWR/GIS/HLT/MDGL/WMB recorded 2026-11-06 23:05–23:09Z); skip
+  rationale still sound, cost estimate understated. C-T4-A3
+  same-actor F2 cert provenance carried from C-F2-A1.
+- **P39-T4-D registered** (critic final gate, depends_on P39-T4).
 
 ## P39-T2-F2 — Challenger C delta review — APPROVED (2026-11-13)
 
