@@ -6261,3 +6261,4 @@ POST-CERT PROBE: resolve_bindings() @2026-10-30T20:00Z over all 88 CIKs — 72/9
 
 
 [2026-11-07T14:12:28.457757+00:00] [CRITIC] completed P39-T2-CERT -> 165 APPROVED + 1 REJECTED (AZN ORDINARY: cited 20-F has blank TradingSymbol cell, no dei symbol for ordinary class -> fail closed) written to %TEMP%/p39f1/seed.duckdb reviewer=critic-certification review_at=2026-10-30T20:00Z per R-P39-2; 166/166 sha256 re-verified vs cache, all passages re-located verbatim, claims independently re-derived; exactly one cert review per authorizing binding, 0 uncertified; post-cert resolve probe: 72/91 BINDING_COMPLETE (73 expected minus AZN rejection); H CLASS_B flagged as missed authorizing candidate (share-for-share clause found in cached 10-K), FIGR B/COMMON stay unresolved; 28 NONBINDING all confirmed; prod DB untouched (0 registry rows). Report: data/output/p39_cert_report.json
+[2026-11-07T14:13:04.917064+00:00] [CRITIC] claimed P39-T2-D
