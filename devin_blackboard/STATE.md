@@ -49,7 +49,7 @@ all 5 tables. Own engine+overlay recompute @2026-10-30 yfinance:
 - **P39-T4 READY** (todo, depends_on P39-T3): frozen-baseline
   manifest-C rerun + B->C diff per spec v4 AC3-AC6.
 
-
+## P39-T3 — Challenger C adversarial verification — APPROVED (2026-11-07)
 
 **CHALLENGER-C verdict: APPROVED** (commit f92785b). B self-report NOT
 trusted — fresh TEMP copies only (%TEMP%/p39c3/verify.duckdb byte-copy;
