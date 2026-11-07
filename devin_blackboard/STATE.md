@@ -1,5 +1,5 @@
 # Project State — Canonical Source
-Last Updated: 2026-11-01 (P38-I4 Critic D final gate PASS — independent re-derivation of B→C diff/exceptions/channel/prod-safety confirms C verdict; P38 chain complete, AC1–AC8 in terminal states)
+Last Updated: 2026-11-13 (P39-T2-F1 Challenger C delta review APPROVED — all blocking findings B-1/B-2/B-3 resolved per R-P39-1/2/3; P39-T2-CERT ready to certify packets + write baseline-dated APPROVED reviews)
 Current Branch: main
 
 ## P38-I4 — Critic D final verification — PASS (2026-11-01)
@@ -2955,3 +2955,66 @@ UNRESOLVED_EVIDENCE: 3 (FIGR CLASS_B, FIGR COMMON, H CLASS_B).
 Remaining NONBINDING: 28 rows (25 adjudicated + 3 unresolved).
 Gate: tests/test_p39_registry.py 41/41 PASS. Scope: declared outputs +
 blackboard only; production untouched.
+
+## P39-T2-F1 — Challenger C delta review — APPROVED (2026-11-13)
+
+**CHALLENGER-C verdict: APPROVED** (commit 24e2356, rulings
+R-P39-1/2/3). B self-report NOT trusted — all findings re-verified
+with own probes: `%TEMP%/p39f1/seed.duckdb` read_only, production
+byte-copied to `%TEMP%/p39c2/` and reseeded independently, all 166
+cited docs re-hashed against `%TEMP%/p39/docs/`, quoted passages
+re-verified verbatim, gates re-run.
+
+- **B-1 self-approval — RESOLVED.** 0 reviews (any decision) on all
+  166 valuation-authorizing bindings; the only 25 reviews are
+  APPROVED 'executor-B research' on UNLISTED_NONBINDING rows with
+  review_at = 2026-11-07 (true write time, post-cutoff).
+  resolve_bindings() @2026-10-30T20:00Z = {} for all 88 CIKs;
+  @2026-11-08 resolves exactly the 25 NONBINDING rows, 0
+  authorizing-typed. The informational NONBINDING approvals are
+  acceptable under R-P39-1's 'informational or none' latitude —
+  non-authorizing type can never enable a valuation leg; post-cutoff
+  review_at keeps them invisible at the frozen baseline (fail-closed).
+- **Packets (R-P39-1) — verified.** p39_review_packets.json: 166/166
+  == authorizing binding_ids exactly; full schema +
+  certification_state=PENDING_CERTIFICATION + R-P39-2 convention
+  block; 0 missing passages; 100% sha256 match; every non-dei passage
+  a verbatim substring of the cited doc.
+- **B-3 Zillow — RESOLVED.** CLASS_B cites 0001193125-16-461241
+  (FY2015 10-K); clause verified verbatim in cached doc
+  (sha 4050c87c…): B→A 1:1 at holder option / auto on majority vote
+  of B holders.
+- **A-1/A-2 — RESOLVED.** BRK CLASS_B target = BRK-B; EL/FLWS/TEAM/
+  UNF CLASS_B = CONVERTIBLE_EQUIVALENT rows with full R1 contract
+  fields + real clauses (TEAM 66-2/3%-consent/<10%/transfer triggers
+  verbatim); MSGE CLASS_B = UNLISTED_NONBINDING (no conversion prose
+  — correct 'N' adjudication).
+- **Idempotency — independently confirmed.** Fresh prod copy: run 1
+  inserted 194+25, run 2 appended 0; regenerated packets JSON
+  byte-identical to committed artifact; DB rows identical minus
+  timestamps.
+- **Scope/prod — clean.** 24e2356 = seeder + verdicts doc +
+  blackboard only; data/output artifacts gitignored; prod
+  fundamentals.duckdb read_only = 0 registry rows.
+- **Counts reconcile.** 202 class verdict rows (106L+68C+28N) → 194
+  unique binding ids (8 shared-CIK dedup: FOX/FOXA, NWS/NWSA, ZG/Z
+  et al.); 166 authorizing = 101L+65C; BINDING_COMPLETE 73 /
+  INCOMPLETE 18; UNRESOLVED_EVIDENCE 3 carry NONBINDING row + NO
+  review (fail-closed); 0 write-contract violations; PIT clean (0
+  instants > cutoff, incl. DASH 10-K substitution for post-cutoff
+  10-Q); test gate re-run 41/41 PASS.
+
+**Advisories (non-blocking):** C-A1 AZN ORDINARY dei passage lacks a
+TradingSymbol element (title+NYSE only — 20-F cover post-dates the
+2026-02-02 direct listing; evidence still supports). C-A2 NONBINDING
+rows are baseline-invisible — certifier may add baseline-dated
+approvals if T3 needs the adjudication signal at cutoff (absent =
+fail-closed safe). C-A3 resolver is type-agnostic — NONBINDING rows
+resolve post-write; T3 must filter VALUATION_AUTHORIZING_TYPES.
+C-A4 UNF direction CLASS_B→CLASS_A vs doc prose "into Common Stock"
+(member-label/title-name equivalence; cosmetic).
+
+**P39-T2 chain: B → C(NEEDS-WORK) → F1 → C(APPROVED).** P39-T2-CERT
+(critic, registered, depends_on P39-T2-F1) is READY — packets JSON +
+policy/convention block consumable as-is; certifier writes APPROVED
+reviews at review_at = 2026-10-30T20:00Z per R-P39-2.
