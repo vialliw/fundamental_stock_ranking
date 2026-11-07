@@ -1,6 +1,80 @@
 # Project State — Canonical Source
-Last Updated: 2026-11-13 (P39-T2-D Critic D FINAL GATE — PASS: T2 chain closes, T3 unblocked; residuals AZN re-citation + H CLASS_B missed-candidate → recommend small P39-T2-F2 addendum before T4 baseline rerun, not T3-blocking)
+Last Updated: 2026-11-13 (P39-T3 Executor B — registry consumption DONE: 59 registry-recovered caps on frozen baseline, 1006/1008 previously-valid byte-identical)
 Current Branch: main
+
+## P39-T3 — Executor B: R3/R8/R10 engine consumption — DONE (2026-11-13)
+
+**Design (within declared scope — engine.py NOT editable):**
+registry consumption is a post-processor overlay, not an engine edit.
+`bindings.py` gains the R8 inventory layer + R3 aggregation;
+`consumer.py` gains `apply_registry_market_cap` +
+`compute_valuation_with_registry` (compute_valuation → overlay);
+`InvalidationConsumer._recompute` routes through the wrapper so
+event-driven rederivations share the semantics. Overlay touches ONLY
+rows whose market_cap is NULL → previously-valid caps structurally
+byte-identical. NOTE for orchestrator/T4: `cli.py:159` calls
+`compute_valuation` directly — production `rank` path does not yet
+route through the overlay (cli.py outside T3 scope); T4's manifest-C
+rerun must call `compute_valuation_with_registry`.
+
+- **R10:** cutoff = `session_close(price_asof)` exact UTC instant of
+  the row's price observation; all PIT predicates (bindings, reviews,
+  events, inventory, share facts, leg prices, FX) compare against it.
+  Verified live: DASH's only class filing (10-Q accn
+  0001792789-26-000070, accepted 20:12:30Z > 20:00Z close) is
+  invisible → inventory_empty → NULL.
+- **R8 inventory gate:** `build_class_inventory` enumerates disclosed
+  units from eligible COMMON sec_shares_facts whose accession was
+  accepted ≤ cutoff (content-PIT, C-A1); persisted rows verified
+  (incorporated_filings coverage + latest_filing_accepted_at ≤ as_of
+  + unit semantics equal rebuild) — never trusted. Stated rules:
+  COMBINED member excluded iff all constituent letters enumerated
+  else invalid; one member_class fed by >1 distinct XBRL member →
+  conflation → invalid (catches HRL/MKC — both stay NULL per A-7).
+- **R3 complete cap:** every enumerated unit needs an APPROVED
+  usable binding of authorizing type (C-A2 — NONBINDING never legs)
+  + a class-bound share count (engine `_sec_class_winners`/`_roll_shares`
+  reused) + a same-session priced leg (price_date == price_asof,
+  close non-null, not UNAVAILABLE; C-A3 — issuer price never
+  substituted) + currency match or governed fx_rates rate ≤ cutoff
+  (absent → fail closed). Conversion ratio applied in documented
+  direction. ADR-vs-underlying dedup (direction left token enumerated
+  → ADR unit excluded). Up-C pairing (A-5): terms must document
+  share↔OpCo-unit pairing else NULL — FLOC/IIIV/LGN/SEI/WBI recovered.
+- **Provenance:** every leg records binding_id, winning review
+  (id/reviewer/decision/review_at), evidence accn+sha256, fact
+  accn/instant/filed, conversion terms, fx, inventory_id+as_of.
+- **Derived cache:** `issuer_class_fact_bindings` left unpopulated —
+  consumption reads the registry directly; it authorizes nothing (R7).
+- **A-4 (non-economic-rights exclusion) NOT adopted** — TKO/TPG/VIRT/
+  V etc. stay NULL (conservative; spec-permitted but not required).
+
+**Zero-regression probe** (temp copy `%TEMP%/p39t3/probe.duckdb`,
+compute_valuation_with_registry @2026-10-30, yfinance): 1006/1008
+previously-valid caps byte-identical; the only 2 diffs are FOX/FOXA —
+stale stored baseline values predating the P38 Q4 defect fix (engine
+correctly fails closed; overlay cannot touch non-NULL caps).
+**Newly-computed: 59 registry-path tickers** (57 ciks + shared-CIK
+expansion: CENT/CENTA, Z/ZG, MSTR/STRC get identical issuer caps)
+each carrying binding_ids + critic-certification review ids + DYN
+inventory ids — ABLV..ZM incl. META 1.572T, MA 555.8B, SHOP 202.6B.
+**6 engine-path recoveries** = exactly the P38 manifest-C recovered-6
+(YMM/STZ/NWS/NWSA/JD/RNGR — no registry provenance, as expected).
+19-incomplete + 10 unpriced-target issuers stay NULL (unpriced legs
+never substitute); HRL/MKC conflation-gated; DASH R10-gated.
+Artifact: `%TEMP%/p39t3/newly.json` + `frame_registry.csv`.
+
+**Tests:** tests/test_p39_engine.py 21/21 (pre/post-close cutoff,
+partial→NULL, combined dedup + undecomposable, conflation, ADR dedup,
+Up-C ± pairing, unpriced leg, pending review, INVENTORY-subject
+ghost review, terminated-final, stale/valid persisted inventory,
+same-session pricing, FX fail-closed, direction, missing count,
+zero-regression byte-identical). test_p39_registry 41/41 — total
+62/62. Valuation suite 158/159 — sole failure
+`test_sec_shares_facts_dedupe_subset` is PRE-EXISTING (verified on
+stashed clean tree): `insert_sec_shares_facts` leaves its INSERT
+result pending → second call's `register` fails (duckdb.py, outside
+T3 scope; new tests drain the result to work around it).
 
 ## P39-T2-D — Critic D final gate — PASS (2026-11-13)
 

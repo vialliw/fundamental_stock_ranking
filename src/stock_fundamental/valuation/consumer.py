@@ -499,9 +499,9 @@ class InvalidationConsumer:
     def _recompute(
         self, tickers: list[str], analysis_date: date
     ) -> pd.DataFrame:
-        from .engine import compute_valuation
-
-        return compute_valuation(
+        # P3.9: event-driven rederivations run the same registry
+        # consumption path as a fresh valuation (R3/R8/R10).
+        return compute_valuation_with_registry(
             self.db,
             analysis_date,
             self.price_source,
@@ -798,3 +798,458 @@ def _d(v: Any) -> date | None:
         return pd.to_datetime(v).date()
     except Exception:
         return None
+
+
+# ================================================================
+# P3.9 registry consumption overlay (spec v4 R3/R8/R10).
+#
+# ``compute_valuation`` (engine.py — not an editable P39-T3 output)
+# leaves market_cap NULL for issuers whose class bindings could not be
+# proven under the P3.8 O2 rules. The certified class-binding registry
+# now governs that equivalence: ``apply_registry_market_cap`` is a
+# post-processor over the valuation frame that computes issuer-level
+# market_cap ONLY through the R8 inventory gate + complete-
+# capitalization aggregation of ``valuation.bindings`` — and only for
+# rows whose market_cap is NULL. Previously-valid caps are byte-
+# identical (zero regression); partial capitalization never surfaces.
+# ================================================================
+
+
+def _acceptance_map(db: Any, accns: list[str]) -> dict[str, Any]:
+    """accn -> aware-UTC acceptance datetime from `filings` (the
+    engine's TIMESTAMP-branch clock source)."""
+    accns = sorted({a for a in accns if a})
+    if not accns:
+        return {}
+    ph = ", ".join("?" * len(accns))
+    try:
+        df = db.query_df(
+            f"SELECT accession_number, acceptance_datetime FROM filings "
+            f"WHERE accession_number IN ({ph})",
+            accns,
+        )
+    except Exception:
+        return {}
+    out: dict[str, Any] = {}
+    for r in df.to_dict("records"):
+        ts = r["acceptance_datetime"]
+        if ts is None or (isinstance(ts, float) and ts != ts):
+            continue
+        t = pd.to_datetime(ts)
+        if t.tzinfo is None:
+            t = t.tz_localize("UTC")
+        out[r["accession_number"]] = t.to_pydatetime()
+    return out
+
+
+def _fact_available(f: dict[str, Any], asof: date, close_ts: Any, acceptance: dict) -> bool:
+    """Mirror of engine._fact_available (session-anchored rule)."""
+    from .engine import _fact_available as _fa
+
+    return _fa(f, asof, close_ts, acceptance)
+
+
+def _currency_unit(u: Any) -> bool:
+    return isinstance(u, str) and "/" not in u and u != "shares"
+
+
+def _exists_foreign_pool(
+    db: Any,
+    ticker: str,
+    metric: str,
+    date_col: str,
+    asof: date,
+    close_ts: Any,
+    acceptance: dict,
+    eligible: Any,
+) -> bool:
+    """Reconstruct the engine's *_exists_foreign flag for a metric:
+    a session-visible normalized_facts pool exists but no row is
+    currency-eligible, while a foreign-currency row does."""
+    df = db.query_df(
+        f"SELECT accn, filed, {date_col} AS d, unit FROM normalized_facts "
+        f"WHERE ticker = ? AND metric_name = ?",
+        [ticker, metric],
+    )
+    if df.empty:
+        return False
+    pool = []
+    for f in df.to_dict("records"):
+        dd = _d(f.get("d"))
+        if dd is None or pd.isna(dd) or dd > asof:
+            continue
+        if not _fact_available(f, asof, close_ts, acceptance):
+            continue
+        pool.append(f)
+    if not pool:
+        return False
+    if any(eligible(f.get("unit")) for f in pool):
+        return False
+    return any(_currency_unit(f.get("unit")) or str(f.get("unit") or "").endswith("/shares") for f in pool)
+
+
+def _registry_den_reasons(
+    db: Any,
+    rec: dict[str, Any],
+    price_asof: date,
+    analysis_date: date,
+    close_ts: Any,
+    price_currency: str,
+) -> dict[str, str]:
+    """Reconstruct the engine's per-denominator missing reasons for
+    the derived-metric tail — INCOMPATIBLE_CURRENCY when a foreign-
+    unit pool exists else MISSING_DENOMINATOR (eps_growth additionally
+    NON_POSITIVE when both EPS TTMs are present but non-positive)."""
+    reasons: dict[str, str] = {}
+    accns = {
+        r["accn"]
+        for r in db.query_df(
+            "SELECT accn FROM normalized_facts WHERE ticker = ?",
+            [rec["ticker"]],
+        ).to_dict("records")
+        if r.get("accn")
+    }
+    acc = _acceptance_map(db, sorted(accns))
+    currency = lambda u: u == price_currency  # noqa: E731
+
+    def flow_foreign(metrics: list[str]) -> bool:
+        return any(
+            _exists_foreign_pool(
+                db, rec["ticker"], m, "end_date", analysis_date,
+                close_ts, acc, currency,
+            )
+            for m in metrics
+        )
+
+    def stock_foreign(metrics: list[str]) -> bool:
+        return any(
+            _exists_foreign_pool(
+                db, rec["ticker"], m, "instant_date", price_asof,
+                close_ts, acc, currency,
+            )
+            for m in metrics
+        )
+
+    eps_unit = lambda u: isinstance(u, str) and u.endswith("/shares") and u.split("/")[0] == price_currency  # noqa: E731
+    eps_foreign = _exists_foreign_pool(
+        db, rec["ticker"], "eps_diluted", "end_date", analysis_date,
+        close_ts, acc, eps_unit,
+    )
+    den_map = {
+        "revenue_ttm": ["revenue"],
+        "net_income_ttm": ["net_income"],
+        "ebitda_ttm": ["operating_income", "depreciation_amortization"],
+        "fcf_ttm": ["operating_cash_flow", "capital_expenditure"],
+    }
+    for key, metrics in den_map.items():
+        if rec.get(key) is None or (isinstance(rec.get(key), float) and rec[key] != rec[key]):
+            reasons[key] = (
+                "INCOMPATIBLE_CURRENCY"
+                if flow_foreign(metrics)
+                else "MISSING_DENOMINATOR"
+            )
+    if rec.get("eps_growth_ttm_pct") is None or (
+        isinstance(rec.get("eps_growth_ttm_pct"), float)
+        and rec["eps_growth_ttm_pct"] != rec["eps_growth_ttm_pct"]
+    ):
+        cur = rec.get("diluted_eps_ttm_current")
+        pri = rec.get("diluted_eps_ttm_prior")
+        both = cur is not None and pri is not None and not (
+            (isinstance(cur, float) and cur != cur)
+            or (isinstance(pri, float) and pri != pri)
+        )
+        if both:
+            reasons["eps_growth_ttm_pct"] = "NON_POSITIVE_DENOMINATOR"
+        else:
+            reasons["eps_growth_ttm_pct"] = (
+                "INCOMPATIBLE_CURRENCY" if eps_foreign else "MISSING_DENOMINATOR"
+            )
+    # stock-metric foreign flags for the EV denominator check
+    if rec.get("cash_asof") is None or (
+        isinstance(rec.get("cash_asof"), float) and rec["cash_asof"] != rec["cash_asof"]
+    ):
+        if stock_foreign(["cash"]):
+            reasons["_stock_foreign"] = "INCOMPATIBLE_CURRENCY"
+    if rec.get("total_debt_asof") is None or (
+        isinstance(rec.get("total_debt_asof"), float)
+        and rec["total_debt_asof"] != rec["total_debt_asof"]
+    ):
+        if stock_foreign(["total_debt"]):
+            reasons["_stock_foreign"] = "INCOMPATIBLE_CURRENCY"
+    return reasons
+
+
+def _fill_derived(
+    rec: dict[str, Any],
+    reasons: dict[str, str],
+    den: dict[str, Any],
+    den_reasons: dict[str, str],
+) -> None:
+    """Replicate the engine's derived-metric tail for a row whose
+    market_cap was just supplied by the registry overlay — identical
+    EV / ratio / reason semantics (engine.py the-eight-metrics block)."""
+    from . import reasons as R
+
+    market_cap = rec["market_cap"]
+    # enterprise_value
+    cash, debt = rec.get("cash_asof"), rec.get("total_debt_asof")
+    if cash is None or debt is None or (
+        isinstance(cash, float) and cash != cash
+    ) or (isinstance(debt, float) and debt != debt):
+        reasons["enterprise_value"] = (
+            R.INCOMPATIBLE_CURRENCY
+            if den_reasons.get("_stock_foreign") == R.INCOMPATIBLE_CURRENCY
+            else R.MISSING_DENOMINATOR
+        )
+    else:
+        ev = market_cap + debt - cash
+        if not (isinstance(ev, (int, float)) and pd.notna(ev) and abs(ev) != float("inf")):
+            from .ttm import ValuationComputationError
+
+            raise ValuationComputationError("enterprise_value non-finite")
+        rec["enterprise_value"] = ev
+        reasons.pop("enterprise_value", None)
+    ev_val = rec.get("enterprise_value")
+
+    def _ratio(key, num, num_reason, dval, dkey):
+        if num is None:
+            reasons[key] = num_reason
+            return None
+        if dval is None or (isinstance(dval, float) and dval != dval):
+            reasons[key] = den_reasons.get(dkey, R.MISSING_DENOMINATOR)
+            return None
+        if dval <= 0:
+            reasons[key] = R.NON_POSITIVE_DENOMINATOR
+            return None
+        out = num / dval
+        if not (isinstance(out, (int, float)) and abs(out) != float("inf")):
+            from .ttm import ValuationComputationError
+
+            raise ValuationComputationError(f"{key} non-finite")
+        reasons.pop(key, None)
+        return out
+
+    rec["pe_ttm"] = _ratio(
+        "pe_ttm", market_cap, R.MISSING_DENOMINATOR,
+        den.get("net_income_ttm"), "net_income_ttm",
+    )
+    rec["ev_ebitda"] = _ratio(
+        "ev_ebitda", ev_val, reasons.get("enterprise_value", R.MISSING_DENOMINATOR),
+        den.get("ebitda_ttm"), "ebitda_ttm",
+    )
+    rec["ev_sales"] = _ratio(
+        "ev_sales", ev_val, reasons.get("enterprise_value", R.MISSING_DENOMINATOR),
+        den.get("revenue_ttm"), "revenue_ttm",
+    )
+    rec["p_fcf"] = _ratio(
+        "p_fcf", market_cap, R.MISSING_DENOMINATOR,
+        den.get("fcf_ttm"), "fcf_ttm",
+    )
+    if market_cap <= 0:
+        reasons["fcf_yield"] = R.NON_POSITIVE_DENOMINATOR
+    else:
+        fcf = den.get("fcf_ttm")
+        if fcf is None or (isinstance(fcf, float) and fcf != fcf):
+            reasons["fcf_yield"] = den_reasons.get("fcf_ttm", R.MISSING_DENOMINATOR)
+        else:
+            rec["fcf_yield"] = fcf / market_cap
+            reasons.pop("fcf_yield", None)
+    if rec.get("pe_ttm") is None:
+        reasons["peg"] = reasons["pe_ttm"]
+    else:
+        growth = den.get("eps_growth_ttm_pct")
+        if growth is None or (isinstance(growth, float) and growth != growth):
+            reasons["peg"] = den_reasons.get("eps_growth_ttm_pct", R.MISSING_DENOMINATOR)
+        elif growth <= 0:
+            reasons["peg"] = R.NON_POSITIVE_DENOMINATOR
+        else:
+            out = rec["pe_ttm"] / growth
+            if not (isinstance(out, (int, float)) and abs(out) != float("inf")):
+                from .ttm import ValuationComputationError
+
+                raise ValuationComputationError("peg non-finite")
+            rec["peg"] = out
+            reasons.pop("peg", None)
+
+
+def apply_registry_market_cap(
+    db: Any,
+    vdf: pd.DataFrame,
+    analysis_date: Any,
+    price_source: str,
+    *,
+    exchange_calendar: str = "XNYS",
+    price_store: Any | None = None,
+) -> pd.DataFrame:
+    """Fill NULL market_cap via the certified class-binding registry.
+
+    For every evaluated row whose market_cap is NULL while its own
+    price session is OK and whose issuer has registry rows, the R8/R3/
+    R10 aggregation runs at the exact UTC close instant of that row's
+    price observation. A computed cap carries market_cap_components
+    with per-leg binding_id + review + inventory provenance; the
+    derived-metric tail (EV, ratios, reasons) is recomputed with
+    engine-identical semantics. All other rows — and every column of
+    rows that stay NULL — are returned byte-identical."""
+    from . import reasons as R
+    from .engine import _isna
+
+    if vdf.empty or "market_cap" not in vdf.columns:
+        return vdf
+    if price_store is None:
+        from ..marketdata.store import MarketPriceStore
+
+        price_store = MarketPriceStore(db, price_source)
+    companies = db.query_df("SELECT ticker, cik FROM companies")
+    t2c = {r["ticker"]: str(r["cik"]) for r in companies.to_dict("records")}
+    try:
+        registry_ciks = {
+            str(r["cik"])
+            for r in db.query_df(
+                "SELECT DISTINCT cik FROM class_bindings"
+            ).to_dict("records")
+        }
+    except Exception:
+        return vdf
+    if not registry_ciks:
+        return vdf
+
+    from . import bindings as registry
+
+    out = vdf.copy(deep=True)
+    leg_price_cache: dict[tuple[str, date], Any] = {}
+
+    def leg_price(t: str, asof: date) -> Any:
+        key = (t, asof)
+        if key not in leg_price_cache:
+            leg_price_cache[key] = price_store.price_row_asof(
+                t, asof, price_source
+            )
+        return leg_price_cache[key]
+
+    events_cache: dict[str, list[dict[str, Any]]] = {}
+
+    def events_for(targets: set[str]) -> dict[str, list[dict[str, Any]]]:
+        missing = targets - set(events_cache)
+        if missing:
+            ph = ", ".join("?" * len(missing))
+            try:
+                df = db.query_df(
+                    f"SELECT * FROM market_corporate_actions WHERE "
+                    f"source = ? AND ticker IN ({ph})",
+                    [price_source] + sorted(missing),
+                )
+                for t in missing:
+                    events_cache[t] = []
+                for r in df.to_dict("records"):
+                    events_cache.setdefault(r["ticker"], []).append(r)
+            except Exception:
+                for t in missing:
+                    events_cache[t] = []
+        return {t: events_cache.get(t, []) for t in targets}
+
+    D = analysis_date if isinstance(analysis_date, date) else _d(analysis_date)
+    for idx, row in out.iterrows():
+        if row.get("valuation_evaluated") != True:
+            continue
+        if not _isna(row.get("market_cap")):
+            continue  # previously valid -> byte-identical
+        if row.get("price_status") != "OK":
+            continue
+        ticker = row["ticker"]
+        cik = t2c.get(ticker)
+        if cik is None or cik not in registry_ciks:
+            continue
+        price_asof = _d(row.get("price_asof_date"))
+        if price_asof is None:
+            continue
+        close_ts = session_close(price_asof, exchange_calendar)
+        if close_ts is None:
+            continue  # no exact instant -> cannot establish the cutoff
+        currency = row.get("valuation_currency") or row.get("price_currency")
+        if currency is None or _isna(currency):
+            continue
+        targets = {
+            str(r["target_ticker"])
+            for r in db.query_df(
+                "SELECT DISTINCT target_ticker FROM class_bindings "
+                "WHERE cik = ? AND target_ticker IS NOT NULL",
+                [cik],
+            ).to_dict("records")
+        }
+        res = registry.issuer_market_cap(
+            db,
+            cik,
+            cutoff=close_ts,
+            price_asof=price_asof,
+            valuation_currency=str(currency),
+            price_row=lambda t, _pa=price_asof: leg_price(t, _pa),
+            events_by_ticker=events_for(targets),
+        )
+        if res["market_cap"] is None:
+            continue
+        rec = {c: row[c] for c in out.columns}
+        rec["market_cap"] = res["market_cap"]
+        rec["market_cap_currency"] = str(currency)
+        rec["market_cap_components"] = canonical_json(res["components"])
+        reasons: dict[str, str] = {}
+        try:
+            reasons = dict(
+                parse_canonical_json(rec.get("valuation_missing_reasons") or "{}")
+            )
+        except Exception:
+            reasons = {}
+        reasons.pop("market_cap", None)
+        den = {
+            k: rec.get(k)
+            for k in (
+                "revenue_ttm", "net_income_ttm", "ebitda_ttm",
+                "fcf_ttm", "eps_growth_ttm_pct",
+            )
+        }
+        den_reasons = _registry_den_reasons(
+            db, rec, price_asof, D, close_ts, str(currency)
+        )
+        _fill_derived(rec, reasons, den, den_reasons)
+        rec["valuation_missing_reasons"] = R.reasons_payload(
+            {k: v for k, v in reasons.items() if not k.startswith("_")}
+        )
+        for c in out.columns:
+            out.at[idx, c] = rec[c]
+    return out
+
+
+def compute_valuation_with_registry(
+    db: Any,
+    analysis_date: date,
+    price_source: str,
+    *,
+    exchange_calendar: str = "XNYS",
+    price_store: Any | None = None,
+    **kwargs: Any,
+) -> pd.DataFrame:
+    """``compute_valuation`` + the P3.9 registry overlay.
+
+    This is the consumption entry point (spec v4 R3): the base engine
+    computes every field it can; the certified class-binding registry
+    then governs equivalence for issuers whose market_cap stayed
+    NULL — R8 inventory completeness at the exact R10 price-
+    observation instant, complete capitalization only."""
+    from .engine import compute_valuation
+
+    vdf = compute_valuation(
+        db,
+        analysis_date,
+        price_source,
+        exchange_calendar=exchange_calendar,
+        price_store=price_store,
+        **kwargs,
+    )
+    return apply_registry_market_cap(
+        db,
+        vdf,
+        analysis_date,
+        price_source,
+        exchange_calendar=exchange_calendar,
+        price_store=price_store,
+    )
