@@ -626,7 +626,7 @@
     "id": "P39-T4-D",
     "title": "Critic final gate: P39-T4 chain closure (cli.py routing + manifest-C rerun + B->C diff evidence)",
     "role": "critic",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "P39-T4"
     ],

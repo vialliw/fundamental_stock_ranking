@@ -1,6 +1,77 @@
 # Project State — Canonical Source
-Last Updated: 2026-11-13 (P39-T4 Challenger C — APPROVED; P39-T4-D registered: cli.py registry routing + frozen-baseline manifest-C rerun, 60 caps / +48 net_delta, AC3-AC6 evidence emitted)
+Last Updated: 2026-11-13 (P39-T4-D Critic D — PASS; P3.9 chain evidence-complete per spec v4 AC1-AC6; orchestrator close-out residuals noted)
 Current Branch: main
+
+## P39-T4-D — Critic D final gate — PASS (2026-11-13)
+
+**CRITIC-D verdict: PASS** (commit 0675afd) — spec v4 AC3-AC6 +
+D-mandated cli routing satisfied; **P3.9 chain is evidence-complete
+AC1-AC6.** B/C self-reports NOT trusted — own artifact re-parse/
+re-hash, manifest timestamp sweep, prod `data/fundamentals.duckdb`
+read_only probes (0 registry rows all 5 tables — seed never leaked
+to prod), independent cap arithmetic from prod share facts/prices:
+
+- **cli routing VERIFIED:** cli.py:166 `_valuation_merge` →
+  `compute_valuation_with_registry`; sole callers = `_cmd_rank:267`
+  / `_cmd_pipeline:577` / `_cmd_historical:1062` — all command paths
+  covered; `InvalidationConsumer._recompute` routed
+  (consumer.py:504); only remaining `compute_valuation` call site is
+  inside the wrapper itself (consumer.py:1240). No-op on empty
+  registry: early returns consumer.py:1097-1115 (missing-table
+  tolerant + empty-CIK) — live-relevant since prod has 0 rows.
+- **net_delta +48 VERIFIED from artifact:** 60 NULL→valued caps,
+  0 valued→NULL, 0 nonnull_changed; 48 newly_scored = 36 direct +
+  12 sufficiency cascades (AON/BRO/CCI/CI/COF/GOOGL/MRSH/MTCH/SNAP/
+  TMUS/TREE/YELP — every `group_drivers` ⊆ new-cap tickers);
+  0 newly_unscored; 24 caps stay UNAVAILABLE; scored 580→628 =
+  51.56%→55.82% (580/1125, 628/1125 exact); `absolute_columns_changed`
+  union = exactly the 11 payload cols; prev-valid 1006/1006
+  byte-identical + structural skip consumer.py:1155; channel-{}
+  0 violations.
+- **Manifest-C VERIFIED:** 196 inputs (194 S1 + 2 F2), inputs_hash
+  c1073072 == candidate record; 0 PIT violations (max
+  filing_accepted_at 2026-10-30 10:55:31 ≤ cutoff; all review
+  approval_at ≤ cutoff); 167 usable bindings each exactly one
+  `('critic-certification','APPROVED')` review; AZN `P39S1` ancestor
+  unusable via REJECTED (fail-closed); both F2 rows supersede→S1;
+  neither recovered (cik,class) in `unresolved` (27 entries); 25
+  post-cutoff reviews all on non-authorizing rows.
+- **Complete-cap + hand-checks (own arithmetic, prod legs):**
+  H = (40,754,281 A + 52,635,807 B×1:1) × 180.57000732421875 =
+  16,863,448,874.169434 == artifact (eligible max-instant facts
+  @2026-10-23 accn -034; yfinance close OK 2026-10-30; F2 binding in
+  legs); META = (2,214,472,367 + 341,768,886) × 614.989990234375 =
+  1,572,062,783,219.1765; Z/ZG 3-leg = (41,402,072 + 6,217,447)
+  ×31.889999389648438 + 177,255,435×30.959999084472656 =
+  7,006,414,537.163155 — all float-exact; all 60 provenance records
+  complete, 0 missing fields, all review_ids P39CERT-*.
+- **AC5:** 168 cert reviews = the 100% verification records
+  (167 APPROVED + 1 REJECTED); 14 NONBINDING spot-checks ≥10
+  documented w/ accn+sha256+verbatim passages.
+- **Determinism/report:** artifact sha256 `a4e0efd5…09fb` ==
+  recorded; AC3-AC6 quotes byte-identical vs spec v4 lines 249-264.
+- **Advisory adjudications:** C-T4-A1 CONFIRMED cosmetic (report
+  "30 groups" vs 31 distinct peer_groups in artifact — prose-only).
+  C-T4-A2 CONFIRMED — own count = **5** un-acked pending drain
+  events (ARWR/GIS/HLT/MDGL/WMB, 2026-11-06 23:05–23:09Z); the
+  understated count does NOT invalidate the skip — drain writes only
+  `ranking_results` (consumer.py ~493 UPDATE), orthogonal to the
+  frame diff; the real cost is ~5h not ~2h which strengthens the
+  defer-to-governed-path rationale (P38-I4 precedent). C-T4-A3
+  ACCEPTED — F2 same-actor cert provenance is an authorized path
+  whose independent re-verification C confirmed genuine (fresh EDGAR
+  re-fetch + re-hash + verbatim + fail-closed gate); the evidence
+  (sha256 + verbatim passages) is actor-independent and has now
+  passed C, F2-C, T2-D and this gate. Residual risk-class noted.
+- **Scope:** 0675afd = cli.py + report + blackboard only.
+- **Chain-level adjudication:** AC1 (91-name registry, T2+F2),
+  AC2 (verdict table, T2), AC3-AC6 (this gate) — ALL SATISFIED.
+  Residuals for orchestrator close-out (documented, non-blocking):
+  AZN stays NULL (`MISSING_SHARE_FACTOR` on the ADS→ordinary roll —
+  fail-closed correct); 17-incomplete issuers NULL by design; prod
+  seed promotion + 5-event drain = governed-path items outside P3.9
+  spec; pre-existing `test_sec_shares_facts_dedupe_subset` defect
+  (252/253 valuation suite) out of scope.
 
 ## P39-T4 — Executor B production wiring + acceptance evidence — DONE (2026-11-13)
 
