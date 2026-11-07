@@ -1,8 +1,55 @@
 # Project State — Canonical Source
-Last Updated: 2026-11-07 (P39-T3 Challenger C — APPROVED: own full recompute verifies 1017/1017 byte-identical non-NULL-cap rows, 59 registry caps w/ complete provenance, all fail-closed paths confirmed; P39-T3-D registered)
+Last Updated: 2026-11-13 (P39-T3-D Critic D — PASS: own recompute verifies 1006/1008 byte-identical (FOX/FOXA = stale baseline), 3 caps hand-checked exact, all fail-closed paths live-verified; cli.py:159 routing ruled MANDATORY T4 fix; P39-T4 READY)
 Current Branch: main
 
-## P39-T3 — Challenger C adversarial verification — APPROVED (2026-11-07)
+## P39-T3-D — Critic D final gate — PASS (2026-11-13)
+
+**CRITIC-D verdict: PASS** (commit f92785b). B/C reports NOT trusted —
+own probes on fresh byte-copy `%TEMP%/p39d/work.duckdb` of post-cert
+seed state; prod `data/fundamentals.duckdb` read_only = 0 registry rows
+all 5 tables. Own engine+overlay recompute @2026-10-30 yfinance:
+
+- **Zero-regression:** prev-valid 1008 → **1006 byte-identical**
+  (struct.pack float64 equality), 0 mismatches; only FOX/FOXA differ —
+  engine-only frame also NULLs them vs stored 119.44000244140625 =
+  documented P38 Q4 stale baseline; overlay skips non-NULL caps
+  structurally (consumer.py:1155). Overlay changed exactly 59 rows ×
+  only the 11 expected columns; 0 unexpected-col diffs.
+- **Hand-checked caps (3, all exact):** META 1,572,062,783,219.1765 =
+  (2,214,472,367 + 341,768,886×1:1) × 614.989990234375; CENT
+  2,521,314,163.227077 (3-leg shared-CIK: A@CENTA 39.12, B×1:1+COMMON
+  @CENT 45.58); Z 7,006,414,537.163155 (A+B×1:1 @ZG 31.89, C @Z 30.96).
+  All leg shares = sec_shares_facts max-instant winners; same-session
+  pricing; per-leg binding_id + P39CERT-* APPROVED review + evidence
+  accn/sha256 + fact accn/instant + DYN inventory_id — 0 missing fields
+  across all 59 caps.
+- **Complete-cap structural:** issuer_market_cap has no partial-sum
+  path (fail() → market_cap None only); NONBINDING never legs
+  (unit_nonbinding); unpriced leg → NULL no substitution (BRK-B live);
+  INVENTORY-subject reviews never authorize (subject filter); Up-C
+  pairing gate live; conversion direction left-mult/right-div;
+  FX governed-source fail-closed.
+- **R10/R8 live-verified:** DASH 10-Q accepted 20:12:30Z > 20:00Z
+  scheduled XNYS close (exchange_calendars, early-close honoring) →
+  inventory_empty → NULL; CME COMBINED:B+B1..B4 undecomposable →
+  invalid → NULL; V COMBINED:B1+B2+B3 excluded_decomposed (no double
+  count); HRL/MKC member conflation → invalid → NULL. All 32
+  still-NULL registry issuers carry MISSING_DENOMINATOR.
+- **Reconciliation:** overlay 1076 = 1006 preserved + 65 newly (59
+  registry + exactly P38 recovered-6 JD/NWS/NWSA/RNGR/STZ/YMM) + 5
+  non-baseline companies (BOBS/CPER/HMH/TRAX/XOM).
+- **Tests:** 62/62 own run (21 engine + 41 registry); tests assert
+  values/provenance/NULLs incl. both same-day cutoff directions.
+- **Scope:** f92785b = declared outputs + blackboard only.
+- **Advisories:** C-A1'..C-A5' adjudicated CONFIRMED non-blocking
+  (see EVENTS.log). **cli.py:159 RULING: CONFIRMED REAL** — rank path
+  calls compute_valuation directly; not a T3 defect (out of scope,
+  disclosed) but **MANDATORY T4 fix**: manifest-C rerun must call
+  compute_valuation_with_registry and T4 evidence must demonstrate it.
+- **P39-T4 READY** (todo, depends_on P39-T3): frozen-baseline
+  manifest-C rerun + B->C diff per spec v4 AC3-AC6.
+
+
 
 **CHALLENGER-C verdict: APPROVED** (commit f92785b). B self-report NOT
 trusted — fresh TEMP copies only (%TEMP%/p39c3/verify.duckdb byte-copy;

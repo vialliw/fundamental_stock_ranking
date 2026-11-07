@@ -471,7 +471,7 @@
     "id": "P39-T3-D",
     "title": "Critic final gate: P39-T3 chain closure (registry consumption overlay) + residual adjudication",
     "role": "critic",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "P39-T3"
     ],
