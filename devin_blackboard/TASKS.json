@@ -514,7 +514,7 @@
     "id": "P39-T2-F1",
     "title": "P3.9 seed fix: remove self-approvals, emit review packets, fix Zillow citation + advisory items",
     "role": "executor",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "P39-T2"
     ],

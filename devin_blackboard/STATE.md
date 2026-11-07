@@ -2897,3 +2897,61 @@ fail-closed consistent with R3-B2.
 
 P39-T1 chain complete: B → C(APPROVED) → D(PASS). Next: orchestrator
 scheduling of P39-T2 (seeding, frozen 91-ticker population).
+
+## P39-T2-F1 — Executor B: seed rework per rulings R-P39-1/2/3 — DONE (2026-11-07)
+
+**R-P39-1 (no self-approval):** seeder rewritten — ZERO APPROVED
+binding_reviews for valuation-authorizing bindings (LISTED_TICKER /
+CONVERTIBLE_EQUIVALENT / UNLISTED_EQUIVALENT). All 166 authorizing rows
+insert PENDING certification; per-binding packets emitted to
+`data/output/p39_review_packets.json` (166/166 = 100% coverage, fields:
+binding_id, cik, ticker(s), class_label, binding_type, target_ticker,
+conversion {direction,ratio,restrictions}, economic_rights, evidence
+{accn,section,sha256,accepted_at,form,doc}, effective_from,
+quoted_passage, research_note). quoted_passage extracted verbatim from
+the cached EDGAR doc for every packet — LISTED rows carry the dei
+Security12bTitle/TradingSymbol/SecurityExchangeName cover triple;
+CONVERTIBLE rows carry the located conversion/exchange clause.
+NONBINDING rows keep an informational APPROVED review (documented call
+under the ruling's 'informational or none' latitude): reviewer
+'executor-B research', review_at = TRUE WRITE TIME (2026-11-07,
+post-cutoff → invisible at the 2026-10-30T20:00Z baseline; no
+backdating per B-2). Type is non-authorizing → the review can never
+enable a valuation leg; it only records the research adjudication.
+UNRESOLVED ('U') rows: NONBINDING binding row + NO review +
+UNRESOLVED_EVIDENCE verdict (fail closed).
+
+**R-P39-3 (Zillow):** CLASS_B re-cited — FY2015 10-K accn
+0001193125-16-461241 (filed 2016-02-12, accepted 14:01:57Z, sha256
+4050c87c…, doc cached) contains the clause verbatim: "each share of
+Class B common stock, at the option of the holder, may be converted
+into one share of Class A common stock, or automatically converted
+into Class A common stock upon the affirmative vote … of a majority of
+the shares of the Class B common stock". Prior citation (10-K
+0001617640-26-000015) confirmed to contain zero class-conversion
+prose.
+
+**Advisory fixes:** A-2 BRK CLASS_B target = `BRK-B` (feed convention;
+verified market_prices has 3,030 rows under BRK-B, 0 under BRK.B;
+cover TradingSymbol text is 'BRK.B', noted in packet). A-1 the 5
+zero-row pending classes now have explicit rows — the latest 10-K IS
+the winning doc for those CIKs (k10='same-as-winning' fallback in
+doc_meta): EL/FLWS/TEAM/UNF CLASS_B → CONVERTIBLE_EQUIVALENT (clauses
+verified verbatim in cached docs), MSGE CLASS_B → UNLISTED_NONBINDING
+(no conversion prose — consistent with 'N' adjudication).
+
+**Fresh temp DB:** production fundamentals.duckdb byte-copied to
+%TEMP%/p39f1/seed.duckdb (prod read-only throughout, 0 registry rows
+confirmed). Run 1: 194 bindings (101 LISTED + 65 CONV + 28 NONBINDING)
++ 25 informational reviews. Run 2: 0 appended (skipped 194/25 —
+idempotent). Probe: authorizing bindings w/ APPROVED reviews = 0;
+resolve_bindings() at 2026-10-30T20:00Z = {} for every CIK
+(certifier-pending); post-cutoff NONBINDING rows resolve under the
+informational review. All 91 tickers × classes verdicted (202 class
+rows): 106 L + 68 C + 28 N; BINDING_COMPLETE 73 / INCOMPLETE 18
+(complete = adjudication-complete pending P39-T2-CERT). sha256 of all
+166 cited docs re-verified against cache (100% match).
+UNRESOLVED_EVIDENCE: 3 (FIGR CLASS_B, FIGR COMMON, H CLASS_B).
+Remaining NONBINDING: 28 rows (25 adjudicated + 3 unresolved).
+Gate: tests/test_p39_registry.py 41/41 PASS. Scope: declared outputs +
+blackboard only; production untouched.

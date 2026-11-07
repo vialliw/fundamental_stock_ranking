@@ -1,5 +1,5 @@
-"""P39-T2 — seed the class-binding registry for the frozen 91-ticker
-P3.8 ledger population (spec v4 R1/R2/R9).
+"""P39-T2 (+F1) — seed the class-binding registry for the frozen
+91-ticker P3.8 ledger population (spec v4 R1/R2/R9).
 
 Evidence was researched offline from the issuers' own SEC filings
 (winning P3.8 acquisition doc + latest pre-cutoff 10-K/20-F per CIK;
@@ -17,18 +17,46 @@ below is the per-class adjudication produced by that research
 - 'U' UNRESOLVED_EVIDENCE — written as NONBINDING (fail closed);
   verdict stays unresolved, no review (pending).
 
-Tuple: (kind, target, direction, ratio, restrictions, rights, doc('W'|'K'), note)
+Tuple: (kind, target, direction, ratio, restrictions, rights,
+        doc('W'=winning | 'K'=10-K | 'A'=alt doc), note)
+
+P39-T2-F1 (orchestrator rulings R-P39-1/2/3):
+- R-P39-1 NO SELF-APPROVAL: this seeder writes ZERO binding_reviews
+  rows for valuation-authorizing bindings (LISTED_TICKER,
+  CONVERTIBLE_EQUIVALENT, UNLISTED_EQUIVALENT). Those rows are
+  inserted PENDING certification; the approver (P39-T2-CERT) verifies
+  each packet and writes the APPROVED reviews. This seeder emits
+  data/output/p39_review_packets.json — one packet per authorizing
+  binding with evidence {accn, section, sha256, accepted_at} and the
+  quoted supporting passage extracted from the cached EDGAR doc.
+- NONBINDING rows keep an informational review (our documented call):
+  decision APPROVED, reviewer "executor-B research", review_at = true
+  write time (post-cutoff — invisible at the 2026-10-30 baseline).
+  The type is non-authorizing so the approval can only move a class
+  from "unresolved" to "documented-excluded" — fail-closed direction,
+  never enables a valuation leg. UNRESOLVED ('U') rows get NO review.
+- R-P39-3 Zillow CLASS_B re-cited: the FY2015 10-K
+  (accn 0001193125-16-461241) contains the Class B -> Class A
+  conversion clause verbatim; the prior 10-K citation had none.
+- Advisory fixes: BRK Class B target = 'BRK-B' (market_prices feed
+  convention; cover TradingSymbol is 'BRK.B'); the 5 CIKs whose
+  latest 10-K is the winning doc (k10='same-as-winning') now resolve
+  their citation instead of emitting zero-row PENDING verdicts
+  (EL/FLWS/MSGE/TEAM/UNF CLASS_B get explicit rows).
+
 Usage:
     python scripts/seed_p39_bindings.py --db <path> [--emit-only]
 """
 from __future__ import annotations
-import argparse, json, os, sys
+import argparse, html, json, os, re, sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import duckdb  # noqa: E402
 from stock_fundamental.valuation.bindings import (  # noqa: E402
-    insert_class_bindings, insert_binding_reviews)
+    insert_class_bindings, insert_binding_reviews,
+    VALUATION_AUTHORIZING_TYPES as AUTHORIZING)
 
 EVID = r"C:\Users\user\AppData\Local\Temp\p39\evidence.json"
 ACCP = r"C:\Users\user\AppData\Local\Temp\p39\acceptance.json"
@@ -66,7 +94,7 @@ T = {
 "0000012208": {"CLASS_A": ("L","BIO",None,None,None,"Class A common registered 12(b), NYSE","W","listed"),
                "CLASS_B": ("L","BIO.B",None,None,None,"Class B common registered 12(b), NYSE","W","listed (no price feed); B also converts 1:1 into A at option per equity note")},
 "0001067983": {"CLASS_A": ("L","BRK.A",None,None,None,"Class A common registered 12(b), NYSE","W","listed (no price feed); A converts 1500:1 into B at option"),
-               "CLASS_B": ("L","BRK.B",None,None,None,"Class B common registered 12(b), NYSE","W","listed (no price feed)")},
+               "CLASS_B": ("L","BRK-B",None,None,None,"Class B common registered 12(b), NYSE (cover TradingSymbol 'BRK.B'; market_prices feed keys 'BRK-B' — 3,030 rows)","W","listed; feed-convention ticker BRK-B (Challenger A-2 fix)")},
 "0001031308": {"CLASS_B": ("L","BSY",None,None,None,"Class B common registered 12(b), Nasdaq","W","listed"),
                "CLASS_A": ("N",None,None,None,None,"unlisted Class A; no conversion/equivalence documented in reviewed filings","K","no documented equivalence")},
 "0001494259": {"CLASS_A": ("L","CARG",None,None,None,"Class A common registered 12(b), Nasdaq","W","listed"),
@@ -236,7 +264,7 @@ T = {
 "0001512673": {"CLASS_A": ("L","XYZ",None,None,None,"Class A common registered 12(b), NYSE","W","listed"),
                "CLASS_B": ("C","XYZ","CLASS_B->CLASS_A",1,"convertible into equivalent number of A; auto-converts on transfer and when B<5% of combined voting power","identical liquidation and dividend rights except voting","K","B->A documented")},
 "0001617640": {"CLASS_A": ("L","ZG",None,None,None,"Class A common registered 12(b), Nasdaq","W","listed"),
-               "CLASS_B": ("C","ZG","CLASS_B->CLASS_A",1,"convertible into one share of A at holder option; auto-converts on majority-vote of B holders","equal dividend and liquidation rights across classes","K","B->A documented"),
+               "CLASS_B": ("C","ZG","CLASS_B->CLASS_A",1,"convertible into one share of A at holder option; auto-converts on majority-vote of B holders","equal dividend and liquidation rights across classes","A","B->A documented; re-cited to FY2015 10-K accn 0001193125-16-461241 — shareholders'-equity note states verbatim 'each share of Class B common stock, at the option of the holder, may be converted into one share of Class A common stock, or automatically converted into Class A common stock upon the affirmative vote ... of a majority of the shares of the Class B common stock' (Challenger B-3 fix; prior 10-K accn 0001617640-26-000015 contained no class-conversion prose)"),
                "CLASS_C": ("L","Z",None,None,None,"Class C capital stock registered 12(b), Nasdaq","W","listed")},
 "0001585521": {"CLASS_A": ("L","ZM",None,None,None,"Class A common registered 12(b), Nasdaq","W","listed"),
                "CLASS_B": ("C","ZM","CLASS_B->CLASS_A",1,"auto-converts into one share of A on transfer (except permitted), holder death/incapacity, or board-specified date","same dividend and liquidation rights","K","B->A documented")},
@@ -247,9 +275,209 @@ del T["0001883685_"]; del T["0001468174x"]
 # fmt: on
 
 
+DOCS = r"C:\Users\user\AppData\Local\Temp\p39\docs"
+PACKETS = r"data\output\p39_review_packets.json"
+
+# Alt-document citations (re-cited filings outside the winning/10-K
+# pair). Zillow: Challenger B-3 — the cited 10-K/10-Q contain no
+# class-conversion prose; the FY2015 10-K does (verified verbatim).
+ALT_DOCS = {
+    "0001617640": {
+        "accn": "0001193125-16-461241", "form": "10-K",
+        "filed": "2016-02-12", "doc": "d78539d10k.htm",
+        "fetched_sha":
+            "4050c87c27daaf82aaedaa0696d2c73c1b98f4d05d0cc938d191acd6d6a7e092",
+        "bytes": 1351204,
+        "accepted": "2016-02-12T14:01:57.000Z",
+    }
+}
+
+
 def _ts(s):
     import pandas as pd
     return pd.Timestamp(s)
+
+
+def _cache_file(accn: str, doc: str) -> str:
+    return os.path.join(DOCS, f"{accn.replace('-', '')}_{doc}")
+
+
+def _plain(raw: bytes) -> str:
+    t = raw.decode("utf-8", errors="replace")
+    t = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", t)
+    t = re.sub(r"<[^>]+>", " ", t)
+    t = html.unescape(t).replace("\xa0", " ")
+    return re.sub(r"\s+", " ", t)
+
+
+_CLASS_RE = re.compile(r"^CLASS_([A-Z])(\d*)$")
+
+
+def _class_pat(label: str):
+    m = _CLASS_RE.match(label)
+    if m:
+        letter, num = m.group(1), m.group(2)
+        if num:
+            return re.compile(
+                rf"(?:class|series)\s+{letter}\s*[-–]?\s*{num}\b"
+                rf"|(?:class|series)\s+{letter}\b", re.I)
+        return re.compile(rf"(?:class|series)\s+{letter}\b", re.I)
+    if label == "COMMON":
+        # bare "common stock/shares" (not "Class X common stock"),
+        # plus nonvoting-class phrasing (e.g. TPG nonvoting Class A)
+        return re.compile(
+            r"(?:(?<!class\s)(?<!class\s\w\s)common\s+(?:stock|shares))"
+            r"|nonvoting", re.I)
+    if label == "ORDINARY":
+        return re.compile(r"ordinary shares?", re.I)
+    if label.startswith("COMBINED:"):
+        return re.compile(r"(?:class|series)\s+b\b", re.I)
+    return None
+
+
+_TRIG = re.compile(
+    r"(?i)\bconvert\w*\b|\bexchangeable\b|\bexchange[sd]?\s+(?:for|into)\b"
+    r"|\bredeemable\b|\bredeem(?:ed|s|ing)?\s+(?:for|into)\b")
+_NEG = re.compile(
+    r"(?i)senior notes?|convertible (?:senior )?notes?|indenture"
+    r"|equity awards?|restricted (?:stock|share) units?|\brsus?\b"
+    r"|share units|stock options?|treasury stock method"
+    r"|as[- ]?if converted|if-converted|merger consideration"
+    r"|purchase price|warrants?|derivatives?|incentive plans?"
+    r"|compensation plans?|notes? due|equity method")
+_RATIO = re.compile(
+    r"(?i)one[- ]?for[- ]?one|share[- ]?for[- ]?share|equal number"
+    r"|into one share|at the rate|2,?400|per share|one-to-one")
+_OPT = re.compile(
+    r"(?i)option of the|holder'?s option|at any time"
+    r"|automatically convert|upon (?:its |a )?transfer|written consent"
+    r"|right to (?:convert|exchange)")
+_PAIR = re.compile(
+    r"(?i)corresponding|paired|together with|along with"
+    r"|a corresponding number|one-for-one|equal number")
+
+
+def _sentence_span(t: str, pos: int, lim: int = 420):
+    """Expand ``pos`` to the enclosing sentence (. ! ? or newline-ish
+    boundaries), capped at ±lim chars."""
+    lo = max(0, pos - lim)
+    hi = min(len(t), pos + lim)
+    i = t.rfind(". ", lo, pos)
+    if i > 0:
+        lo = i + 2
+    j = t.find(". ", pos, hi)
+    if j > 0:
+        hi = j + 1
+    return t[lo:hi]
+
+
+def _text_passage(raw: bytes, label: str, direction: str | None):
+    """Locate the class-conversion/exchange clause in the document
+    text; return a verbatim excerpt or None. Positive evidence is
+    scored on the trigger sentence + ±250-char context (sentence
+    co-occurrence of source class, target class and ratio terms
+    dominates); debt/compensation-plan terms only penalize when they
+    appear inside the trigger's own sentence."""
+    cp = _class_pat(label)
+    if cp is None:
+        return None
+    t = _plain(raw)
+    tgt_pat = None
+    if direction and "->" in direction:
+        tgt_pat = _class_pat(direction.split("->", 1)[1])
+    best_key, best_m = (-99, 10 ** 9), None
+    for m in _TRIG.finditer(t):
+        w_s = max(0, m.start() - 250)
+        w = t[w_s: m.end() + 250]
+        sent = _sentence_span(t, m.start())
+        s = 0
+        if cp.search(w):
+            s += 2
+        if cp.search(sent):
+            s += 2
+        if tgt_pat is not None:
+            if tgt_pat.search(w):
+                s += 1
+            if tgt_pat.search(sent):
+                s += 1
+        if _RATIO.search(w):
+            s += 1
+        if _RATIO.search(sent):
+            s += 1
+        if _OPT.search(sent):
+            s += 1
+        if (cp.search(sent) and tgt_pat is not None
+                and tgt_pat.search(sent)
+                and (_RATIO.search(sent) or _OPT.search(sent))):
+            s += 2
+        if _PAIR.search(sent):
+            s += 2
+        neg = len(_NEG.findall(sent))
+        s -= 4 * min(neg, 3)
+        dist = min((abs(cm.start() - (m.start() - w_s))
+                    for cm in cp.finditer(w)), default=10 ** 9)
+        if (s, -dist) > best_key:
+            best_key, best_m = (s, -dist), m
+    if best_m is None or best_key[0] < 6:
+        return None
+    seg = t[max(0, best_m.start() - 340): best_m.end() + 340].strip()
+    if best_m.start() - 340 > 0:
+        i = seg.find(" ")
+        seg = ("... " + (seg[i + 1:] if i > 0 else seg))
+    if best_m.end() + 340 < len(t):
+        i = seg.rfind(" ")
+        seg = (seg[:i] if i > 0 else seg) + " ..."
+    return seg[:760]
+
+
+def _cover_passage(raw: bytes, target: str | None):
+    """Fallback: locate the Section-12(b) cover table in the document
+    text and return the portion naming the target ticker."""
+    if not target or not raw:
+        return None
+    t = _plain(raw)
+    anchor = re.search(
+        r"(?i)title of each (?:class|security)|trading symbol\(s\)"
+        r"|securities registered pursuant to section 12\(b\)", t)
+    sym = re.escape(target).replace(r"\-", r"[.\- ]")
+    seg = t[anchor.start(): anchor.start() + 4000] if anchor else t
+    m = re.search(sym, seg, re.I)
+    if m is None:
+        return None
+    lo = max(anchor.start() if anchor else 0,
+             (anchor.start() if anchor else 0) + m.start() - 380)
+    hi = min(len(t), (anchor.start() if anchor else 0) + m.start() + 380)
+    out = t[lo:hi].strip()
+    return ("... " + out + " ...")[:700]
+
+
+def _listing_passage(rec, accn, label, target, single_class):
+    """Compose the Section-12(b) cover-page evidence (verbatim dei
+    facts) for a LISTED_TICKER binding."""
+    ents = (rec.get("listing") or {}).get(accn) or []
+    want = ("Security12bTitle", "TradingSymbol", "SecurityExchangeName")
+    dim_got: dict = {}
+    und_sym = None
+    for e in ents:
+        if e["concept"] == "TradingSymbol" and not e["dims"]:
+            txt = e["text"].strip().upper().replace(".", "-")
+            if target and txt == target.upper().replace(".", "-"):
+                und_sym = e["text"]
+    accept_undim = bool(und_sym) or single_class
+    und_got: dict = {}
+    for e in ents:
+        if e["concept"] not in want:
+            continue
+        cids = [d.get("class_id") for d in e["dims"]]
+        if label in cids:
+            dim_got.setdefault(e["concept"], e["text"])
+        elif not cids and accept_undim:
+            und_got.setdefault(e["concept"], e["text"])
+    got = dim_got or und_got
+    if got.get("TradingSymbol") or got.get("Security12bTitle"):
+        return " ; ".join(
+            f"{k}: \"{got[k]}\"" for k in want if got.get(k))
+    return None
 
 
 def main() -> int:
@@ -261,6 +489,7 @@ def main() -> int:
     ap.add_argument("--classes", default=CLSS)
     ap.add_argument("--json-out", default=OUT_J)
     ap.add_argument("--md-out", default=OUT_M)
+    ap.add_argument("--packets-out", default=PACKETS)
     ap.add_argument("--emit-only", action="store_true",
                     help="only regenerate artifacts, no DB writes")
     args = ap.parse_args()
@@ -272,31 +501,50 @@ def main() -> int:
     mi = {i["ticker"]: i for i in man["inputs"]}
     frozen = sorted(t for t in cls if t not in RECOVERED)
     assert len(frozen) == 91, f"expected 91, got {len(frozen)}"
+    run_stamp = datetime.now(timezone.utc).strftime(
+        "%Y-%m-%dT%H:%M:%SZ")
 
     def doc_meta(cik, which):
-        """(accn, sha256, section, effective_from, accepted_at)."""
+        """(accn, sha256, effective_from, accepted_at, doc, form)."""
         rec = ev[cik]
         if which == "W":
             m = mi[rec["tickers"][0]]
-            accn = m["accession_number"]
-            sha = rec["winning"]["fetched_sha"]
-            eff = str(m["filing_date"]) + "T00:00:00Z"
-            accd = m["acceptance_datetime"]
-        else:
+            return (m["accession_number"], rec["winning"]["fetched_sha"],
+                    str(m["filing_date"]) + "T00:00:00Z",
+                    m["acceptance_datetime"], rec["winning"]["doc"],
+                    rec["winning"]["form"])
+        if which == "K":
             d = rec["k10"]
+            if isinstance(d, dict):
+                accd = (acc.get(cik) or {}).get(
+                    d["accn"], {}).get("accepted")
+                if not accd:
+                    accd = str(d["filed"]) + "T23:59:59Z"
+                return (d["accn"], d["fetched_sha"],
+                        str(d["filed"]) + "T00:00:00Z", accd,
+                        d["doc"], d["form"])
+            # k10 == 'same-as-winning': the latest pre-cutoff 10-K IS
+            # the winning doc (Challenger A-1 fix — previously emitted
+            # a zero-row "evidence doc unavailable" pending verdict).
+            m = mi[rec["tickers"][0]]
+            return (m["accession_number"], rec["winning"]["fetched_sha"],
+                    str(m["filing_date"]) + "T00:00:00Z",
+                    m["acceptance_datetime"], rec["winning"]["doc"],
+                    rec["winning"]["form"])
+        if which == "A":
+            d = ALT_DOCS.get(cik) or rec.get("alt")
             if not isinstance(d, dict):
                 return None
-            accn = d["accn"]
-            sha = d["fetched_sha"]
-            eff = str(d["filed"]) + "T00:00:00Z"
-            accd = (acc.get(cik) or {}).get(accn, {}).get("accepted")
-            if not accd:
-                accd = str(d["filed"]) + "T23:59:59Z"
-        return accn, sha, eff, accd
+            return (d["accn"], d["fetched_sha"],
+                    str(d["filed"]) + "T00:00:00Z", d["accepted"],
+                    d["doc"], d["form"])
+        return None
 
     bindings_d: dict = {}
     reviews_d: dict = {}
     verdicts = []
+    packets = []
+    no_passage = []
     for tick in frozen:
         cik = cls[tick]["cik"]
         cdec = T.get(cik, {})
@@ -307,7 +555,7 @@ def main() -> int:
             if row is None:
                 tv.append({"label": lab, "binding_type": "UNLISTED_NONBINDING",
                            "target": None, "citation": None,
-                           "review_state": "PENDING",
+                           "review_state": "UNRESOLVED_EVIDENCE",
                            "note": "no adjudication — fail closed"})
                 full = False
                 continue
@@ -316,18 +564,17 @@ def main() -> int:
             if meta is None:
                 tv.append({"label": lab, "binding_type": "UNLISTED_NONBINDING",
                            "target": None, "citation": None,
-                           "review_state": "PENDING",
+                           "review_state": "UNRESOLVED_EVIDENCE",
                            "note": "evidence doc unavailable"})
                 full = False
                 continue
-            accn, sha, eff, accd = meta
+            accn, sha, eff, accd, docname, form = meta
             bid = f"P39S1-{cik}-{lab}"
             sec = COVER if kind == "L" else EQNOTE
             btype = {"L": "LISTED_TICKER", "C": "CONVERTIBLE_EQUIVALENT",
                      "E": "UNLISTED_EQUIVALENT", "N": "UNLISTED_NONBINDING",
                      "U": "UNLISTED_NONBINDING"}[kind]
             cite = {"accn": accn, "section": sec, "sha256": sha}
-            pending = (kind == "U")
             bindings_d.setdefault(bid, {
                 "binding_id": bid, "cik": cik, "class_label": lab,
                 "binding_type": btype, "target_ticker": target,
@@ -341,23 +588,81 @@ def main() -> int:
                 "evidence_accepted_at": _ts(accd),
                 "source": SRC,
             })
-            if not pending:
+            passage = None
+            if btype in AUTHORIZING:
+                # extract the actual supporting text from the cached
+                # EDGAR doc for the certifier's packet (R-P39-1)
+                cp = _cache_file(accn, docname)
+                raw = (open(cp, "rb").read()
+                       if os.path.exists(cp) else b"")
+                if kind == "L":
+                    passage = _listing_passage(
+                        ev[cik], accn, lab, target,
+                        len(cls[tick]["elig"]) == 1)
+                    if passage is None:
+                        passage = _cover_passage(raw, target)
+                if passage is None and raw:
+                    passage = _text_passage(raw, lab, direc)
+                if passage is None:
+                    no_passage.append(bid)
+                if bid not in {p["binding_id"] for p in packets}:
+                    packets.append({
+                        "binding_id": bid, "cik": cik,
+                        "ticker": tick,
+                        "tickers": list(ev[cik]["tickers"]),
+                        "class_label": lab, "binding_type": btype,
+                        "target_ticker": target,
+                        "conversion": {
+                            "direction": direc, "ratio": ratio,
+                            "restrictions": restr},
+                        "economic_rights": rights,
+                        "evidence": {
+                            "accn": accn, "section": sec,
+                            "sha256": sha, "accepted_at": accd,
+                            "form": form, "doc": docname},
+                        "effective_from": eff,
+                        "quoted_passage": passage,
+                        "research_note": note,
+                        "certification_state": "PENDING_CERTIFICATION",
+                    })
+            elif kind == "N":
+                # informational review ONLY (documented call, R-P39-1
+                # scope): non-authorizing type — cannot enable a
+                # valuation leg; review_at = true write time so the row
+                # is unapproved at the frozen-baseline cutoff.
                 reviews_d.setdefault(f"P39R1-{bid}", {
                     "review_id": f"P39R1-{bid}",
                     "subject_type": "BINDING", "binding_id": bid,
                     "reviewer": REV,
                     "evidence_inspected": json.dumps(
                         {"accn": accn, "section": sec, "sha256": sha,
-                         "note": note}, sort_keys=True),
+                         "note": note, "informational": True},
+                        sort_keys=True),
                     "decision": "APPROVED",
-                    "rationale": note,
-                    "review_at": _ts(accd),
+                    "rationale":
+                        "INFORMATIONAL research adjudication — "
+                        "UNLISTED_NONBINDING is a non-authorizing "
+                        "binding type; this approval can only record "
+                        "the documented exclusion (fail-closed "
+                        "direction, never enables a valuation leg). "
+                        "review_at = true write time (post-cutoff): "
+                        "invisible at the 2026-10-30T20:00Z frozen "
+                        "baseline pending independent certification. "
+                        + note,
+                    "review_at": _ts(run_stamp),
                 })
-            tv.append({"label": lab, "binding_type": btype, "target": target,
-                       "citation": cite,
-                       "review_state": "PENDING" if pending else "APPROVED",
-                       "note": note})
-            if btype == "UNLISTED_NONBINDING" or pending:
+            state = {"L": "PENDING_CERTIFICATION",
+                     "C": "PENDING_CERTIFICATION",
+                     "E": "PENDING_CERTIFICATION",
+                     "N": "NONBINDING_INFO_ADJUDICATED",
+                     "U": "UNRESOLVED_EVIDENCE"}[kind]
+            crow = {"label": lab, "binding_type": btype, "target": target,
+                    "citation": cite, "review_state": state,
+                    "note": note}
+            if passage:
+                crow["quoted_passage"] = passage
+            tv.append(crow)
+            if btype == "UNLISTED_NONBINDING" or kind == "U":
                 full = False
         verdicts.append({"ticker": tick, "cik": cik, "classes": tv,
                          "verdict": "BINDING_COMPLETE" if full
@@ -365,6 +670,7 @@ def main() -> int:
 
     bindings = list(bindings_d.values())
     reviews = list(reviews_d.values())
+    packets.sort(key=lambda p: p["binding_id"])
     written = {"bindings": 0, "reviews": 0, "skipped_b": 0, "skipped_r": 0}
     if not args.emit_only:
         con = duckdb.connect(args.db)
@@ -382,9 +688,23 @@ def main() -> int:
         written["reviews"] = n_r
         con.close()
 
+    n_auth = sum(1 for b in bindings
+                 if b["binding_type"] in AUTHORIZING)
+    assert len(packets) == n_auth, (
+        f"packet coverage {len(packets)} != authorizing {n_auth}")
     summary = {"tickers": len(verdicts),
                "bindings_rows": len(bindings),
+               "authorizing_bindings": n_auth,
+               "review_packets": len(packets),
+               "packets_missing_passage": sorted(no_passage),
                "reviews_rows": len(reviews),
+               "reviews_policy":
+                   "R-P39-1: ZERO APPROVED reviews for "
+                   "valuation-authorizing bindings (pending "
+                   "P39-T2-CERT). Informational APPROVED reviews "
+                   "retained for UNLISTED_NONBINDING rows only "
+                   "(non-authorizing; review_at=true write time, "
+                   "post-cutoff). UNRESOLVED rows carry no review.",
                "inserted": written,
                "counts": {}}
     for v in verdicts:
@@ -396,15 +716,59 @@ def main() -> int:
     Path(args.json_out).parent.mkdir(parents=True, exist_ok=True)
     json.dump(out, open(args.json_out, "w"), indent=1)
 
-    lines = ["# P3.9 seed verdicts — frozen 91-ticker population (P39-T2)",
-             "",
-             f"Tickers: {summary['tickers']}  ·  binding rows: "
-             f"{summary['bindings_rows']}  ·  review rows: "
-             f"{summary['reviews_rows']}  ·  inserted this run: "
-             f"{written['bindings']} bindings / {written['reviews']} reviews",
-             f"Counts: {summary['counts']}", "",
-             "| ticker | cik | class | binding_type | target | review | note |",
-             "|---|---|---|---|---|---|---|"]
+    Path(args.packets_out).parent.mkdir(parents=True, exist_ok=True)
+    json.dump({"artifact": "p39_review_packets",
+               "policy": summary["reviews_policy"],
+               "convention": {
+                   "certifier": "P39-T2-CERT independent reviewer",
+                   "review_at": "2026-10-30T20:00Z cutoff instant "
+                                "(R-P39-2 retroactive certification; "
+                                "rationale must document it)",
+                   "created_at": "true write time"},
+               "packets": packets},
+              open(args.packets_out, "w"), indent=1)
+
+    lines = [
+        "# P3.9 seed verdicts — frozen 91-ticker population (P39-T2 + F1)",
+        "",
+        "P39-T2-F1 rework per orchestrator rulings R-P39-1/2/3:",
+        "- **No self-approval (R-P39-1):** ZERO `binding_reviews` rows "
+        "are written for valuation-authorizing bindings "
+        "(LISTED_TICKER / CONVERTIBLE_EQUIVALENT / "
+        "UNLISTED_EQUIVALENT). All authorizing rows are PENDING "
+        "certification; per-binding review packets are emitted to "
+        "`data/output/p39_review_packets.json` (evidence + quoted "
+        "passage) for the independent certifier (P39-T2-CERT), which "
+        "writes APPROVED reviews at review_at = 2026-10-30T20:00Z "
+        "(R-P39-2 retroactive-certification convention).",
+        "- **NONBINDING rows** keep an informational APPROVED review "
+        "(reviewer 'executor-B research', review_at = true write "
+        "time — post-cutoff, hence invisible at the frozen baseline). "
+        "The type is non-authorizing so the review can never enable a "
+        "valuation leg; it only records the research adjudication "
+        "(documented call under the ruling's 'informational or none' "
+        "latitude). UNRESOLVED classes carry no review.",
+        "- **Zillow CLASS_B re-cited (R-P39-3):** accn "
+        "0001193125-16-461241 (FY2015 10-K) — shareholders'-equity "
+        "note contains the B→A conversion clause verbatim; the prior "
+        "10-K citation (0001617640-26-000015) contained no "
+        "class-conversion prose.",
+        "- **Advisory fixes:** BRK CLASS_B target corrected to "
+        "`BRK-B` (market_prices feed convention; cover TradingSymbol "
+        "is 'BRK.B'); EL/FLWS/MSGE/TEAM/UNF CLASS_B now get explicit "
+        "binding rows — their latest 10-K IS the winning doc "
+        "(k10='same-as-winning' fallback, previously emitted as "
+        "zero-row pending verdicts).",
+        "",
+        f"Tickers: {summary['tickers']}  ·  binding rows: "
+        f"{summary['bindings_rows']}  ·  authorizing: "
+        f"{summary['authorizing_bindings']}  ·  review packets: "
+        f"{summary['review_packets']}  ·  informational reviews: "
+        f"{summary['reviews_rows']}  ·  inserted this run: "
+        f"{written['bindings']} bindings / {written['reviews']} reviews",
+        f"Counts: {summary['counts']}", "",
+        "| ticker | cik | class | binding_type | target | review_state | note |",
+        "|---|---|---|---|---|---|---|"]
     for v in verdicts:
         for c in v["classes"]:
             lines.append(
