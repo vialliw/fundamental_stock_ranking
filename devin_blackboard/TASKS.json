@@ -1,558 +1,558 @@
 [
- {
-  "id": "PERF-T1",
-  "title": "Metrics engine: cik-partitioned facts + shared frame in daily",
-  "role": "executor",
-  "status": "done",
-  "depends_on": [],
-  "input_files": [
-   "src/stock_fundamental/fundamentals/metrics.py",
-   "src/stock_fundamental/cli.py"
-  ],
-  "output_files": [
-   "src/stock_fundamental/fundamentals/metrics.py",
-   "src/stock_fundamental/cli.py"
-  ],
-  "acceptance_criteria": "facts partitioned by cik once; per-company scans use slices; daily computes metrics once and rank reuses frame; semantics unchanged (tests pass)",
-  "assigned_to": "A (orchestrator-implemented, disclosed override)"
- },
- {
-  "id": "PERF-T2",
-  "title": "Prices: delta fetch bounded by stored coverage (14d overlap)",
-  "role": "executor",
-  "status": "done",
-  "depends_on": [],
-  "input_files": [
-   "src/stock_fundamental/marketdata/runner.py"
-  ],
-  "output_files": [
-   "src/stock_fundamental/marketdata/runner.py"
-  ],
-  "acceptance_criteria": "per-ticker start = max(global_start, last_stored_date - 14d); full window when no stored rows; action stream + invalidation path untouched; tests pass",
-  "assigned_to": "A (orchestrator-implemented, disclosed override)"
- },
- {
-  "id": "PERF-T3",
-  "title": "Challenger review of PERF-T1 + PERF-T2 diffs",
-  "role": "challenger",
-  "status": "done",
-  "depends_on": [
-   "PERF-T1",
-   "PERF-T2"
-  ],
-  "input_files": [
-   "src/stock_fundamental/fundamentals/metrics.py",
-   "src/stock_fundamental/marketdata/runner.py",
-   "src/stock_fundamental/cli.py"
-  ],
-  "output_files": [
-   "devin_blackboard/EVENTS.log",
-   "devin_blackboard/STATE.md"
-  ],
-  "acceptance_criteria": "adversarial review of both diffs: correctness, semantic drift, edge cases (empty facts, cik missing, backdated --date, no stored prices, eff_start>fetch_end), test fidelity. Verdict APPROVED or NEEDS-WORK with file:line evidence.",
-  "assigned_to": "C"
- },
- {
-  "id": "PERF-T4",
-  "title": "Fix: daily --date metrics persisted under wrong label (C blocking finding)",
-  "role": "executor",
-  "status": "done",
-  "depends_on": [
-   "PERF-T3"
-  ],
-  "input_files": [
-   "src/stock_fundamental/cli.py"
-  ],
-  "output_files": [
-   "src/stock_fundamental/cli.py"
-  ],
-  "acceptance_criteria": "engine.store(m, ad) \u2014 metrics tagged with snapshot date not today",
-  "assigned_to": "A (orchestrator-implemented, disclosed override)"
- },
- {
-  "id": "PERF-T5",
-  "title": "Delta-vs-full-refresh parity harness for prices (ChatGPT high-priority followup)",
-  "role": "executor",
-  "status": "done",
-  "depends_on": [
-   "PERF-T2"
-  ],
-  "input_files": [
-   "src/stock_fundamental/marketdata/runner.py",
-   "src/stock_fundamental/marketdata/store.py",
-   "src/stock_fundamental/storage/duckdb.py"
-  ],
-  "output_files": [
-   "scripts/prices_parity_probe.py",
-   "tests/unit/test_parity_probe.py"
-  ],
-  "acceptance_criteria": "Probe runs on a temp copy of the DB (never production), compares delta-fetch reconstruction vs full-window reconstruction for representative tickers (split event, dividend-heavy, recent listing, UNAVAILABLE corpus): identical canonical close/normalized_close/price_status/reconstruction_status/factor_set_hash per (ticker,price_date); reports divergence table; unit test uses fake provider, not network",
-  "assigned_to": "B"
- },
- {
-  "id": "PERF-T6",
-  "title": "Critic re-verify of PERF-T5 parity harness (independent re-verification)",
-  "role": "critic",
-  "status": "done",
-  "depends_on": [
-   "PERF-T5"
-  ],
-  "input_files": [
-   "scripts/prices_parity_probe.py",
-   "tests/unit/test_parity_probe.py",
-   "src/stock_fundamental/marketdata/runner.py",
-   "src/stock_fundamental/marketdata/store.py"
-  ],
-  "output_files": [
-   "devin_blackboard/EVENTS.log",
-   "devin_blackboard/STATE.md"
-  ],
-  "acceptance_criteria": "Independent re-verification \u2014 do not trust B/C self-reports: re-run tests/unit/test_parity_probe.py; verify StoredReplayProvider fidelity (honors [start,end), replays stored V/provider_version vs hash inputs); confirm wiped-coverage full rebuild is genuine (price_coverage reads market_prices); confirm read-only source + WAL-copy safety; assess C advisories F1-F5 incl. 2446ba0 bundled-scope finding and V/version hash-divergence bucketing on real DB. Verdict PASS or FAIL with file:line evidence.",
-  "assigned_to": "D"
- },
- {
-  "id": "PERF-T7",
-  "title": "Parallel fetch pool (G): thread-safe rate limiter, parallel fetch_history only, serialized persist in ticker order",
-  "role": "executor",
-  "status": "done",
-  "depends_on": [
-   "PERF-T2"
-  ],
-  "input_files": [
-   "src/stock_fundamental/marketdata/runner.py",
-   "src/stock_fundamental/sec/client.py"
-  ],
-  "output_files": [
-   "src/stock_fundamental/marketdata/runner.py",
-   "src/stock_fundamental/sec/client.py",
-   "tests/unit/test_marketdata.py"
-  ],
-  "acceptance_criteria": "Lock on RateLimiter.acquire; network fetch parallelized; reconstruct/persist serialized in deterministic ticker order; outage counters + systemic-abort semantics preserved; sequential-vs-parallel parity verified via parity probe/tests",
-  "assigned_to": "B"
- },
- {
-  "id": "PERF-T8",
-  "title": "Batch price_row_asof (D): single QUALIFY query replaces ~1133 per-ticker lookups in valuation merge",
-  "role": "executor",
-  "status": "done",
-  "depends_on": [],
-  "input_files": [
-   "src/stock_fundamental/valuation/engine.py",
-   "src/stock_fundamental/marketdata/store.py"
-  ],
-  "output_files": [
-   "src/stock_fundamental/valuation/engine.py",
-   "src/stock_fundamental/marketdata/store.py"
-  ],
-  "acceptance_criteria": "one set-based QUALIFY row_number() query returns latest price row per ticker as-of date; valuation output identical (row-level diff on ranking_results price columns)",
-  "assigned_to": "B"
- },
- {
-  "id": "PERF-T9",
-  "title": "Critic re-verify of PERF-T8 batch price_rows_asof (independent re-verification)",
-  "role": "critic",
-  "status": "done",
-  "depends_on": [
-   "PERF-T8"
-  ],
-  "input_files": [
-   "src/stock_fundamental/marketdata/store.py",
-   "src/stock_fundamental/valuation/engine.py",
-   "tests/unit/test_price_rows_asof.py",
-   "src/stock_fundamental/storage/duckdb.py"
-  ],
-  "output_files": [
-   "devin_blackboard/EVENTS.log",
-   "devin_blackboard/STATE.md"
-  ],
-  "acceptance_criteria": "Independent re-verification \u2014 do not trust B/C self-reports: re-run tests/unit/test_price_rows_asof.py + tests/unit -k 'valuation or marketdata'; verify QUALIFY row selection == price_row_asof semantics incl. the PK tie-break claim (ticker,price_date,source \u2014 duckdb.py:293), source default resolution, NULL-close/UNAVAILABLE rows, missing tickers; verify hasattr fallback dispatch (FakePriceStore test seam stays per-ticker) and prefetch-set completeness (companies \u222a issuer member tickers vs every _price_row call site, engine.py:480/826); assess C advisories A1-A3 (undeclared test file in output_files, ~1133-param IN-list untested at scale, duck-typed hasattr). Verdict PASS or FAIL with file:line evidence.",
-  "assigned_to": "D"
- },
- {
-  "id": "PERF-T10",
-  "title": "Critic re-verify of PERF-T7 parallel fetch pool (independent re-verification)",
-  "role": "critic",
-  "status": "done",
-  "depends_on": [
-   "PERF-T7"
-  ],
-  "input_files": [
-   "src/stock_fundamental/marketdata/runner.py",
-   "src/stock_fundamental/sec/client.py",
-   "tests/unit/test_marketdata.py",
-   "src/stock_fundamental/marketdata/yfinance_provider.py"
-  ],
-  "output_files": [
-   "devin_blackboard/EVENTS.log",
-   "devin_blackboard/STATE.md"
-  ],
-  "acceptance_criteria": "Independent re-verification \u2014 do not trust B/C self-reports: re-run tests/unit/test_marketdata.py; verify RateLimiter lock bounds rate globally under N workers; verify serial-vs-parallel persisted-state parity (all market tables); verify exception/abort parity (consecutive_systemic, ProviderOutageError, rate abort); assess C findings F1 (except BaseException swallows KeyboardInterrupt during collect at runner.py:199-203) + F2 (dead getattr fetch_workers config shim, runner.py:183) + F4/F5/F6 advisories. Verdict PASS or FAIL with file:line evidence.",
-  "assigned_to": "D"
- },
- {
-  "id": "PERF-T11",
-  "title": "T7 advisories: KeyboardInterrupt-safe collect phase + real fetch_workers config knob",
-  "role": "executor",
-  "status": "done",
-  "depends_on": [
-   "PERF-T7"
-  ],
-  "input_files": [
-   "src/stock_fundamental/marketdata/runner.py",
-   "src/stock_fundamental/config/models.py",
-   "config/config.yaml"
-  ],
-  "output_files": [
-   "src/stock_fundamental/marketdata/runner.py",
-   "src/stock_fundamental/config/models.py",
-   "config/config.yaml"
-  ],
-  "acceptance_criteria": "collect-phase catches Exception not BaseException (KI/SE propagate immediately); fetch_workers config field wired end-to-end (models+config+runner getattr)",
-  "assigned_to": "B"
- },
- {
-  "id": "P38-T1",
-  "title": "P3.8 R0 full-universe root-cause ledger (spec AC1 gate)",
-  "role": "executor",
-  "status": "done",
-  "depends_on": [],
-  "input_files": [
-   "docs/tasks/P3.8_valuation_coverage_remediation.md",
-   "data/fundamentals.duckdb"
-  ],
-  "output_files": [
-   "docs/tasks/P3.8_r0_ledger.md"
-  ],
-  "acceptance_criteria": "docs/tasks/P3.8_r0_ledger.md exists; all 1,125 rows of the frozen 2026-10-30 P2.0 snapshot classified by mutually exclusive primary cause + secondary causes + PIT status + per-bucket projected scored recovery with assumptions; bucket counts sum to 1125; every bucket has >=3 named examples + the spec section clause it implicates; all 48 empty-reasons rows individually explained; verbatim EV formula verified against arch spec 4.1 and recorded",
-  "assigned_to": "B"
- },
- {
-  "id": "P38-T2",
-  "title": "Critic re-verify of P38-T1 R0 ledger counts (independent re-verification)",
-  "role": "critic",
-  "status": "done",
-  "depends_on": [
-   "P38-T1"
-  ],
-  "input_files": [
-   "docs/tasks/P3.8_r0_ledger.md",
-   "docs/tasks/P3.8_valuation_coverage_remediation.md",
-   "data/fundamentals.duckdb"
-  ],
-  "output_files": [
-   "devin_blackboard/EVENTS.log",
-   "devin_blackboard/STATE.md"
-  ],
-  "acceptance_criteria": "Independent re-verification \u2014 do not trust B/C self-reports: re-derive bucket distribution + per-row primary causes from ranking_results (2026-10-30, P2.0) and diff vs Appendix A; re-probe the 97-ticker ECS/CSSO absence at cik level incl. alternate share-concept sweep; re-verify the 48 empty-reasons mechanism, FOX/FOXA $119.44, (c) events, (g) 186/10/3 split, EV formula verbatim (P3_ARCHITECTURE_SPEC.md:798 vs engine.py:1069), 307/743 staleness named examples; adjudicate C advisories C-A1 (ISRG mis-cited as no-newer-raw example \u2014 raw mapped capex through 2026-06-30), C-A2 (all-six-percentiles-NULL false on 7/48), C-A3 (7/97 have zero dei rows), C-A4 (19 metric names; MISSING/STALE shorthand). Verdict PASS or FAIL with file:line/query evidence.",
-  "assigned_to": "D"
- },
- {
-  "id": "P38-I1",
-  "title": "P3.8 proof-of-mechanism: filing-level SEC extraction of shares concepts for the 97-ticker gap",
-  "role": "executor",
-  "status": "done",
-  "depends_on": [
-   "P38-T2"
-  ],
-  "input_files": [
-   "docs/tasks/P3.8_valuation_coverage_remediation.md",
-   "docs/tasks/P3.8_r0_ledger.md",
-   "data/fundamentals.duckdb"
-  ],
-  "output_files": [
-   "docs/tasks/P3.8_pom_report.md",
-   "data/output/p38_pom_evidence.json"
-  ],
-  "acceptance_criteria": "report demonstrates filing-level XBRL extraction (not companyfacts bulk) for >=5 representative tickers incl. >=1 multi-class issuer and >=1 ADR from the ledger's bucket-(a) list; per ticker: the shares fact (concept, value, unit, instant/period, member dimensions, accn, form, filed) with PIT eligibility vs analysis_date 2026-10-30 and class-binding determination (which security class it binds to, per O2 ruling); per-ticker verdict verified-recoverable or unresolved-stays-NULL; generalization assessment across the 97; evidence JSON contains the raw extracted rows",
-  "assigned_to": "B"
- },
- {
-  "id": "P38-I2",
-  "title": "P3.8 implementation: upstream SEC filing-level acquisition for bucket-(a) shares gap (97 tickers)",
-  "role": "executor",
-  "status": "done",
-  "depends_on": [
-   "P38-I1"
-  ],
-  "input_files": [
-   "docs/tasks/P3.8_valuation_coverage_remediation.md",
-   "docs/tasks/P3.8_pom_report.md",
-   "docs/tasks/P3.8_r0_ledger.md",
-   "data/fundamentals.duckdb"
-  ],
-  "output_files": [
-   "src/stock_fundamental/sec/filing_shares.py",
-   "src/stock_fundamental/sec/client.py",
-   "src/stock_fundamental/storage/duckdb.py",
-   "scripts/acquire_p38_shares.py",
-   "tests/unit/test_shares_acquisition.py",
-   "docs/tasks/P3.8_i2_acquisition_notes.md",
-   "data/output/p38_manifest_c.json",
-   "data/output/p38_shares_acquisition_report.json"
-  ],
-  "acceptance_criteria": "Implement per spec v8 AC2 + pom report sec.6 recommended path: submissions API -> latest 10-K/10-Q/20-F (8-K/S-1 fallback) -> iXBRL primary doc extraction of dei:ECS + us-gaap:CSSO instant-type xbrli:shares facts for all 97 ledger bucket-(a) tickers; explicitMember dims resolved; member->security-class map built per issuer (issuer_classes/issuer_class_fact_bindings populated); NON-COMMON members (Warrants/Preference/Founder etc.) excluded by member filter; extra dims (srt:ConsolidatedEntitiesAxis) handled by member-level filtering; per-fact accn/filed/instant provenance stored as raw_facts-compatible rows with R4 manifest entries; PIT eligibility filed<=D; class binding per O2 (no issuer-aggregate shortcuts); JD/YMM ADS conversion via live adr_ratio rows (r=2/r=20); per-ticker fallback ladder to stays-NULL with named clause. Gates: full test suite green; previously-valid market_caps preserved except verified corrections.",
-  "assigned_to": "B"
- },
- {
-  "id": "P38-I2-D",
-  "title": "Critic re-verify of P38-I2 upstream SEC shares acquisition incl. F1 repair (independent full gate)",
-  "role": "critic",
-  "status": "done",
-  "depends_on": [
-   "P38-I2"
-  ],
-  "input_files": [
-   "src/stock_fundamental/sec/filing_shares.py",
-   "scripts/acquire_p38_shares.py",
-   "src/stock_fundamental/storage/duckdb.py",
-   "src/stock_fundamental/sec/client.py",
-   "tests/unit/test_shares_acquisition.py",
-   "docs/tasks/P3.8_i2_acquisition_notes.md",
-   "data/fundamentals.duckdb",
-   "data/output/p38_manifest_c.json",
-   "data/output/p38_shares_acquisition_report.json"
-  ],
-  "output_files": [
-   "devin_blackboard/EVENTS.log",
-   "devin_blackboard/STATE.md"
-  ],
-  "acceptance_criteria": "Independent re-verification \u2014 do not trust B/C self-reports: re-run pytest tests/unit -q -k \"acquisition or shares or marketdata\"; re-probe data/fundamentals.duckdb read_only (sec_shares_facts 931/783 eligible, 0 fact_id dupes, append-only; runs 99 all ACQUIRED; filings 93/93/93/93 acceptance_datetime+primary_document+report_date populated incl. REGN 0000872589-26-000034 + DASH 0001792789-26-000070 accepted 2026-10-30); verify member->class decode + 8 exclusion cases + PIT gating on live rows; verify manifest-C 97 inputs + inputs_hash + unresolved=[]; verify --repair-filings semantics (submissions-only, INSERT OR REPLACE idempotent, no fact/run/manifest writes) and F1 root fix (filings_tried retains full parsed submissions dicts -> _filing_row -> insert_filings); adjudicate C advisories C-A1..C-A6 (run-count dedupe reconciliation now in notes, AGGREGATE-not-class-bound caveat, dead post ladder, entity_ok default, fact_id field scope, INSERT OR REPLACE mutation). Verdict PASS or FAIL with file:line/query evidence.",
-  "assigned_to": "D"
- },
- {
-  "id": "P38-I3",
-  "title": "P3.8 engine consumption: sec_shares_facts -> market_cap resolution + FOX-class NULL correction",
-  "role": "executor",
-  "status": "done",
-  "depends_on": [
-   "P38-I2"
-  ],
-  "input_files": [
-   "src/stock_fundamental/valuation/engine.py",
-   "src/stock_fundamental/sec/filing_shares.py",
-   "src/stock_fundamental/storage/duckdb.py"
-  ],
-  "output_files": [
-   "src/stock_fundamental/valuation/engine.py",
-   "src/stock_fundamental/sec/filing_shares.py",
-   "tests/unit/test_shares_acquisition.py"
-  ],
-  "acceptance_criteria": "eligible sec_shares_facts feed market_cap per spec v8 R1: per-class share count resolved per ticker (class-matched or proven issuer-aggregated per O2); multi-class aggregation prices all component classes on same price_asof session; ADR ratio from adr_ratio_history (JD r=2, YMM r=20); non-common/conversion/AGGREGATE-dimensionless never used; FOX/FOXA-class invalid bound-shares -> NULL with exception records (Q4); previously-valid market_caps preserved except verified corrections; PIT gating honored incl. filings.acceptance_datetime TIMESTAMP branch; unit tests cover multi-class, ADR, exclusion classes, and the FOX wrong-value correction",
-  "assigned_to": "B"
- },
- {
-  "id": "P38-I3-D",
-  "title": "Critic re-verify of P38-I3 engine consumption of sec_shares_facts + FOX correction (independent full gate)",
-  "role": "critic",
-  "status": "done",
-  "depends_on": [
-   "P38-I3"
-  ],
-  "input_files": [
-   "src/stock_fundamental/valuation/engine.py",
-   "src/stock_fundamental/sec/filing_shares.py",
-   "src/stock_fundamental/valuation/governance.py",
-   "tests/unit/test_shares_acquisition.py",
-   "data/fundamentals.duckdb"
-  ],
-  "output_files": [
-   "devin_blackboard/EVENTS.log",
-   "devin_blackboard/STATE.md"
-  ],
-  "acceptance_criteria": "Independent re-verification \u2014 do not trust B/C self-reports: copy production DB to %TEMP%, probe read_only, re-run own compute_valuation at 2026-10-30 on the 97-ticker sec-facts universe + FOX/FOXA + AAPL/MSFT; re-derive per-leg member->governed-letter bindings for every computed cap (no unproven binding priced); verify FOX/FOXA NULL + exception-record semantics (bindings_by_hash check at engine.py:1214-1218, issuer_class_fact_bindings EMPTY); verify NWS/NWSA same-session two-leg sum, JD/YMM ADR ratio direction (ordinary-per-ADS, r=2/r=20) and underlying sums, MSTR/STRC sibling-CIK NULL, COMBINED-overlap NULL (V), unmapped multi NULL (META/DASH/ABNB/SHOP/BRK-B), HRL/MKC same-precedence conflict NULL, AZN unvalidated-roll NULL; verify PIT TIMESTAMP branch on REGN/DASH accns; verify AAPL/MSFT byte-identical + FOX/FOXA are the ONLY baseline multi-leg caps changed; adjudicate C advisories C-A1 (conflict-drop survivor-universe len check, latent fail-open engine.py:358-415), C-A2 (ADR aggregate-member double-count latent), C-A3 (syntactic letter binding residual \u2014 external-review economic-equivalence risk), C-A4..C-A7; re-run pytest tests/unit -q -k 'valuation or shares or marketdata' expecting 253; scope = declared outputs + blackboard only. Verdict PASS or FAIL with file:line/query evidence.",
-  "assigned_to": "D"
- },
- {
-  "id": "P38-I4",
-  "title": "P3.8 manifest-C rerun + deterministic B->C diff + Q4 exception records",
-  "role": "executor",
-  "status": "done",
-  "depends_on": [
-   "P38-I3"
-  ],
-  "input_files": [
-   "docs/tasks/P3.8_valuation_coverage_remediation.md",
-   "data/output/p38_manifest_c.json"
-  ],
-  "output_files": [
-   "docs/tasks/P3.8_bc_diff_report.md",
-   "data/output/p38_bc_diff.json",
-   "docs/tasks/P3.8_q4_exceptions.md"
-  ],
-  "acceptance_criteria": "rerun valuation at analysis_date 2026-10-30 under manifest-C inputs on a temp DB copy (never production); row-level B->C diff vs frozen baseline: net_delta = newly_scored - newly_unscored with both sets reconciled to ledger buckets + manifest changes + exception records; zero changed values outside enumerated recoveries + exception records; FOX/FOXA + the 6 zero-cap tickers (HOOD/PINS/DDOG/CHYM/CWH/HIMS, D ruling) corrected to NULL with explicit exception records incl before/after evidence; channel-scoped reason check (48+34 relative-channel rows keep empty absolute {}); report written to docs/tasks/P3.8_bc_diff_report.md",
-  "assigned_to": "B"
- },
- {
-  "id": "P38-I4-D",
-  "title": "Critic re-verify of P38-I4 manifest-C rerun + B->C diff + Q4 exception records (independent full gate)",
-  "role": "critic",
-  "status": "done",
-  "depends_on": [
-   "P38-I4"
-  ],
-  "input_files": [
-   "docs/tasks/P3.8_valuation_coverage_remediation.md",
-   "docs/tasks/P3.8_bc_diff_report.md",
-   "docs/tasks/P3.8_q4_exceptions.md",
-   "data/output/p38_bc_diff.json",
-   "data/output/p38_manifest_c.json",
-   "data/fundamentals.duckdb"
-  ],
-  "output_files": [
-   "devin_blackboard/EVENTS.log",
-   "devin_blackboard/STATE.md"
-  ],
-  "acceptance_criteria": "Independent re-verification \u2014 do not trust B/C self-reports: copy production DB to %TEMP%, probe read_only; own compute_valuation @2026-10-30 under manifest-C on the copy incl. the 6 enumerated zero-cap corrections; re-derive the B->C diff independently (net_delta = 1-6 = -5; 6 NULL->valued recoveries + 8 valued->NULL exceptions + 0 non-NULL->non-NULL cap changes; all 217 diff rows attributable = 6+8+3+91+109); verify DIS/LYV/SIRI Entertainment cascade (p_fcf/fcf_yield obs 5->3 from FOX/FOXA removal) and the orchestrator ruling implementation; verify all 8 Q4 exception records' before/after evidence incl. bound CSSO=0.0 pools; verify 48+34 channel check and AC6 reason completeness; verify 585->580 coverage math and RNGR/JD/YMM/STZ/NWS/NWSA block reasons; verify production ranking_results untouched (1125 rows, FOX cap 119.44); scope = declared outputs + blackboard only; adjudicate C advisories C-A1..C-A3 (SS4 '138 rows' vs actual 151 relative-diff rows; O&G '23-29 obs' vs actual 17-29; exception group_drivers self-vs-group semantics). Verdict PASS or FAIL with file:line/query evidence.",
-  "assigned_to": "D"
- },
- {
-  "id": "P39-T1",
-  "title": "P3.9 registry schema + append-only machinery + deterministic as-of resolver (R0/R4/R10 core)",
-  "role": "executor",
-  "status": "done",
-  "depends_on": [],
-  "input_files": [
-   "docs/tasks/P3.9_class_binding_registry.md",
-   "docs/tasks/P3.9_class_binding_registry_review3.md",
-   "src/stock_fundamental/storage/duckdb.py"
-  ],
-  "output_files": [
-   "src/stock_fundamental/storage/duckdb.py",
-   "src/stock_fundamental/valuation/bindings.py",
-   "tests/test_p39_registry.py"
-  ],
-  "acceptance_criteria": "Per spec v4 R0/R4/R10/R7: DDL for class_bindings (no status col; immutable rows), binding_events (SUSPENDED/REINSTATED/TERMINATED w/ effective_from+evidence_known_at), binding_reviews (APPROVED/REJECTED/REVOKED + review_at), class_inventory; write-time supersession-cycle rejection; as-of resolver implementing the full usability predicate (effective_from<=cutoff AND evidence_accepted_at<=cutoff AND approved unrevoked review_at<=cutoff AND no active suspension/termination satisfying dual timestamps AND deterministic tie-break earliest accepted_at then lowest binding_id AND TERMINATED final); conflicting applicable rows -> NULL; issuer_class_fact_bindings documented as derived cache only (never independently authorizes); tests assert properties (usability windows, event ordering, tie-break, conflicts, cycle rejection, post-close-cutoff exclusion), not file existence. No production DB mutation \u2014 tests on temp DB copies.",
-  "assigned_to": "B"
- },
- {
-  "id": "P39-T2",
-  "title": "P3.9 seeding: evidence research + binding rows + verdicts for frozen 91-ticker population (R1/R2/R9)",
-  "role": "executor",
-  "status": "done",
-  "depends_on": [
-   "P39-T1"
-  ],
-  "input_files": [
-   "docs/tasks/P3.9_class_binding_registry.md",
-   "docs/tasks/P3.8_r0_ledger.md",
-   "data/fundamentals.duckdb"
-  ],
-  "output_files": [
-   "scripts/seed_p39_bindings.py",
-   "docs/tasks/P3.9_seed_verdicts.md",
-   "data/output/p39_seed_verdicts.json"
-  ],
-  "acceptance_criteria": "Per spec v4 R1/R2/R9 + AC1/AC2: the EXACT 91-ticker frozen ledger population; one binding row per issuer per disclosed member_class with filing citation (accn+section+sha256); LISTED_TICKER only on verifiable ticker==class identity; CONVERTIBLE_EQUIVALENT only on documented direction+ratio+restrictions+rights (bare 1:1 rejected); UNLISTED_EQUIVALENT only on documented identical economic rights; else NONBINDING w/ reason; ADR issuers linked to adr_ratio_history; verdict table per ticker x per class incl UNRESOLVED_EVIDENCE \u2014 no silent skips; equivalence-authorizing bindings inserted PENDING review (no self-approval); review packets prepared for approver sign-off recorded as binding_reviews; reconciliation to ledger bucket assignments; idempotent seeding (rerun appends nothing). Temp-DB workflow, production untouched.",
-  "assigned_to": "B"
- },
- {
-  "id": "P39-T3",
-  "title": "P3.9 engine consumption: R8 inventory gate + complete-capitalization aggregation + R10 cutoff in compute_valuation (R3/R8)",
-  "role": "executor",
-  "status": "todo",
-  "depends_on": [
-   "P39-T1",
-   "P39-T2"
-  ],
-  "input_files": [
-   "docs/tasks/P3.9_class_binding_registry.md",
-   "src/stock_fundamental/valuation/consumer.py",
-   "src/stock_fundamental/valuation/bindings.py"
-  ],
-  "output_files": [
-   "src/stock_fundamental/valuation/consumer.py",
-   "src/stock_fundamental/valuation/bindings.py",
-   "tests/test_p39_engine.py"
-  ],
-  "acceptance_criteria": "Per spec v4 R3/R8/R10 + R4: market_cap computed ONLY when (a) R8 class_inventory complete as-of cutoff \u2014 every class-affecting filing accepted_at<=cutoff incorporated, else NULL; (b) every disclosed mutually-exclusive economic unit resolves to an APPROVED usable binding; partial capitalization -> NULL+MISSING_DENOMINATOR, never partial issuer cap; combined members decompose or excluded by stated rule (no double count); ADR vs underlying ordinary dedup; conversion ratios in documented direction; currency normalization w/ governed FX source + fail-closed; same-session pricing all legs; binding_ids+review provenance recorded in market_cap_components; pending/unapproved equivalence invisible at runtime; zero-regression: previously-valid caps byte-identical on temp-DB recompute; tests cover same-day pre/post-close cutoff, simultaneous lifecycle events, terminated-irreversibility, missing sibling price.",
-  "assigned_to": "B"
- },
- {
-  "id": "P39-T4",
-  "title": "P3.9 acceptance evidence: frozen-baseline manifest-C rerun + deterministic B->C diff + verification records (AC3-AC6)",
-  "role": "executor",
-  "status": "todo",
-  "depends_on": [
-   "P39-T3"
-  ],
-  "input_files": [
-   "docs/tasks/P3.9_class_binding_registry.md",
-   "data/output/p38_manifest_c.json",
-   "data/fundamentals.duckdb"
-  ],
-  "output_files": [
-   "data/output/p39_bc_diff.json",
-   "data/output/p39_manifest_c.json",
-   "docs/tasks/P3.9_bc_diff_report.md"
-  ],
-  "acceptance_criteria": "Per spec v4 AC3-AC6 on frozen 2026-10-30 baseline (temp-DB copy, production untouched): manifest-C provenance for every input row (source hashes, filing accepted_at, event known_at, review approval_at \u2014 all <= exact cutoff instant; later approvals must not appear); every newly-computed market_cap traces to complete R8 inventory + full binding set + APPROVED reviews; zero caps from partial capitalization/unproven bindings; previously-valid caps byte-identical; net_delta = newly_scored - newly_unscored fully reconciled; exception records for scored->unscored corrections; 100% independent-verification records for every valuation-authorizing binding used (>=10 NONBINDING spot-checks supplementary only); report quotes ACs verbatim; R5/R6 tests pass.",
-  "assigned_to": "B"
- },
- {
-  "id": "P39-T1-D",
-  "title": "Critic re-verify of P39-T1 registry schema + append-only machinery + as-of resolver (independent full gate)",
-  "role": "critic",
-  "status": "done",
-  "depends_on": [
-   "P39-T1"
-  ],
-  "input_files": [
-   "docs/tasks/P3.9_class_binding_registry.md",
-   "docs/tasks/P3.9_class_binding_registry_review3.md",
-   "src/stock_fundamental/storage/duckdb.py",
-   "src/stock_fundamental/valuation/bindings.py",
-   "tests/test_p39_registry.py"
-  ],
-  "output_files": [
-   "devin_blackboard/EVENTS.log",
-   "devin_blackboard/STATE.md"
-  ],
-  "acceptance_criteria": "Independent re-verification \u2014 do not trust B/C self-reports: re-run tests/test_p39_registry.py on fresh tmp DBs; re-derive the usability predicate (dual PIT instants <= cutoff, latest-decision-APPROVED R9 gate, event replay (effective_from,known_at,event_id) with TERMINATED final, usable-descendant transitive shadowing, conflicting terms -> NULL, tie-break earliest accepted_at then lowest binding_id) with own adversarial probes; verify write-time supersession-cycle rejection on self/2-cycle/N-cycle/forward-dangling/intra-batch paths; verify zero UPDATE/DELETE on the 4 registry tables; verify duckdb.py diff has zero deletions to pre-existing DDL; verify scope = declared outputs + blackboard only; adjudicate C advisories C-A1..C-A8 (esp. C-A1 inventory created_at non-PIT retroactive-certification design, C-A2 UNLISTED_EQUIVALENT rights-field gap); production DB untouched.",
-  "assigned_to": "D"
- },
- {
-  "id": "P39-T2-F1",
-  "title": "P3.9 seed fix: remove self-approvals, emit review packets, fix Zillow citation + advisory items",
-  "role": "executor",
-  "status": "todo",
-  "depends_on": [
-   "P39-T2"
-  ],
-  "input_files": [
-   "scripts/seed_p39_bindings.py",
-   "docs/tasks/P3.9_seed_verdicts.md",
-   "data/output/p39_seed_verdicts.json",
-   "devin_blackboard/EVENTS.log"
-  ],
-  "output_files": [
-   "scripts/seed_p39_bindings.py",
-   "docs/tasks/P3.9_seed_verdicts.md",
-   "data/output/p39_seed_verdicts.json",
-   "data/output/p39_review_packets.json"
-  ],
-  "acceptance_criteria": "Orchestrator rulings R-P39-1/2/3 (EVENTS.log): (1) seeder writes ZERO APPROVED reviews for valuation-authorizing bindings \u2014 emits data/output/p39_review_packets.json (per binding: id, type, target, terms, evidence {accn,section,sha256,accepted_at}, quoted passage where available); NONBINDING verdicts may carry B's research review as informational or none; (2) Zillow CLASS_B either re-cited to a filing actually containing class-conversion terms or downgraded NONBINDING; (3) advisory fixes folded in: BRK.B target -> BRK-B ticker convention; the 5 zero-row pending classes (EL/FLWS/MSGE/TEAM/UNF CLASS_B) get explicit rows or documented UNRESOLVED verdicts; (4) idempotent re-seed into fresh temp copy appends 0 on rerun; (5) verdict JSON/MD updated. Production DB untouched; all work on %TEMP% copy.",
-  "assigned_to": "B"
- },
- {
-  "id": "P39-T2-CERT",
-  "title": "P3.9 independent certification: verify evidence packets + write APPROVED binding_reviews",
-  "role": "critic",
-  "status": "todo",
-  "depends_on": [
-   "P39-T2-F1"
-  ],
-  "input_files": [
-   "data/output/p39_review_packets.json",
-   "scripts/seed_p39_bindings.py",
-   "src/stock_fundamental/valuation/bindings.py",
-   "docs/tasks/P3.9_class_binding_registry.md"
-  ],
-  "output_files": [
-   "data/output/p39_cert_report.json",
-   "devin_blackboard/EVENTS.log",
-   "devin_blackboard/STATE.md"
-  ],
-  "acceptance_criteria": "Independent certifier (reviewer='critic-certification'): for EVERY valuation-authorizing binding packet \u2014 re-verify cited filing contains terms supporting the claimed binding (fetch/cache EDGAR docs, check accn+sha256, quoted passage); write APPROVED binding_reviews into the %TEMP% seed DB only where evidence verifies, review_at=2026-10-30T20:00Z cutoff instant per R-P39-2 retro-certification convention, rationale documenting retro-cert + evidence inspected; rejected/insufficient -> REJECTED review (binding stays unusable, fail closed); certification report JSON with per-binding verdicts + verification evidence; 100% coverage of authorizing packets (AC5 front-loaded); production DB untouched.",
-  "assigned_to": "D"
- }
+  {
+    "id": "PERF-T1",
+    "title": "Metrics engine: cik-partitioned facts + shared frame in daily",
+    "role": "executor",
+    "status": "done",
+    "depends_on": [],
+    "input_files": [
+      "src/stock_fundamental/fundamentals/metrics.py",
+      "src/stock_fundamental/cli.py"
+    ],
+    "output_files": [
+      "src/stock_fundamental/fundamentals/metrics.py",
+      "src/stock_fundamental/cli.py"
+    ],
+    "acceptance_criteria": "facts partitioned by cik once; per-company scans use slices; daily computes metrics once and rank reuses frame; semantics unchanged (tests pass)",
+    "assigned_to": "A (orchestrator-implemented, disclosed override)"
+  },
+  {
+    "id": "PERF-T2",
+    "title": "Prices: delta fetch bounded by stored coverage (14d overlap)",
+    "role": "executor",
+    "status": "done",
+    "depends_on": [],
+    "input_files": [
+      "src/stock_fundamental/marketdata/runner.py"
+    ],
+    "output_files": [
+      "src/stock_fundamental/marketdata/runner.py"
+    ],
+    "acceptance_criteria": "per-ticker start = max(global_start, last_stored_date - 14d); full window when no stored rows; action stream + invalidation path untouched; tests pass",
+    "assigned_to": "A (orchestrator-implemented, disclosed override)"
+  },
+  {
+    "id": "PERF-T3",
+    "title": "Challenger review of PERF-T1 + PERF-T2 diffs",
+    "role": "challenger",
+    "status": "done",
+    "depends_on": [
+      "PERF-T1",
+      "PERF-T2"
+    ],
+    "input_files": [
+      "src/stock_fundamental/fundamentals/metrics.py",
+      "src/stock_fundamental/marketdata/runner.py",
+      "src/stock_fundamental/cli.py"
+    ],
+    "output_files": [
+      "devin_blackboard/EVENTS.log",
+      "devin_blackboard/STATE.md"
+    ],
+    "acceptance_criteria": "adversarial review of both diffs: correctness, semantic drift, edge cases (empty facts, cik missing, backdated --date, no stored prices, eff_start>fetch_end), test fidelity. Verdict APPROVED or NEEDS-WORK with file:line evidence.",
+    "assigned_to": "C"
+  },
+  {
+    "id": "PERF-T4",
+    "title": "Fix: daily --date metrics persisted under wrong label (C blocking finding)",
+    "role": "executor",
+    "status": "done",
+    "depends_on": [
+      "PERF-T3"
+    ],
+    "input_files": [
+      "src/stock_fundamental/cli.py"
+    ],
+    "output_files": [
+      "src/stock_fundamental/cli.py"
+    ],
+    "acceptance_criteria": "engine.store(m, ad) — metrics tagged with snapshot date not today",
+    "assigned_to": "A (orchestrator-implemented, disclosed override)"
+  },
+  {
+    "id": "PERF-T5",
+    "title": "Delta-vs-full-refresh parity harness for prices (ChatGPT high-priority followup)",
+    "role": "executor",
+    "status": "done",
+    "depends_on": [
+      "PERF-T2"
+    ],
+    "input_files": [
+      "src/stock_fundamental/marketdata/runner.py",
+      "src/stock_fundamental/marketdata/store.py",
+      "src/stock_fundamental/storage/duckdb.py"
+    ],
+    "output_files": [
+      "scripts/prices_parity_probe.py",
+      "tests/unit/test_parity_probe.py"
+    ],
+    "acceptance_criteria": "Probe runs on a temp copy of the DB (never production), compares delta-fetch reconstruction vs full-window reconstruction for representative tickers (split event, dividend-heavy, recent listing, UNAVAILABLE corpus): identical canonical close/normalized_close/price_status/reconstruction_status/factor_set_hash per (ticker,price_date); reports divergence table; unit test uses fake provider, not network",
+    "assigned_to": "B"
+  },
+  {
+    "id": "PERF-T6",
+    "title": "Critic re-verify of PERF-T5 parity harness (independent re-verification)",
+    "role": "critic",
+    "status": "done",
+    "depends_on": [
+      "PERF-T5"
+    ],
+    "input_files": [
+      "scripts/prices_parity_probe.py",
+      "tests/unit/test_parity_probe.py",
+      "src/stock_fundamental/marketdata/runner.py",
+      "src/stock_fundamental/marketdata/store.py"
+    ],
+    "output_files": [
+      "devin_blackboard/EVENTS.log",
+      "devin_blackboard/STATE.md"
+    ],
+    "acceptance_criteria": "Independent re-verification — do not trust B/C self-reports: re-run tests/unit/test_parity_probe.py; verify StoredReplayProvider fidelity (honors [start,end), replays stored V/provider_version vs hash inputs); confirm wiped-coverage full rebuild is genuine (price_coverage reads market_prices); confirm read-only source + WAL-copy safety; assess C advisories F1-F5 incl. 2446ba0 bundled-scope finding and V/version hash-divergence bucketing on real DB. Verdict PASS or FAIL with file:line evidence.",
+    "assigned_to": "D"
+  },
+  {
+    "id": "PERF-T7",
+    "title": "Parallel fetch pool (G): thread-safe rate limiter, parallel fetch_history only, serialized persist in ticker order",
+    "role": "executor",
+    "status": "done",
+    "depends_on": [
+      "PERF-T2"
+    ],
+    "input_files": [
+      "src/stock_fundamental/marketdata/runner.py",
+      "src/stock_fundamental/sec/client.py"
+    ],
+    "output_files": [
+      "src/stock_fundamental/marketdata/runner.py",
+      "src/stock_fundamental/sec/client.py",
+      "tests/unit/test_marketdata.py"
+    ],
+    "acceptance_criteria": "Lock on RateLimiter.acquire; network fetch parallelized; reconstruct/persist serialized in deterministic ticker order; outage counters + systemic-abort semantics preserved; sequential-vs-parallel parity verified via parity probe/tests",
+    "assigned_to": "B"
+  },
+  {
+    "id": "PERF-T8",
+    "title": "Batch price_row_asof (D): single QUALIFY query replaces ~1133 per-ticker lookups in valuation merge",
+    "role": "executor",
+    "status": "done",
+    "depends_on": [],
+    "input_files": [
+      "src/stock_fundamental/valuation/engine.py",
+      "src/stock_fundamental/marketdata/store.py"
+    ],
+    "output_files": [
+      "src/stock_fundamental/valuation/engine.py",
+      "src/stock_fundamental/marketdata/store.py"
+    ],
+    "acceptance_criteria": "one set-based QUALIFY row_number() query returns latest price row per ticker as-of date; valuation output identical (row-level diff on ranking_results price columns)",
+    "assigned_to": "B"
+  },
+  {
+    "id": "PERF-T9",
+    "title": "Critic re-verify of PERF-T8 batch price_rows_asof (independent re-verification)",
+    "role": "critic",
+    "status": "done",
+    "depends_on": [
+      "PERF-T8"
+    ],
+    "input_files": [
+      "src/stock_fundamental/marketdata/store.py",
+      "src/stock_fundamental/valuation/engine.py",
+      "tests/unit/test_price_rows_asof.py",
+      "src/stock_fundamental/storage/duckdb.py"
+    ],
+    "output_files": [
+      "devin_blackboard/EVENTS.log",
+      "devin_blackboard/STATE.md"
+    ],
+    "acceptance_criteria": "Independent re-verification — do not trust B/C self-reports: re-run tests/unit/test_price_rows_asof.py + tests/unit -k 'valuation or marketdata'; verify QUALIFY row selection == price_row_asof semantics incl. the PK tie-break claim (ticker,price_date,source — duckdb.py:293), source default resolution, NULL-close/UNAVAILABLE rows, missing tickers; verify hasattr fallback dispatch (FakePriceStore test seam stays per-ticker) and prefetch-set completeness (companies ∪ issuer member tickers vs every _price_row call site, engine.py:480/826); assess C advisories A1-A3 (undeclared test file in output_files, ~1133-param IN-list untested at scale, duck-typed hasattr). Verdict PASS or FAIL with file:line evidence.",
+    "assigned_to": "D"
+  },
+  {
+    "id": "PERF-T10",
+    "title": "Critic re-verify of PERF-T7 parallel fetch pool (independent re-verification)",
+    "role": "critic",
+    "status": "done",
+    "depends_on": [
+      "PERF-T7"
+    ],
+    "input_files": [
+      "src/stock_fundamental/marketdata/runner.py",
+      "src/stock_fundamental/sec/client.py",
+      "tests/unit/test_marketdata.py",
+      "src/stock_fundamental/marketdata/yfinance_provider.py"
+    ],
+    "output_files": [
+      "devin_blackboard/EVENTS.log",
+      "devin_blackboard/STATE.md"
+    ],
+    "acceptance_criteria": "Independent re-verification — do not trust B/C self-reports: re-run tests/unit/test_marketdata.py; verify RateLimiter lock bounds rate globally under N workers; verify serial-vs-parallel persisted-state parity (all market tables); verify exception/abort parity (consecutive_systemic, ProviderOutageError, rate abort); assess C findings F1 (except BaseException swallows KeyboardInterrupt during collect at runner.py:199-203) + F2 (dead getattr fetch_workers config shim, runner.py:183) + F4/F5/F6 advisories. Verdict PASS or FAIL with file:line evidence.",
+    "assigned_to": "D"
+  },
+  {
+    "id": "PERF-T11",
+    "title": "T7 advisories: KeyboardInterrupt-safe collect phase + real fetch_workers config knob",
+    "role": "executor",
+    "status": "done",
+    "depends_on": [
+      "PERF-T7"
+    ],
+    "input_files": [
+      "src/stock_fundamental/marketdata/runner.py",
+      "src/stock_fundamental/config/models.py",
+      "config/config.yaml"
+    ],
+    "output_files": [
+      "src/stock_fundamental/marketdata/runner.py",
+      "src/stock_fundamental/config/models.py",
+      "config/config.yaml"
+    ],
+    "acceptance_criteria": "collect-phase catches Exception not BaseException (KI/SE propagate immediately); fetch_workers config field wired end-to-end (models+config+runner getattr)",
+    "assigned_to": "B"
+  },
+  {
+    "id": "P38-T1",
+    "title": "P3.8 R0 full-universe root-cause ledger (spec AC1 gate)",
+    "role": "executor",
+    "status": "done",
+    "depends_on": [],
+    "input_files": [
+      "docs/tasks/P3.8_valuation_coverage_remediation.md",
+      "data/fundamentals.duckdb"
+    ],
+    "output_files": [
+      "docs/tasks/P3.8_r0_ledger.md"
+    ],
+    "acceptance_criteria": "docs/tasks/P3.8_r0_ledger.md exists; all 1,125 rows of the frozen 2026-10-30 P2.0 snapshot classified by mutually exclusive primary cause + secondary causes + PIT status + per-bucket projected scored recovery with assumptions; bucket counts sum to 1125; every bucket has >=3 named examples + the spec section clause it implicates; all 48 empty-reasons rows individually explained; verbatim EV formula verified against arch spec 4.1 and recorded",
+    "assigned_to": "B"
+  },
+  {
+    "id": "P38-T2",
+    "title": "Critic re-verify of P38-T1 R0 ledger counts (independent re-verification)",
+    "role": "critic",
+    "status": "done",
+    "depends_on": [
+      "P38-T1"
+    ],
+    "input_files": [
+      "docs/tasks/P3.8_r0_ledger.md",
+      "docs/tasks/P3.8_valuation_coverage_remediation.md",
+      "data/fundamentals.duckdb"
+    ],
+    "output_files": [
+      "devin_blackboard/EVENTS.log",
+      "devin_blackboard/STATE.md"
+    ],
+    "acceptance_criteria": "Independent re-verification — do not trust B/C self-reports: re-derive bucket distribution + per-row primary causes from ranking_results (2026-10-30, P2.0) and diff vs Appendix A; re-probe the 97-ticker ECS/CSSO absence at cik level incl. alternate share-concept sweep; re-verify the 48 empty-reasons mechanism, FOX/FOXA $119.44, (c) events, (g) 186/10/3 split, EV formula verbatim (P3_ARCHITECTURE_SPEC.md:798 vs engine.py:1069), 307/743 staleness named examples; adjudicate C advisories C-A1 (ISRG mis-cited as no-newer-raw example — raw mapped capex through 2026-06-30), C-A2 (all-six-percentiles-NULL false on 7/48), C-A3 (7/97 have zero dei rows), C-A4 (19 metric names; MISSING/STALE shorthand). Verdict PASS or FAIL with file:line/query evidence.",
+    "assigned_to": "D"
+  },
+  {
+    "id": "P38-I1",
+    "title": "P3.8 proof-of-mechanism: filing-level SEC extraction of shares concepts for the 97-ticker gap",
+    "role": "executor",
+    "status": "done",
+    "depends_on": [
+      "P38-T2"
+    ],
+    "input_files": [
+      "docs/tasks/P3.8_valuation_coverage_remediation.md",
+      "docs/tasks/P3.8_r0_ledger.md",
+      "data/fundamentals.duckdb"
+    ],
+    "output_files": [
+      "docs/tasks/P3.8_pom_report.md",
+      "data/output/p38_pom_evidence.json"
+    ],
+    "acceptance_criteria": "report demonstrates filing-level XBRL extraction (not companyfacts bulk) for >=5 representative tickers incl. >=1 multi-class issuer and >=1 ADR from the ledger's bucket-(a) list; per ticker: the shares fact (concept, value, unit, instant/period, member dimensions, accn, form, filed) with PIT eligibility vs analysis_date 2026-10-30 and class-binding determination (which security class it binds to, per O2 ruling); per-ticker verdict verified-recoverable or unresolved-stays-NULL; generalization assessment across the 97; evidence JSON contains the raw extracted rows",
+    "assigned_to": "B"
+  },
+  {
+    "id": "P38-I2",
+    "title": "P3.8 implementation: upstream SEC filing-level acquisition for bucket-(a) shares gap (97 tickers)",
+    "role": "executor",
+    "status": "done",
+    "depends_on": [
+      "P38-I1"
+    ],
+    "input_files": [
+      "docs/tasks/P3.8_valuation_coverage_remediation.md",
+      "docs/tasks/P3.8_pom_report.md",
+      "docs/tasks/P3.8_r0_ledger.md",
+      "data/fundamentals.duckdb"
+    ],
+    "output_files": [
+      "src/stock_fundamental/sec/filing_shares.py",
+      "src/stock_fundamental/sec/client.py",
+      "src/stock_fundamental/storage/duckdb.py",
+      "scripts/acquire_p38_shares.py",
+      "tests/unit/test_shares_acquisition.py",
+      "docs/tasks/P3.8_i2_acquisition_notes.md",
+      "data/output/p38_manifest_c.json",
+      "data/output/p38_shares_acquisition_report.json"
+    ],
+    "acceptance_criteria": "Implement per spec v8 AC2 + pom report sec.6 recommended path: submissions API -> latest 10-K/10-Q/20-F (8-K/S-1 fallback) -> iXBRL primary doc extraction of dei:ECS + us-gaap:CSSO instant-type xbrli:shares facts for all 97 ledger bucket-(a) tickers; explicitMember dims resolved; member->security-class map built per issuer (issuer_classes/issuer_class_fact_bindings populated); NON-COMMON members (Warrants/Preference/Founder etc.) excluded by member filter; extra dims (srt:ConsolidatedEntitiesAxis) handled by member-level filtering; per-fact accn/filed/instant provenance stored as raw_facts-compatible rows with R4 manifest entries; PIT eligibility filed<=D; class binding per O2 (no issuer-aggregate shortcuts); JD/YMM ADS conversion via live adr_ratio rows (r=2/r=20); per-ticker fallback ladder to stays-NULL with named clause. Gates: full test suite green; previously-valid market_caps preserved except verified corrections.",
+    "assigned_to": "B"
+  },
+  {
+    "id": "P38-I2-D",
+    "title": "Critic re-verify of P38-I2 upstream SEC shares acquisition incl. F1 repair (independent full gate)",
+    "role": "critic",
+    "status": "done",
+    "depends_on": [
+      "P38-I2"
+    ],
+    "input_files": [
+      "src/stock_fundamental/sec/filing_shares.py",
+      "scripts/acquire_p38_shares.py",
+      "src/stock_fundamental/storage/duckdb.py",
+      "src/stock_fundamental/sec/client.py",
+      "tests/unit/test_shares_acquisition.py",
+      "docs/tasks/P3.8_i2_acquisition_notes.md",
+      "data/fundamentals.duckdb",
+      "data/output/p38_manifest_c.json",
+      "data/output/p38_shares_acquisition_report.json"
+    ],
+    "output_files": [
+      "devin_blackboard/EVENTS.log",
+      "devin_blackboard/STATE.md"
+    ],
+    "acceptance_criteria": "Independent re-verification — do not trust B/C self-reports: re-run pytest tests/unit -q -k \"acquisition or shares or marketdata\"; re-probe data/fundamentals.duckdb read_only (sec_shares_facts 931/783 eligible, 0 fact_id dupes, append-only; runs 99 all ACQUIRED; filings 93/93/93/93 acceptance_datetime+primary_document+report_date populated incl. REGN 0000872589-26-000034 + DASH 0001792789-26-000070 accepted 2026-10-30); verify member->class decode + 8 exclusion cases + PIT gating on live rows; verify manifest-C 97 inputs + inputs_hash + unresolved=[]; verify --repair-filings semantics (submissions-only, INSERT OR REPLACE idempotent, no fact/run/manifest writes) and F1 root fix (filings_tried retains full parsed submissions dicts -> _filing_row -> insert_filings); adjudicate C advisories C-A1..C-A6 (run-count dedupe reconciliation now in notes, AGGREGATE-not-class-bound caveat, dead post ladder, entity_ok default, fact_id field scope, INSERT OR REPLACE mutation). Verdict PASS or FAIL with file:line/query evidence.",
+    "assigned_to": "D"
+  },
+  {
+    "id": "P38-I3",
+    "title": "P3.8 engine consumption: sec_shares_facts -> market_cap resolution + FOX-class NULL correction",
+    "role": "executor",
+    "status": "done",
+    "depends_on": [
+      "P38-I2"
+    ],
+    "input_files": [
+      "src/stock_fundamental/valuation/engine.py",
+      "src/stock_fundamental/sec/filing_shares.py",
+      "src/stock_fundamental/storage/duckdb.py"
+    ],
+    "output_files": [
+      "src/stock_fundamental/valuation/engine.py",
+      "src/stock_fundamental/sec/filing_shares.py",
+      "tests/unit/test_shares_acquisition.py"
+    ],
+    "acceptance_criteria": "eligible sec_shares_facts feed market_cap per spec v8 R1: per-class share count resolved per ticker (class-matched or proven issuer-aggregated per O2); multi-class aggregation prices all component classes on same price_asof session; ADR ratio from adr_ratio_history (JD r=2, YMM r=20); non-common/conversion/AGGREGATE-dimensionless never used; FOX/FOXA-class invalid bound-shares -> NULL with exception records (Q4); previously-valid market_caps preserved except verified corrections; PIT gating honored incl. filings.acceptance_datetime TIMESTAMP branch; unit tests cover multi-class, ADR, exclusion classes, and the FOX wrong-value correction",
+    "assigned_to": "B"
+  },
+  {
+    "id": "P38-I3-D",
+    "title": "Critic re-verify of P38-I3 engine consumption of sec_shares_facts + FOX correction (independent full gate)",
+    "role": "critic",
+    "status": "done",
+    "depends_on": [
+      "P38-I3"
+    ],
+    "input_files": [
+      "src/stock_fundamental/valuation/engine.py",
+      "src/stock_fundamental/sec/filing_shares.py",
+      "src/stock_fundamental/valuation/governance.py",
+      "tests/unit/test_shares_acquisition.py",
+      "data/fundamentals.duckdb"
+    ],
+    "output_files": [
+      "devin_blackboard/EVENTS.log",
+      "devin_blackboard/STATE.md"
+    ],
+    "acceptance_criteria": "Independent re-verification — do not trust B/C self-reports: copy production DB to %TEMP%, probe read_only, re-run own compute_valuation at 2026-10-30 on the 97-ticker sec-facts universe + FOX/FOXA + AAPL/MSFT; re-derive per-leg member->governed-letter bindings for every computed cap (no unproven binding priced); verify FOX/FOXA NULL + exception-record semantics (bindings_by_hash check at engine.py:1214-1218, issuer_class_fact_bindings EMPTY); verify NWS/NWSA same-session two-leg sum, JD/YMM ADR ratio direction (ordinary-per-ADS, r=2/r=20) and underlying sums, MSTR/STRC sibling-CIK NULL, COMBINED-overlap NULL (V), unmapped multi NULL (META/DASH/ABNB/SHOP/BRK-B), HRL/MKC same-precedence conflict NULL, AZN unvalidated-roll NULL; verify PIT TIMESTAMP branch on REGN/DASH accns; verify AAPL/MSFT byte-identical + FOX/FOXA are the ONLY baseline multi-leg caps changed; adjudicate C advisories C-A1 (conflict-drop survivor-universe len check, latent fail-open engine.py:358-415), C-A2 (ADR aggregate-member double-count latent), C-A3 (syntactic letter binding residual — external-review economic-equivalence risk), C-A4..C-A7; re-run pytest tests/unit -q -k 'valuation or shares or marketdata' expecting 253; scope = declared outputs + blackboard only. Verdict PASS or FAIL with file:line/query evidence.",
+    "assigned_to": "D"
+  },
+  {
+    "id": "P38-I4",
+    "title": "P3.8 manifest-C rerun + deterministic B->C diff + Q4 exception records",
+    "role": "executor",
+    "status": "done",
+    "depends_on": [
+      "P38-I3"
+    ],
+    "input_files": [
+      "docs/tasks/P3.8_valuation_coverage_remediation.md",
+      "data/output/p38_manifest_c.json"
+    ],
+    "output_files": [
+      "docs/tasks/P3.8_bc_diff_report.md",
+      "data/output/p38_bc_diff.json",
+      "docs/tasks/P3.8_q4_exceptions.md"
+    ],
+    "acceptance_criteria": "rerun valuation at analysis_date 2026-10-30 under manifest-C inputs on a temp DB copy (never production); row-level B->C diff vs frozen baseline: net_delta = newly_scored - newly_unscored with both sets reconciled to ledger buckets + manifest changes + exception records; zero changed values outside enumerated recoveries + exception records; FOX/FOXA + the 6 zero-cap tickers (HOOD/PINS/DDOG/CHYM/CWH/HIMS, D ruling) corrected to NULL with explicit exception records incl before/after evidence; channel-scoped reason check (48+34 relative-channel rows keep empty absolute {}); report written to docs/tasks/P3.8_bc_diff_report.md",
+    "assigned_to": "B"
+  },
+  {
+    "id": "P38-I4-D",
+    "title": "Critic re-verify of P38-I4 manifest-C rerun + B->C diff + Q4 exception records (independent full gate)",
+    "role": "critic",
+    "status": "done",
+    "depends_on": [
+      "P38-I4"
+    ],
+    "input_files": [
+      "docs/tasks/P3.8_valuation_coverage_remediation.md",
+      "docs/tasks/P3.8_bc_diff_report.md",
+      "docs/tasks/P3.8_q4_exceptions.md",
+      "data/output/p38_bc_diff.json",
+      "data/output/p38_manifest_c.json",
+      "data/fundamentals.duckdb"
+    ],
+    "output_files": [
+      "devin_blackboard/EVENTS.log",
+      "devin_blackboard/STATE.md"
+    ],
+    "acceptance_criteria": "Independent re-verification — do not trust B/C self-reports: copy production DB to %TEMP%, probe read_only; own compute_valuation @2026-10-30 under manifest-C on the copy incl. the 6 enumerated zero-cap corrections; re-derive the B->C diff independently (net_delta = 1-6 = -5; 6 NULL->valued recoveries + 8 valued->NULL exceptions + 0 non-NULL->non-NULL cap changes; all 217 diff rows attributable = 6+8+3+91+109); verify DIS/LYV/SIRI Entertainment cascade (p_fcf/fcf_yield obs 5->3 from FOX/FOXA removal) and the orchestrator ruling implementation; verify all 8 Q4 exception records' before/after evidence incl. bound CSSO=0.0 pools; verify 48+34 channel check and AC6 reason completeness; verify 585->580 coverage math and RNGR/JD/YMM/STZ/NWS/NWSA block reasons; verify production ranking_results untouched (1125 rows, FOX cap 119.44); scope = declared outputs + blackboard only; adjudicate C advisories C-A1..C-A3 (SS4 '138 rows' vs actual 151 relative-diff rows; O&G '23-29 obs' vs actual 17-29; exception group_drivers self-vs-group semantics). Verdict PASS or FAIL with file:line/query evidence.",
+    "assigned_to": "D"
+  },
+  {
+    "id": "P39-T1",
+    "title": "P3.9 registry schema + append-only machinery + deterministic as-of resolver (R0/R4/R10 core)",
+    "role": "executor",
+    "status": "done",
+    "depends_on": [],
+    "input_files": [
+      "docs/tasks/P3.9_class_binding_registry.md",
+      "docs/tasks/P3.9_class_binding_registry_review3.md",
+      "src/stock_fundamental/storage/duckdb.py"
+    ],
+    "output_files": [
+      "src/stock_fundamental/storage/duckdb.py",
+      "src/stock_fundamental/valuation/bindings.py",
+      "tests/test_p39_registry.py"
+    ],
+    "acceptance_criteria": "Per spec v4 R0/R4/R10/R7: DDL for class_bindings (no status col; immutable rows), binding_events (SUSPENDED/REINSTATED/TERMINATED w/ effective_from+evidence_known_at), binding_reviews (APPROVED/REJECTED/REVOKED + review_at), class_inventory; write-time supersession-cycle rejection; as-of resolver implementing the full usability predicate (effective_from<=cutoff AND evidence_accepted_at<=cutoff AND approved unrevoked review_at<=cutoff AND no active suspension/termination satisfying dual timestamps AND deterministic tie-break earliest accepted_at then lowest binding_id AND TERMINATED final); conflicting applicable rows -> NULL; issuer_class_fact_bindings documented as derived cache only (never independently authorizes); tests assert properties (usability windows, event ordering, tie-break, conflicts, cycle rejection, post-close-cutoff exclusion), not file existence. No production DB mutation — tests on temp DB copies.",
+    "assigned_to": "B"
+  },
+  {
+    "id": "P39-T2",
+    "title": "P3.9 seeding: evidence research + binding rows + verdicts for frozen 91-ticker population (R1/R2/R9)",
+    "role": "executor",
+    "status": "done",
+    "depends_on": [
+      "P39-T1"
+    ],
+    "input_files": [
+      "docs/tasks/P3.9_class_binding_registry.md",
+      "docs/tasks/P3.8_r0_ledger.md",
+      "data/fundamentals.duckdb"
+    ],
+    "output_files": [
+      "scripts/seed_p39_bindings.py",
+      "docs/tasks/P3.9_seed_verdicts.md",
+      "data/output/p39_seed_verdicts.json"
+    ],
+    "acceptance_criteria": "Per spec v4 R1/R2/R9 + AC1/AC2: the EXACT 91-ticker frozen ledger population; one binding row per issuer per disclosed member_class with filing citation (accn+section+sha256); LISTED_TICKER only on verifiable ticker==class identity; CONVERTIBLE_EQUIVALENT only on documented direction+ratio+restrictions+rights (bare 1:1 rejected); UNLISTED_EQUIVALENT only on documented identical economic rights; else NONBINDING w/ reason; ADR issuers linked to adr_ratio_history; verdict table per ticker x per class incl UNRESOLVED_EVIDENCE — no silent skips; equivalence-authorizing bindings inserted PENDING review (no self-approval); review packets prepared for approver sign-off recorded as binding_reviews; reconciliation to ledger bucket assignments; idempotent seeding (rerun appends nothing). Temp-DB workflow, production untouched.",
+    "assigned_to": "B"
+  },
+  {
+    "id": "P39-T3",
+    "title": "P3.9 engine consumption: R8 inventory gate + complete-capitalization aggregation + R10 cutoff in compute_valuation (R3/R8)",
+    "role": "executor",
+    "status": "todo",
+    "depends_on": [
+      "P39-T1",
+      "P39-T2"
+    ],
+    "input_files": [
+      "docs/tasks/P3.9_class_binding_registry.md",
+      "src/stock_fundamental/valuation/consumer.py",
+      "src/stock_fundamental/valuation/bindings.py"
+    ],
+    "output_files": [
+      "src/stock_fundamental/valuation/consumer.py",
+      "src/stock_fundamental/valuation/bindings.py",
+      "tests/test_p39_engine.py"
+    ],
+    "acceptance_criteria": "Per spec v4 R3/R8/R10 + R4: market_cap computed ONLY when (a) R8 class_inventory complete as-of cutoff — every class-affecting filing accepted_at<=cutoff incorporated, else NULL; (b) every disclosed mutually-exclusive economic unit resolves to an APPROVED usable binding; partial capitalization -> NULL+MISSING_DENOMINATOR, never partial issuer cap; combined members decompose or excluded by stated rule (no double count); ADR vs underlying ordinary dedup; conversion ratios in documented direction; currency normalization w/ governed FX source + fail-closed; same-session pricing all legs; binding_ids+review provenance recorded in market_cap_components; pending/unapproved equivalence invisible at runtime; zero-regression: previously-valid caps byte-identical on temp-DB recompute; tests cover same-day pre/post-close cutoff, simultaneous lifecycle events, terminated-irreversibility, missing sibling price.",
+    "assigned_to": "B"
+  },
+  {
+    "id": "P39-T4",
+    "title": "P3.9 acceptance evidence: frozen-baseline manifest-C rerun + deterministic B->C diff + verification records (AC3-AC6)",
+    "role": "executor",
+    "status": "todo",
+    "depends_on": [
+      "P39-T3"
+    ],
+    "input_files": [
+      "docs/tasks/P3.9_class_binding_registry.md",
+      "data/output/p38_manifest_c.json",
+      "data/fundamentals.duckdb"
+    ],
+    "output_files": [
+      "data/output/p39_bc_diff.json",
+      "data/output/p39_manifest_c.json",
+      "docs/tasks/P3.9_bc_diff_report.md"
+    ],
+    "acceptance_criteria": "Per spec v4 AC3-AC6 on frozen 2026-10-30 baseline (temp-DB copy, production untouched): manifest-C provenance for every input row (source hashes, filing accepted_at, event known_at, review approval_at — all <= exact cutoff instant; later approvals must not appear); every newly-computed market_cap traces to complete R8 inventory + full binding set + APPROVED reviews; zero caps from partial capitalization/unproven bindings; previously-valid caps byte-identical; net_delta = newly_scored - newly_unscored fully reconciled; exception records for scored->unscored corrections; 100% independent-verification records for every valuation-authorizing binding used (>=10 NONBINDING spot-checks supplementary only); report quotes ACs verbatim; R5/R6 tests pass.",
+    "assigned_to": "B"
+  },
+  {
+    "id": "P39-T1-D",
+    "title": "Critic re-verify of P39-T1 registry schema + append-only machinery + as-of resolver (independent full gate)",
+    "role": "critic",
+    "status": "done",
+    "depends_on": [
+      "P39-T1"
+    ],
+    "input_files": [
+      "docs/tasks/P3.9_class_binding_registry.md",
+      "docs/tasks/P3.9_class_binding_registry_review3.md",
+      "src/stock_fundamental/storage/duckdb.py",
+      "src/stock_fundamental/valuation/bindings.py",
+      "tests/test_p39_registry.py"
+    ],
+    "output_files": [
+      "devin_blackboard/EVENTS.log",
+      "devin_blackboard/STATE.md"
+    ],
+    "acceptance_criteria": "Independent re-verification — do not trust B/C self-reports: re-run tests/test_p39_registry.py on fresh tmp DBs; re-derive the usability predicate (dual PIT instants <= cutoff, latest-decision-APPROVED R9 gate, event replay (effective_from,known_at,event_id) with TERMINATED final, usable-descendant transitive shadowing, conflicting terms -> NULL, tie-break earliest accepted_at then lowest binding_id) with own adversarial probes; verify write-time supersession-cycle rejection on self/2-cycle/N-cycle/forward-dangling/intra-batch paths; verify zero UPDATE/DELETE on the 4 registry tables; verify duckdb.py diff has zero deletions to pre-existing DDL; verify scope = declared outputs + blackboard only; adjudicate C advisories C-A1..C-A8 (esp. C-A1 inventory created_at non-PIT retroactive-certification design, C-A2 UNLISTED_EQUIVALENT rights-field gap); production DB untouched.",
+    "assigned_to": "D"
+  },
+  {
+    "id": "P39-T2-F1",
+    "title": "P3.9 seed fix: remove self-approvals, emit review packets, fix Zillow citation + advisory items",
+    "role": "executor",
+    "status": "in_progress",
+    "depends_on": [
+      "P39-T2"
+    ],
+    "input_files": [
+      "scripts/seed_p39_bindings.py",
+      "docs/tasks/P3.9_seed_verdicts.md",
+      "data/output/p39_seed_verdicts.json",
+      "devin_blackboard/EVENTS.log"
+    ],
+    "output_files": [
+      "scripts/seed_p39_bindings.py",
+      "docs/tasks/P3.9_seed_verdicts.md",
+      "data/output/p39_seed_verdicts.json",
+      "data/output/p39_review_packets.json"
+    ],
+    "acceptance_criteria": "Orchestrator rulings R-P39-1/2/3 (EVENTS.log): (1) seeder writes ZERO APPROVED reviews for valuation-authorizing bindings — emits data/output/p39_review_packets.json (per binding: id, type, target, terms, evidence {accn,section,sha256,accepted_at}, quoted passage where available); NONBINDING verdicts may carry B's research review as informational or none; (2) Zillow CLASS_B either re-cited to a filing actually containing class-conversion terms or downgraded NONBINDING; (3) advisory fixes folded in: BRK.B target -> BRK-B ticker convention; the 5 zero-row pending classes (EL/FLWS/MSGE/TEAM/UNF CLASS_B) get explicit rows or documented UNRESOLVED verdicts; (4) idempotent re-seed into fresh temp copy appends 0 on rerun; (5) verdict JSON/MD updated. Production DB untouched; all work on %TEMP% copy.",
+    "assigned_to": "B"
+  },
+  {
+    "id": "P39-T2-CERT",
+    "title": "P3.9 independent certification: verify evidence packets + write APPROVED binding_reviews",
+    "role": "critic",
+    "status": "todo",
+    "depends_on": [
+      "P39-T2-F1"
+    ],
+    "input_files": [
+      "data/output/p39_review_packets.json",
+      "scripts/seed_p39_bindings.py",
+      "src/stock_fundamental/valuation/bindings.py",
+      "docs/tasks/P3.9_class_binding_registry.md"
+    ],
+    "output_files": [
+      "data/output/p39_cert_report.json",
+      "devin_blackboard/EVENTS.log",
+      "devin_blackboard/STATE.md"
+    ],
+    "acceptance_criteria": "Independent certifier (reviewer='critic-certification'): for EVERY valuation-authorizing binding packet — re-verify cited filing contains terms supporting the claimed binding (fetch/cache EDGAR docs, check accn+sha256, quoted passage); write APPROVED binding_reviews into the %TEMP% seed DB only where evidence verifies, review_at=2026-10-30T20:00Z cutoff instant per R-P39-2 retro-certification convention, rationale documenting retro-cert + evidence inspected; rejected/insufficient -> REJECTED review (binding stays unusable, fail closed); certification report JSON with per-binding verdicts + verification evidence; 100% coverage of authorizing packets (AC5 front-loaded); production DB untouched.",
+    "assigned_to": "D"
+  }
 ]
