@@ -493,7 +493,7 @@
     "id": "P39-T4",
     "title": "P3.9 acceptance evidence: frozen-baseline manifest-C rerun + deterministic B->C diff + verification records (AC3-AC6)",
     "role": "executor",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "P39-T3",
       "P39-T2-F2"

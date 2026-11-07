@@ -106,7 +106,6 @@ def _valuation_merge(db: Any, results: pd.DataFrame, analysis_date: Any, app: An
     from .valuation.engine import (
         add_valuation,
         coerce_for_storage,
-        compute_valuation,
         skipped_valuation_frame,
     )
     from .valuation.relative import _empty_relative, add_valuation_relatives
@@ -124,7 +123,10 @@ def _valuation_merge(db: Any, results: pd.DataFrame, analysis_date: Any, app: An
         )
 
     from .config.loader import DEFAULT_CONFIG_DIR
-    from .valuation.consumer import InvalidationConsumer
+    from .valuation.consumer import (
+        InvalidationConsumer,
+        compute_valuation_with_registry,
+    )
     from .valuation.governance import (
         GovernanceLoader,
         parse_fact_adjudications_yaml,
@@ -156,7 +158,12 @@ def _valuation_merge(db: Any, results: pd.DataFrame, analysis_date: Any, app: An
         max_price_lag_days=max_lag,
         exchange_calendar=vcfg.exchange_calendar,
     ).consume()
-    vdf = compute_valuation(
+    # P3.9: rank path routes through the registry overlay — the
+    # certified class-binding registry governs equivalence for
+    # issuers whose engine market_cap stays NULL. No-op when the
+    # registry tables are empty (apply_registry_market_cap returns
+    # the engine frame unchanged).
+    vdf = compute_valuation_with_registry(
         db,
         analysis_date,
         vcfg.price_source,

@@ -1,6 +1,49 @@
 # Project State — Canonical Source
-Last Updated: 2026-11-13 (P39-T2-F2 Challenger C — APPROVED: independent re-verification confirmed genuine, AZN+H evidence verbatim-verified, 74/91 BINDING_COMPLETE, idempotent, prod untouched)
+Last Updated: 2026-11-13 (P39-T4 Executor B — DONE: cli.py registry routing + frozen-baseline manifest-C rerun, 60 caps / +48 net_delta, AC3-AC6 evidence emitted)
 Current Branch: main
+
+## P39-T4 — Executor B production wiring + acceptance evidence — DONE (2026-11-13)
+
+**PART A (D-mandated):** `cli.py` `_valuation_merge` now calls
+`compute_valuation_with_registry` (was `compute_valuation` at the
+rank path); unused engine import dropped. No-op when registry tables
+empty — `apply_registry_market_cap` early-returns the engine frame
+(verified live on prod, 0 registry rows).
+
+**PART B (spec v4 AC3-AC6, temp copy only — prod untouched):**
+manifest-C copy = prod byte-copy + seeder (194 rows; packets
+byte-identical to committed artifact) + 2 superseded F2 ancestors +
+168 `critic-certification` reviews verbatim → semantically identical
+to certified seed (196 bindings/193 reviews, 74/91 BINDING_COMPLETE
+@2026-10-30T20:00Z). `data/output/p39_manifest_c.json`: 196 inputs,
+0 PIT violations, 25 post-cutoff informational reviews excluded.
+Rerun = `compute_valuation_with_registry` @cutoff (498 s; engine
+frame captured inside wrapper for B side). B reproduces documented
+P38-C exactly (580 scored).
+
+- **Diff (`data/output/p39_bc_diff.json`, sha256 a4e0efd5…, rerun
+  byte-identical):** scored 580→628 (**net_delta +48** =
+  48 newly_scored − 0 newly_unscored); caps NULL→valued **60** (59
+  pre-F2 set + H via F2 binding), 0 valued→NULL, 0 nonnull changed —
+  previously-valid caps byte-identical; 410 diff rows = 60 absolute
+  (confined to the 11 expected payload cols) + 350 relative-channel
+  across 30 groups; all legs of all 60 caps carry complete
+  binding+APPROVED-review+evidence+fact+inventory provenance and
+  legs∪exclusions == full R8 enumerated set (0 partial caps);
+  12 sufficiency-cascade newly_scored fully attributed; channel-{}
+  integrity 0 violations; 31 still-NULL registry issuers all
+  MISSING_DENOMINATOR (incl. AZN — `share_roll:MISSING_SHARE_FACTOR`
+  fail-closed, documented residual).
+- **AC5:** the 168 cert reviews ARE the 100% verification records
+  (cited); +14 NONBINDING spot-checks (sha256+verbatim) all pass.
+- **Tests:** test_p39_engine 21/21 + test_p39_registry 41/41 = 62/62;
+  valuation suite 252/253 (sole failure = documented pre-existing
+  duckdb.py result-drain defect, out of scope).
+- **Deviations documented:** consumer drain skipped on the copy
+  (2 pending events × 8 dates × full compute ≈ 2 h; drain is
+  operational freshness, orthogonal — P38-I4 precedent); 8
+  candidate-only universe tickers (same as P38).
+- Report: `docs/tasks/P3.9_bc_diff_report.md` (ACs quoted verbatim).
 
 ## P39-T2-F2 — Challenger C delta review — APPROVED (2026-11-13)
 
