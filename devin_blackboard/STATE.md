@@ -1,6 +1,49 @@
 # Project State — Canonical Source
-Last Updated: 2026-11-13 (P39-T3-D Critic D — PASS: own recompute verifies 1006/1008 byte-identical (FOX/FOXA = stale baseline), 3 caps hand-checked exact, all fail-closed paths live-verified; cli.py:159 routing ruled MANDATORY T4 fix; P39-T4 READY)
+Last Updated: 2026-11-13 (P39-T2-F2 Executor B — DONE: AZN re-cited to symbol-bearing 6-K + H CLASS_B recovered, both certified via documented independent re-verification; 74/91 BINDING_COMPLETE; P39-T4 unblocked for both recoveries)
 Current Branch: main
+
+## P39-T2-F2 — Executor B seed addendum — DONE (2026-11-13)
+
+**Both D-ruling recoveries landed** (temp seed `%TEMP%/p39f1/seed.duckdb`
+only; prod 0 registry rows; commit 387ba45).
+
+- **AZN ORDINARY — citation FOUND.** The 2026-02-02 direct-listing 6-K
+  (accn `0001654954-26-000792`, doc `a2714r.htm`, accepted
+  2026-02-02T12:25:40Z — pre-cutoff) states verbatim: AstraZeneca
+  "begins trading its ordinary shares on the New York Stock Exchange
+  (NYSE)" and ordinary shares "will continue to trade under the ticker
+  symbol \"AZN\""; ADS Nasdaq listing ceased 2026-01-30. New binding
+  `P39F2-0000901832-ORDINARY` (LISTED_TICKER→AZN) minted with
+  supersedes→`P39S1-0000901832-ORDINARY` — rejected row stays
+  (append-only). Doc cached + sha256'd under `%TEMP%/p39/docs/`
+  (e6093410…daab, 22,027 B).
+- **H CLASS_B — minted.** `P39F2-0001468174-CLASS_B`
+  CONVERTIBLE_EQUIVALENT→H, direction CLASS_B→CLASS_A, ratio 1
+  (share-for-share verbatim in FY2025 10-K accn 0001468174-26-000007),
+  restrictions = Global Hyatt Agreement / charter retirement mechanics,
+  economic rights via NYSE-listed Class A; supersedes prior NONBINDING
+  row (P39-T2-CERT missed-candidate adjudication confirmed).
+- **Packets:** both emitted to `data/output/p39_review_packets.json`
+  (167 total, PENDING_CERTIFICATION, schema identical).
+- **Certification (orchestrator-authorized independent pass):**
+  `critic-certification` APPROVED reviews written for both ONLY after
+  independent re-verification — AZN doc re-fetched fresh from EDGAR +
+  sha256 match + passage verbatim + claims re-derived; H cached 10-K
+  re-hashed + clause verbatim + R1 terms re-derived
+  (helper `%TEMP%/p39f2/cert_pass.py`, first run honestly refused on a
+  too-strict symbol regex, fixed and re-verified). review_at =
+  2026-10-30T20:00Z per R-P39-2, created_at = true write time,
+  rationale documents 'retroactive certification' + evidence inspected.
+- **Verification:** resolve_bindings() @2026-10-30T20:00Z =
+  **74/91 BINDING_COMPLETE** (was 72; incomplete 17 = prior 19 −
+  AZN − H); AZN ORDINARY→P39F2 LISTED_TICKER, H CLASS_B→P39F2 CONV;
+  seeder rerun appended 0/0 (idempotent); verdicts JSON+MD regenerated
+  (AZN+H BINDING_COMPLETE). Scope: 4 declared outputs + blackboard +
+  temp seed DB.
+- **T4 note:** the old AZN packet is no longer emitted (replaced by
+  the P39F2 packet; DB row persists via supersedes) — packet count
+  167. cli.py:159 → compute_valuation_with_registry routing remains
+  MANDATORY.
 
 ## P39-T3-D — Critic D final gate — PASS (2026-11-13)
 
