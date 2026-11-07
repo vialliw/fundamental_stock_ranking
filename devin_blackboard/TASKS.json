@@ -428,7 +428,7 @@
     "id": "P39-T2",
     "title": "P3.9 seeding: evidence research + binding rows + verdicts for frozen 91-ticker population (R1/R2/R9)",
     "role": "executor",
-    "status": "todo",
+    "status": "in_progress",
     "depends_on": [
       "P39-T1"
     ],
