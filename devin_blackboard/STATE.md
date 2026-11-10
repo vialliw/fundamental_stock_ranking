@@ -1,6 +1,78 @@
 # Project State — Canonical Source
-Last Updated: 2026-11-13 (P39-T4-D Critic D — PASS; P3.9 chain evidence-complete per spec v4 AC1-AC6; orchestrator close-out residuals noted)
+Last Updated: 2026-11-10 (PERF-T1 Challenger C — APPROVED; P3.9 chain evidence-complete per spec v4 AC1-AC6; orchestrator close-out residuals noted)
 Current Branch: main
+
+## PERF-T1 (rank-phase profile) — Challenger C adversarial review — APPROVED (2026-11-10)
+
+**Verdict: APPROVED** (commit 67cccd1) — B's profile report is
+evidence-backed; all six verification probes passed. Independent
+evidence, B self-report NOT trusted:
+
+- **(a) Ack evidence — VERIFIED exactly.** Prod
+  `valuation_invalidation_acks` (read_only): 10 acks on 2026-11-08
+  13:40:05→16:48:11 = 5 events×8 dates (recorded 11-06 23:05–23:09,
+  the same 5 pending events noted at P39-T4-D) + 5 events×7 dates
+  (recorded intra-run 12:29–12:48) = **75 recomputes**, window
+  13:12:58→16:48:11 = **3.587h**, mean **2.87min/call** (B: 2.86).
+  No confounders: p32 dependency acks all 2026-10-20; detect
+  fallbacks ~80ms; residual 16:48→16:59 (~11min) = main valuation +
+  store + export. Total rank window 13:05→16:59 ≈ 3.9h fully
+  accounted. Pending events now 0.
+- **(b) Code path — VERIFIED.** engine.py:527-532 facts query has
+  only `metric_name IN` — no ticker filter; `tickers` subset used
+  only at :518-521 (companies), :661-665 (price `_want`), :674
+  (output loop). sec_shares_facts :558-566, filings acceptance
+  :585-606, corp-actions :608-614, `.map(_d)` + to_dict
+  materialization :643-650 all full-universe.
+  `_recompute([ticker], d)` → `compute_valuation_with_registry` →
+  `compute_valuation(tickers=...)` (consumer.py:499-512, 562-563,
+  1240-1247) — subset genuinely wasted on the batch stage.
+- **(c) ~75x estimate — CREDIBLE.** All 75 drain calls are
+  single-ticker full-universe loads; C's scaled probe: filtered
+  load+materialize ~0.6s vs ~315s full stage (this box). Realistic
+  filtered unit ~2-4s vs prod 171s → ~45-85x, consistent with ~75x.
+  Semantics caveat correctly flagged by B — member-ticker union is
+  REQUIRED (`by_ticker_metric.get(c_ticker)` engine.py:1194,
+  `_sec_issuer_winners` members :380-392/:1140,
+  `events_by_ticker.get(c_ticker)` :1243). F2 kwargs exist
+  (engine.py:485-492).
+- **(d) Scaled profile — REPRODUCED** on own %TEMP% copy:
+  `_recompute([ARWR],2026-11-06)` = **608s wall / 588s profiled,
+  13 queries / 2.18s SQL**, 10,800 to_dict calls = **474s (81%)**
+  (B: 658s/489s/74% — same structure, box variance). Batch stage
+  isolated: full load 20.9s + .map ~42s + to_dict ~252s vs filtered
+  ~0.6s.
+- **(e) Overlay ~2% — VERIFIED in substance.** C's issuer sweep on
+  fresh copy: 88 CIKs, mean 103ms, p95 158ms, max 329ms, total 9.0s,
+  **1,142 queries / 58 caps** — identical query/cap counts to B's
+  (62ms/5.5s on his box). Overlay is single-digit % of the engine
+  call either way.
+- **(f) Report fidelity — HIGH.** All cited numbers match
+  profile_out artifacts (1814s/1572q/6.5s full; 29.2s/1546q overlay;
+  12,252 to_dict/952.8s; 164.4s .map; issuer stats). Two minor
+  gaps → advisories.
+- **(g) Scope — CLEAN.** 67cccd1 = report + harness + blackboard
+  (EVENTS/TASKS/lock) only; zero source edits, as mandated.
+
+Advisories (non-blocking):
+- **C-P1-A1:** `recompute_*_result.json` absent from B's profile_out
+  (pstats + profile.txt present); report cites 658.3s wall vs pstats
+  619.4s (~6% — likely an earlier unlogged run).
+- **C-P1-A2:** `CountingConn.execute` times `execute()` only —
+  `fetchdf()` materialization (~21s for the 4.8M-row facts load on
+  this box) is counted as Python; "99.6% Python / SQL 6.5s"
+  understates DuckDB-side work. Conclusion unaffected (not a
+  query-plan problem; still ~1-2% even inclusive).
+- **C-P1-A3:** `consume_p32_events` (consumer.py:634+) has the same
+  per-(event,date) `_recompute` pattern — F1/F2 benefits it too;
+  unmentioned in report.
+- **C-P1-A4:** F1 wording — the member-ticker union must apply to
+  `sec_shares_facts`/`_sec_rows` and (derivatively) the acceptance
+  build, not only the facts query; stated explicitly for facts,
+  implicit elsewhere. Events map (:608-614) may stay a full scan
+  (2,406 rows, trivial).
+
+PERF-T1-D (critic final gate, D) registered.
 
 ## P39-T4-D — Critic D final gate — PASS (2026-11-13)
 
