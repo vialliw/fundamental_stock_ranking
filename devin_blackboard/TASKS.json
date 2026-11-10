@@ -669,7 +669,7 @@
     "id": "PERF-T1-D",
     "title": "Critic re-verify of PERF-T1 rank-phase profile report + fix ranking (independent full gate)",
     "role": "critic",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "PERF-T1"
     ],

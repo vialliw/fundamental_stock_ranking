@@ -1,5 +1,5 @@
 # Project State — Canonical Source
-Last Updated: 2026-11-10 (PERF-T1 Challenger C — APPROVED; P3.9 chain evidence-complete per spec v4 AC1-AC6; orchestrator close-out residuals noted)
+Last Updated: 2026-11-13 (PERF-T1-D Critic — PASS; rank-phase profile + fix ranking evidence-complete; F1 implementation-ready with union/ordering hazards documented)
 Current Branch: main
 
 ## PERF-T1 (rank-phase profile) — Challenger C adversarial review — APPROVED (2026-11-10)
@@ -73,6 +73,61 @@ Advisories (non-blocking):
   (2,406 rows, trivial).
 
 PERF-T1-D (critic final gate, D) registered.
+
+## PERF-T1-D — Critic D final gate — PASS (2026-11-13)
+
+**CRITIC-D verdict: PASS** (commit 67cccd1) — B/C self-reports NOT
+trusted; own probes on prod `data/fundamentals.duckdb` read_only +
+byte-copy `%TEMP%/perf_t1d/work.duckdb` (2,730,504,192 B exact):
+
+- **Ack arithmetic — VERIFIED EXACT.** 10 acks 2026-11-08 =
+  5 events×8 dates (recorded 11-06 23:05–23:09) + 5 events×7 dates
+  (recorded intra-run 12:29–12:48) = **75 recomputes**; consumed_scope
+  JSON confirms 8/7 dates per ack. Drain ~13:12:58→16:48:11 =
+  215.2 min/75 = **2.87 min mean**. Rank window 13:05:26→16:59:00
+  (rerun log) fully accounted; zero confounders (dep acks all
+  ≤2026-10-20; pending events now 0; ranking_results 11 dates).
+- **Code path — VERIFIED.** facts query engine.py:527-532 has no
+  ticker filter; sec_shares :558-566 / acceptance :585-606 /
+  corp-actions :608-614 / `.map(_d)`+to_dict :642-650 all
+  full-universe; subset only trims companies :518-521, `_want`
+  :661-665, output loop :674. `_recompute` →
+  `compute_valuation_with_registry` → `compute_valuation`
+  (consumer.py:504-512, :562-563, :1240-1247); consume() runs every
+  rank call cli.py:155-160.
+- **Reproduced — own copy:** `_recompute([ARWR],2026-11-06)` =
+  **325.4 s wall / 316.7 s profiled, 13 queries / 1.12 s SQL**;
+  Frame.to_dict **10,800 calls / 237.4 s = 75 %**; `engine._d`
+  14,446,644 calls (identical counts to B; box-variance wall only).
+  Scaled F1 check: ticker-filtered facts load **0.03 s / 4,625 rows**
+  vs unfiltered 7.8 s / 4,813,620 rows; filtered materialize 0.1 s vs
+  ~237 s — ~75× drain estimate credible-to-conservative.
+- **F1 soundness — CONFIRMED with implementation hazards.** Union
+  required at engine.py:391 (`sec_by_ticker.get(m.ticker)` via
+  `_sec_issuer_winners` :1139), :1194 (`by_ticker_metric.get(c_ticker)`),
+  :1243 (`events_by_ticker.get(c_ticker)`); existing `_want` :661-665
+  already computes tickers ∪ member tickers. C-P1-A4 confirmed: union
+  must cover sec_shares/_sec_rows + derivative acceptance accns.
+  Hazards for the follow-on task: (a) `issuers` load :619 happens
+  AFTER the facts query :527 — hoist it or pre-query member tickers;
+  (b) `tickers=None` must bypass filtering; (c) events may stay
+  full-scan (2,406 rows); (d) F2 kwargs engine.py:485-492 confirmed,
+  PIT-safe.
+- **Advisories adjudicated:** C-P1-A1 cosmetic (result JSON absent,
+  pstats 619.4 s vs cited 658.3 s wall ~6 % — plausible overhead);
+  C-P1-A2 confirmed understatement (fetchdf untimed in CountingConn;
+  conclusion unaffected); C-P1-A3 confirmed (consume_p32_events
+  :745-746 same pattern, benefits from F1); C-P1-A4 confirmed (union
+  scope wording).
+- **Scope clean** — 67cccd1 = report + harness + blackboard only.
+  **ACs met** — profile + quantification + root-cause + ranked fixes
+  + reproducible harness + registry-vs-baseline split; artifact
+  fidelity high (all cited numbers match profile_out).
+
+F1 is **implementation-ready** for a follow-on governed task;
+mandatory AC for that task: byte-identical `ranking_results` rows on
+a multi-class drain fixture (e.g. FOX/FOXA or Z/ZG recompute) plus a
+full-universe (`tickers=None`) regression run.
 
 ## P39-T4-D — Critic D final gate — PASS (2026-11-13)
 
