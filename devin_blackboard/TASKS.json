@@ -3,7 +3,7 @@
     "id": "PERF-T1",
     "title": "Profile rank/valuation phase — ~3.9h bottleneck in post-promotion daily run (2026-11-06 rerun)",
     "role": "executor",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [],
     "input_files": [
       "src/stock_fundamental/cli.py",
