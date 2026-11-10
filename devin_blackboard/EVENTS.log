@@ -6344,3 +6344,5 @@ VERDICT: APPROVED. P39-T4-D registered (critic final gate).
 [ORCHESTRATOR] P3.9 cycle CLOSED. T1->T2(F1,CERT,F2)->T3->T4 all B->C->D gates PASS. Registry schema+resolver shipped, 74/91 BINDING_COMPLETE certified seed, overlay consumes via cli.py, frozen-baseline evidence: 60 caps recovered, net_delta +48, coverage 55.82%, zero regressions. Residuals: prod seed promotion, 5 drain events, AZN share factor, ledger (g)/(c).
 
 [ORCHESTRATOR] P3.9 registry PROMOTED to production (2026-11-08): rebuilt certified state from committed artifacts (packets+verdicts+cert report) into temp copy, verified 196 bindings/193 reviews + resolver spot-checks (META/BRK/H/AZN resolve; FOX/V correctly NULL), then INSERTed into prod fundamentals.duckdb. Overlay now ACTIVE on next rank/daily run. ~60 caps expected to compute. Disclosure: temp seed DB was lost to %TEMP% cleanup — rebuild reconstructed rows from committed artifacts; cert reviews carry P39CERT-ids, review_at=2026-10-30T20:00Z per R-P39-2, source=p39_promotion_rebuild.
+
+[2026-11-10T21:09:18.251703+00:00] [EXECUTOR] claimed PERF-T1
