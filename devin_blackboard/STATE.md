@@ -1,6 +1,67 @@
 # Project State — Canonical Source
-Last Updated: 2026-11-13 (PERF-T1-D Critic — PASS; rank-phase profile + fix ranking evidence-complete; F1 implementation-ready with union/ordering hazards documented)
+Last Updated: 2026-11-23 (PERF-T13 Challenger — APPROVED; F1 ticker-filter diff verified sound, no behavioral drift on unfiltered path)
 Current Branch: main
+
+## PERF-T12 (F1 batch-stage ticker filter) — Challenger C adversarial review — APPROVED (2026-11-23)
+
+**Verdict: APPROVED** (commit 80ddc38) — the member-ticker union is
+complete and correctly sized; all documented hazards discharged.
+Independent evidence, A self-report NOT trusted:
+
+- **(a) Union completeness — VERIFIED.** `_filter` = resolved
+  tickers ∪ `issuers[class_map[t].issuer_key]` member tickers
+  (engine.py:545-553) drives `AND ticker IN (...)` on
+  normalized_facts (:564-568), sec_shares_facts (:597-603), and
+  market_corporate_actions (:648-650). Every member-ticker read
+  downstream is fed by a filtered structure:
+  `sec_by_ticker.get(m["ticker"])` :391 via `_sec_issuer_winners`
+  :1169-1171, `_price_row(c_ticker)` :1202 (via `_want=_filter`
+  :688-689), `by_ticker_metric.get(c_ticker)` :1224,
+  `events_by_ticker.get(c_ticker)` :1273. Requested-ticker-only
+  reads (:707/:958/:984/:1066/:1119) unaffected; `sibling_listed`
+  preserved — `cik_to_tickers` built from the pre-filter companies
+  frame (:513-517 vs :521).
+- **(b) Ordering — VERIFIED.** Pre-image grep: zero
+  class_map/issuers/bindings references between the old facts query
+  and the old load site; `bindings_by_hash` moved with the block
+  (:533-535).
+- **(c) Injection — VERIFIED.** All six kwargs keep caller
+  semantics (guards :526/:562/:595/:646 unchanged — no re-filter);
+  injected class_map + issuers None → union = requested tickers
+  only, consistent since `members=[]` downstream (:1027-1031) means
+  member legs never run.
+- **(d) tickers=None — VERIFIED.** `_tph` stays `""` (:542-543) →
+  byte-identical SQL; params identical (`query_df` `params or []`
+  duckdb.py:1156 ⇒ `[]` ≡ omitted).
+- **(e) Edge cases — VERIFIED.** Empty/all-unknown subset →
+  ` AND 1=0` (:554-558, no SQL error); member absent from
+  companies still enters `_filter` via issuers rows; unmapped
+  requested ticker contributes only itself (:548-549); empty
+  `_want` → `price_rows_asof([])` → `{}` (store.py:179-180).
+- **(f) No drift — VERIFIED.** Unfiltered path: identical query
+  strings/params, identical `_want` (:690-695); by_ticker_metric /
+  accns / events map unchanged.
+- **(g) Test fidelity — VERIFIED.** 5/5 `TestSubsetBatchLoads`
+  non-vacuous: the bounded-load spy asserts `seen[0]=={"AAA","BBB"}`
+  — pre-F1 returns `{"AAA","BBB","ZZZ"}` → fails. Subset-vs-universe
+  frame equality + multi-class cap (30000.0 = 100·100+100·200)
+  verified.
+- **(h) Gates — VERIFIED.** `pytest tests/unit/test_valuation.py`
+  86/86 (66.3s). Scale confirmed independently (prod read_only):
+  normalized_facts 9,528,815 → 20,822 rows for union
+  {ARWR,FOX,FOXA} (~458x) — ~75x drain estimate
+  credible-to-conservative.
+
+Advisories (non-blocking):
+- **C-T12-A1:** fixture has no member-tagged sec_shares_facts /
+  market_corporate_actions rows — union coverage of those two loads
+  rests on the shared `_tph`/`_ft`, not test data.
+- **C-T12-A2:** injecting `issuers` while `class_map=None` is
+  overwritten by the DB load — pre-existing quirk, unchanged.
+- **Bookkeeping note:** PERF-T12's `--done` was recorded by C
+  during this review (status flag lagged commit 80ddc38); the
+  commit also swept the untracked
+  `docs/tasks/consumer_drain_tuning_feasibility.md` into 3eea65b.
 
 ## PERF-T1 (rank-phase profile) — Challenger C adversarial review — APPROVED (2026-11-10)
 
