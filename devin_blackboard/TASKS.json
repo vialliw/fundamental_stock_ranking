@@ -687,5 +687,23 @@
     ],
     "acceptance_criteria": "Independent final gate over PERF-T1 (commit 67cccd1) with Challenger C's adversarial APPROVED findings as input — NOT a re-run of C's probes: (1) confirm the drain-attribution evidence — prod valuation_invalidation_acks 2026-11-08 13:40:05-16:48:11 = 10 events (5x8 dates recorded 11-06 23:05-23:09 + 5x7 dates recorded intra-run 12:29-12:48) = 75 (event,date) recomputes, mean 2.87min, no p32 drain confounder in window; (2) confirm the code path — engine.py:527-532 facts query has no ticker filter; tickers subset only trims companies (:518-521)/output loop (:674)/price _want (:661-665); _recompute -> compute_valuation_with_registry(tickers=[t]) confirmed (consumer.py:499-512, 562-563, 1240-1247); (3) sanity-check F1 ~75x fix estimate incl. semantics — member-ticker union required (by_ticker_metric.get(c_ticker) engine.py:1194, _sec_issuer_winners members :380-392/:1140, events_by_ticker.get(c_ticker) :1243, _want :662-665); F2 injection-kwarg hoist feasibility (engine.py:485-492); F3 vectorization upside (~62% batch stage); (4) adjudicate C advisories C-P1-A1 (recompute_*_result.json missing from %TEMP%/perf_rank/profile_out — pstats+profile.txt present; report cites 658.3s wall vs pstats 619.4s, ~6%), C-P1-A2 (CountingConn.execute times execute() only — fetchdf materialization ~21s facts load counted as Python; '99.6% Python' direction unaffected), C-P1-A3 (consume_p32_events same per-(event,date) _recompute pattern — F1 benefits it too, unmentioned), C-P1-A4 (F1 wording: sec_shares/acceptance filters need same member-ticker union as facts — stated for facts, implicit for the rest); (5) verdict whether PERF-T1 acceptance criteria (profile + quantification + root-cause report + reproducible harness, registry-vs-baseline split) are met. PASS or FAIL with evidence.",
     "assigned_to": "D"
+  },
+  {
+    "id": "PERF-T12",
+    "title": "F1: ticker-filter the compute_valuation batch stage (drain ~75x recompute speedup)",
+    "role": "executor",
+    "status": "in_progress",
+    "depends_on": [],
+    "input_files": [
+      "src/stock_fundamental/valuation/engine.py",
+      "src/stock_fundamental/valuation/consumer.py",
+      "docs/tasks/PERF_rank_phase_profile.md"
+    ],
+    "output_files": [
+      "src/stock_fundamental/valuation/engine.py",
+      "tests/unit/test_valuation.py"
+    ],
+    "acceptance_criteria": "Implement PERF-T1 fix F1: when compute_valuation is called with tickers=[...] (drain path), bound the normalized_facts batch load (engine.py:527-532), the sec_shares_facts load (:558-566), and the market_corporate_actions events load (:608-614) by the member-ticker UNION = resolved tickers U member tickers of each resolved ticker's issuer (class_map[ticker].issuer_key -> issuers[issuer_key] members). MANDATORY hazards (Critic D): (1) hoist the class_map/issuers/bindings load (currently :616-622) BEFORE the facts query — union cannot be computed otherwise; (2) member access sites by_ticker_metric.get(c_ticker) :1194, sec_by_ticker via _sec_issuer_winners :1139/:391, events_by_ticker.get(c_ticker) :1243 MUST keep working — filtering to only requested tickers regresses multi-class issuers to MISSING_DENOMINATOR; (3) tickers=None must bypass the filter entirely; (4) injected facts/sec_shares_facts/events_by_ticker keep caller semantics (no re-filter); (5) _want price-row set :661-665 may narrow to the same union when filtered. Verification ACs: (a) new unit test asserting a subset recompute returns rows identical to the full-universe run restricted to those tickers, on a fixture incl. a multi-class issuer; (b) full test suite green; (c) report measured filtered-vs-unfiltered facts-load scale on a temp DB copy if feasible.",
+    "assigned_to": "A"
   }
 ]
