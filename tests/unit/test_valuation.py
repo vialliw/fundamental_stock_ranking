@@ -1997,3 +1997,137 @@ class TestConsumer:
         acks = db.query_df("SELECT * FROM valuation_invalidation_acks")
         assert acks.empty
 
+
+
+class TestSubsetBatchLoads:
+    """PERF-T12 F1: ``tickers=[...]`` bounds the batch stage to the
+    member-ticker union — subset rows must equal the unfiltered run's
+    rows for the same tickers, multi-class legs included."""
+
+    def _multiclass_db(self, tmp_path):
+        db = _db(tmp_path, tickers=("AAA", "BBB", "ZZZ"))
+        instant, filed = date(2025, 10, 1), date(2025, 10, 2)
+        f_a = _stock("AAA", "shares_outstanding", 100.0, instant, filed,
+                     concept="dei:EntityCommonStockSharesOutstanding",
+                     unit="shares", accn="a1")
+        f_b = _stock("BBB", "shares_outstanding", 200.0, instant, filed,
+                     concept="dei:EntityCommonStockSharesOutstanding",
+                     unit="shares", accn="b1")
+        facts = (
+            [f for f in _full_facts("AAA")
+             if f["metric_name"] != "shares_outstanding"] + [f_a]
+            + [f for f in _full_facts("BBB")
+               if f["metric_name"] != "shares_outstanding"] + [f_b]
+            + _full_facts("ZZZ")
+        )
+        db.insert_normalized_facts(facts)
+        import yaml
+
+        def _fact_row(t):
+            r = db.query_df(
+                "SELECT * FROM normalized_facts WHERE ticker = ? AND "
+                "metric_name = 'shares_outstanding'",
+                [t],
+            ).iloc[0].to_dict()
+            keep = {"cik", "ticker", "taxonomy", "concept", "accn",
+                    "filed", "form", "fy", "fp", "frame", "start_date",
+                    "end_date", "instant_date", "unit", "value"}
+            out = {}
+            for k, v in r.items():
+                if k not in keep:
+                    continue
+                if pd.isna(v):
+                    out[k] = None
+                elif isinstance(v, (date, datetime)):
+                    out[k] = str(v)
+                elif isinstance(v, float):
+                    out[k] = int(v) if v.is_integer() else v
+                else:
+                    out[k] = v
+            return out
+
+        doc = {
+            "issuers": [{
+                "issuer_key": "ISS1", "provenance_ref": "r",
+                "classes": [
+                    {"economic_class_id": "CLASS_A",
+                     "instrument_role": "ORDINARY", "tickers": ["AAA"]},
+                    {"economic_class_id": "CLASS_B",
+                     "instrument_role": "ORDINARY", "tickers": ["BBB"]},
+                ],
+            }],
+            "fact_bindings": [
+                {"issuer_key": "ISS1", "economic_class_id": "CLASS_A",
+                 "provenance_ref": "r", "fact": _fact_row("AAA")},
+                {"issuer_key": "ISS1", "economic_class_id": "CLASS_B",
+                 "provenance_ref": "r", "fact": _fact_row("BBB")},
+            ],
+        }
+        p = tmp_path / "map.yaml"
+        p.write_text(yaml.safe_dump(doc), encoding="utf-8")
+        GovernanceLoader(db).load(parse_issuer_classes_yaml(p), "ref")
+        return db
+
+    @staticmethod
+    def _store():
+        return FakePriceStore({t: _price(t) for t in ("AAA", "BBB", "ZZZ")})
+
+    def test_subset_rows_identical_to_universe(self, tmp_path):
+        db = self._multiclass_db(tmp_path)
+        full = compute_valuation(db, D, "yfinance",
+                                 price_store=self._store())
+        sub = compute_valuation(db, D, "yfinance",
+                                price_store=self._store(),
+                                tickers=["AAA", "ZZZ"])
+        assert set(sub["ticker"]) == {"AAA", "ZZZ"}
+        pd.testing.assert_frame_equal(
+            full[full["ticker"].isin(["AAA", "ZZZ"])].reset_index(drop=True),
+            sub.reset_index(drop=True),
+        )
+
+    def test_subset_multiclass_cap_resolves(self, tmp_path):
+        db = self._multiclass_db(tmp_path)
+        sub = compute_valuation(db, D, "yfinance",
+                                price_store=self._store(), tickers=["AAA"])
+        row = sub.iloc[0]
+        # issuer cap = 100*100 (AAA leg) + 100*200 (BBB leg)
+        assert row["market_cap"] == pytest.approx(30000.0)
+        comps = parse_canonical_json(row["market_cap_components"])
+        assert {c["class_ticker"] for c in comps} == {"AAA", "BBB"}
+
+    def test_subset_load_bounded_to_member_union(self, tmp_path):
+        db = self._multiclass_db(tmp_path)
+        seen: list[set] = []
+        orig = db.query_df
+
+        def spy(sql, params=None):
+            df = orig(sql, params)
+            if "FROM normalized_facts" in sql:
+                seen.append(set(df["ticker"]) if not df.empty else set())
+            return df
+
+        db.query_df = spy
+        compute_valuation(db, D, "yfinance",
+                          price_store=self._store(), tickers=["AAA"])
+        assert seen and seen[0] == {"AAA", "BBB"}
+
+    def test_universe_load_unfiltered(self, tmp_path):
+        db = self._multiclass_db(tmp_path)
+        seen: list[set] = []
+        orig = db.query_df
+
+        def spy(sql, params=None):
+            df = orig(sql, params)
+            if "FROM normalized_facts" in sql:
+                seen.append(set(df["ticker"]) if not df.empty else set())
+            return df
+
+        db.query_df = spy
+        compute_valuation(db, D, "yfinance", price_store=self._store())
+        assert seen and seen[0] == {"AAA", "BBB", "ZZZ"}
+
+    def test_unknown_subset_returns_empty(self, tmp_path):
+        db = self._multiclass_db(tmp_path)
+        df = compute_valuation(db, D, "yfinance",
+                               price_store=self._store(), tickers=["NOPE"])
+        assert len(df) == 0

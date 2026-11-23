@@ -515,10 +515,47 @@ def compute_valuation(
     cik_to_tickers: dict[str, set[str]] = {}
     for _r in companies.to_dict("records"):
         cik_to_tickers.setdefault(str(_r["cik"]), set()).add(_r["ticker"])
-    if tickers is not None:
+    subset = tickers is not None
+    if subset:
         want = set(tickers)
         companies = companies[companies["ticker"].isin(want)]
     tickers = list(companies["ticker"])
+
+    # Governance loads are hoisted ahead of the batch stage: a subset
+    # call needs class_map/issuers to size the member-ticker union.
+    if class_map is None:
+        try:
+            class_map = current_class_map(db)
+            issuers = issuer_classes_by_issuer(db)
+            bindings = current_bindings(db)
+        except Exception:
+            class_map, issuers, bindings = {}, {}, []
+    bindings_by_hash = {
+        b["fact_identity_hash"]: b["economic_class_id"] for b in (bindings or [])
+    }
+
+    # --- subset load bound --------------------------------------------
+    # Drain calls arrive with a small ticker set; batch loads stay set-
+    # based but are bounded to the member-ticker union: resolved tickers
+    # plus every class sibling the multi-class legs read through
+    # by_ticker_metric / sec_by_ticker / events_by_ticker.
+    _ft: list[str] = []
+    _tph = ""
+    if subset:
+        _filter = set(tickers)
+        for _t in tickers:
+            _map = (class_map or {}).get(_t)
+            if _map is None:
+                continue
+            for _m in (issuers or {}).get(_map["issuer_key"], []):
+                if _m.get("ticker") is not None:
+                    _filter.add(_m["ticker"])
+        _ft = sorted(_filter)
+        _tph = (
+            " AND ticker IN (" + ", ".join("?" * len(_ft)) + ")"
+            if _ft
+            else " AND 1=0"
+        )
 
     # --- batch fact load (no per-ticker queries) ----------------------
     needed = STOCK_METRICS + FLOW_METRICS
@@ -527,8 +564,8 @@ def compute_valuation(
         facts = db.query_df(
             f"SELECT ticker, metric_name, concept, unit, value, start_date, "
             f"end_date, instant_date, fy, fp, form, filed, frame, accn, cik "
-            f"FROM normalized_facts WHERE metric_name IN ({ph})",
-            list(needed),
+            f"FROM normalized_facts WHERE metric_name IN ({ph}){_tph}",
+            list(needed) + _ft,
         )
     _FACT_COLS = [
         "ticker", "metric_name", "concept", "unit", "value", "start_date",
@@ -562,7 +599,8 @@ def compute_valuation(
                 "unit, value, instant_date, filing_date AS filed, "
                 "member_class FROM sec_shares_facts "
                 "WHERE eligible AND member_disposition = 'COMMON' "
-                "AND unit = 'shares'"
+                "AND unit = 'shares'" + _tph,
+                _ft,
             )
         except Exception:
             sec_shares_facts = pd.DataFrame()
@@ -608,21 +646,10 @@ def compute_valuation(
     if events_by_ticker is None:
         events_by_ticker = {}
         for r in db.query_df(
-            "SELECT * FROM market_corporate_actions WHERE source = ?",
-            [price_source],
+            "SELECT * FROM market_corporate_actions WHERE source = ?" + _tph,
+            [price_source] + _ft,
         ).to_dict("records"):
             events_by_ticker.setdefault(r["ticker"], []).append(r)
-
-    if class_map is None:
-        try:
-            class_map = current_class_map(db)
-            issuers = issuer_classes_by_issuer(db)
-            bindings = current_bindings(db)
-        except Exception:
-            class_map, issuers, bindings = {}, {}, []
-    bindings_by_hash = {
-        b["fact_identity_hash"]: b["economic_class_id"] for b in (bindings or [])
-    }
 
     # curated fact adjudications keyed by fact_identity_hash — PIT-
     # applied per price_asof session downstream
@@ -658,11 +685,14 @@ def compute_valuation(
     # Injected stores without the batch method keep the per-ticker
     # path so the test seam is unchanged.
     if hasattr(price_store, "price_rows_asof"):
-        _want = set(tickers)
-        for _members in (issuers or {}).values():
-            for _m in _members:
-                if _m.get("ticker") is not None:
-                    _want.add(_m["ticker"])
+        if subset:
+            _want = set(_filter)
+        else:
+            _want = set(tickers)
+            for _members in (issuers or {}).values():
+                for _m in _members:
+                    if _m.get("ticker") is not None:
+                        _want.add(_m["ticker"])
         _price_row = price_store.price_rows_asof(
             sorted(_want), D, price_source
         ).get
