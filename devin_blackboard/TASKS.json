@@ -710,7 +710,7 @@
     "id": "PERF-T13",
     "title": "Challenger review of PERF-T12 F1 ticker-filter diff",
     "role": "challenger",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "PERF-T12"
     ],
