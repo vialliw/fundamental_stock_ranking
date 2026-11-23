@@ -692,7 +692,7 @@
     "id": "PERF-T12",
     "title": "F1: ticker-filter the compute_valuation batch stage (drain ~75x recompute speedup)",
     "role": "executor",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [],
     "input_files": [
       "src/stock_fundamental/valuation/engine.py",
@@ -705,5 +705,46 @@
     ],
     "acceptance_criteria": "Implement PERF-T1 fix F1: when compute_valuation is called with tickers=[...] (drain path), bound the normalized_facts batch load (engine.py:527-532), the sec_shares_facts load (:558-566), and the market_corporate_actions events load (:608-614) by the member-ticker UNION = resolved tickers U member tickers of each resolved ticker's issuer (class_map[ticker].issuer_key -> issuers[issuer_key] members). MANDATORY hazards (Critic D): (1) hoist the class_map/issuers/bindings load (currently :616-622) BEFORE the facts query — union cannot be computed otherwise; (2) member access sites by_ticker_metric.get(c_ticker) :1194, sec_by_ticker via _sec_issuer_winners :1139/:391, events_by_ticker.get(c_ticker) :1243 MUST keep working — filtering to only requested tickers regresses multi-class issuers to MISSING_DENOMINATOR; (3) tickers=None must bypass the filter entirely; (4) injected facts/sec_shares_facts/events_by_ticker keep caller semantics (no re-filter); (5) _want price-row set :661-665 may narrow to the same union when filtered. Verification ACs: (a) new unit test asserting a subset recompute returns rows identical to the full-universe run restricted to those tickers, on a fixture incl. a multi-class issuer; (b) full test suite green; (c) report measured filtered-vs-unfiltered facts-load scale on a temp DB copy if feasible.",
     "assigned_to": "A"
+  },
+  {
+    "id": "PERF-T13",
+    "title": "Challenger review of PERF-T12 F1 ticker-filter diff",
+    "role": "challenger",
+    "status": "todo",
+    "depends_on": [
+      "PERF-T12"
+    ],
+    "input_files": [
+      "src/stock_fundamental/valuation/engine.py",
+      "tests/unit/test_valuation.py",
+      "docs/tasks/PERF_rank_phase_profile.md"
+    ],
+    "output_files": [
+      "devin_blackboard/EVENTS.log",
+      "devin_blackboard/STATE.md"
+    ],
+    "acceptance_criteria": "Adversarial review of commit 80ddc38 (git show). Verify: (1) union completeness — every member-fact access path (by_ticker_metric.get(c_ticker), sec_by_ticker via _sec_issuer_winners/_sec_single_class_winner, events_by_ticker.get(c_ticker), _price_row(c_ticker)) is fed by the union; (2) ordering — class_map/issuers loaded before union computation; injection semantics unchanged when class_map injected but issuers None and vice versa; (3) tickers=None path byte-identical to before (no _tph on any query); (4) edge cases: tickers=[] , unknown ticker, member ticker absent from companies, subset without governance tables present; (5) test fidelity — the 5 new tests non-vacuous (would fail without the fix); (6) no behavioral drift on unfiltered run (by_ticker_metric contents, accns set, events map). Verdict APPROVED or NEEDS-WORK with file:line evidence.",
+    "assigned_to": "C"
+  },
+  {
+    "id": "PERF-T14",
+    "title": "Critic re-verify of PERF-T12 F1 implementation (independent final gate)",
+    "role": "critic",
+    "status": "todo",
+    "depends_on": [
+      "PERF-T13"
+    ],
+    "input_files": [
+      "src/stock_fundamental/valuation/engine.py",
+      "tests/unit/test_valuation.py",
+      "devin_blackboard/STATE.md",
+      "data/fundamentals.duckdb"
+    ],
+    "output_files": [
+      "devin_blackboard/EVENTS.log",
+      "devin_blackboard/STATE.md"
+    ],
+    "acceptance_criteria": "Independent re-verification — do not trust prior reports: re-run new tests + valuation-focused suite; re-derive union completeness from member-access call sites; own probe on temp copy or read_only prod fundamentals.duckdb quantifying filtered-vs-unfiltered load; verify drain path consumer.py:563/:746 passes tickers through compute_valuation_with_registry -> compute_valuation unchanged; adjudicate any C advisories; verify drain semantics (ack/payload) untouched. Verdict PASS or FAIL with evidence.",
+    "assigned_to": "D"
   }
 ]
