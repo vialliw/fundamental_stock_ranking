@@ -730,7 +730,7 @@
     "id": "PERF-T14",
     "title": "Critic re-verify of PERF-T12 F1 implementation (independent final gate)",
     "role": "critic",
-    "status": "todo",
+    "status": "in_progress",
     "depends_on": [
       "PERF-T13"
     ],
