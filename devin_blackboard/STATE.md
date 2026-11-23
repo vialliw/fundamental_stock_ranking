@@ -1,6 +1,50 @@
 # Project State — Canonical Source
-Last Updated: 2026-11-23 (PERF-T13 Challenger — APPROVED; F1 ticker-filter diff verified sound, no behavioral drift on unfiltered path)
+Last Updated: 2026-11-23 (PERF-T14 Critic D — PASS; F1 verified production-ready, final gate closed)
 Current Branch: main
+
+## PERF-T14 (F1 final gate) — Critic D independent review — PASS (2026-11-23)
+
+**Verdict: PASS** (commit 80ddc38) — F1 is production-ready for the next
+nightly run. Every prior self-report re-verified independently (prod
+`data/fundamentals.duckdb` accessed read_only only):
+
+- **Union completeness — VERIFIED.** All member-ticker reads trace to a
+  union-bounded structure: `sec_by_ticker.get(m.ticker)` :391 via
+  `_sec_issuer_winners` :1169-1170, `_price_row(c_ticker)` :1202 via
+  `_want=_filter` :688-689, `by_ticker_metric.get(c_ticker)` :1224,
+  `events_by_ticker.get(c_ticker)` :1273. `members` :1027-1031 built from
+  the same `class_map`/`issuers` as `_filter` :545-552 — no escape path.
+  `sibling_listed` preserved via pre-filter `cik_to_tickers` :514-517.
+- **Ordering — VERIFIED.** Pre-image grep: zero governance refs between
+  old facts query :530 and old load site :616; hoist :526-535 is
+  pre-image-safe (only query order changes — unobservable).
+- **Injection — VERIFIED.** Guards :562/:595/:646 unchanged; injected
+  frames never re-filtered; `class_map`+`issuers=None` injection →
+  union=requested only, consistent (`members=[]` downstream).
+- **tickers=None — VERIFIED byte-identical** at runtime: all three SQL
+  strings identical, params equivalent (`params or []`, duckdb.py:1156);
+  `_want` formula unchanged :690-695.
+- **Gates — VERIFIED.** `pytest test_valuation + test_p39_engine +
+  test_price_rows_asof -x -q` = **111/111 passed in 63.07s**.
+- **Own scale probe (prod read_only).** normalized_facts: 4,813,620
+  rows/1,131 tickers/16.50s unfiltered vs union {ARWR} 4,625 rows/0.02s,
+  {Z,ZG} 8,670/0.06s, {FOX,FOXA} 6,762/0.05s (~1040x row reduction).
+  Member-tagged coverage proven on all three bound loads: sec_shares
+  bound on {NWS,NWSA} → 32 CLASS_A+CLASS_B rows across both siblings;
+  events bound on {Z,ZG} → ZG-only Stock Split; {CENT,CENTA} → both.
+- **Drain path — VERIFIED unchanged.** consumer.py absent from 80ddc38
+  (stat: engine.py + test_valuation.py + EVENTS.log only); `_recompute`
+  :499-512 → `compute_valuation_with_registry` :1222-1247 →
+  `compute_valuation(tickers=...)`; txn/ack semantics untouched.
+- **Advisories.** C-T12-A1 DISCHARGED (shared `_tph`/`_ft` on all three
+  loads; member-tagged coverage now proven on prod — residual
+  test-fidelity note only). C-T12-A2 confirmed pre-existing, cosmetic,
+  unchanged.
+
+**Expected nightly drain:** ~75 recomputes × ~1-5s ≈ **2-5 min** (was
+3.58h at 2.87min/call — facts materialization dominates and scales with
+the ~1040x-smaller union frames; ~75-100x speedup, consistent with C's
+credible-to-conservative 75x).
 
 ## PERF-T12 (F1 batch-stage ticker filter) — Challenger C adversarial review — APPROVED (2026-11-23)
 
