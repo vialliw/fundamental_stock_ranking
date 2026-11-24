@@ -806,7 +806,7 @@
     "id": "SCHED-T2b",
     "title": "Challenger delta-review of C-SCHED-F1 README fix",
     "role": "challenger",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "SCHED-T2"
     ],
