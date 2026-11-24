@@ -766,7 +766,7 @@
     "id": "SCHED-T2",
     "title": "Challenger review of SCHED-T1 schedule change + guard edit",
     "role": "challenger",
-    "status": "todo",
+    "status": "in_progress",
     "depends_on": [
       "SCHED-T1"
     ],

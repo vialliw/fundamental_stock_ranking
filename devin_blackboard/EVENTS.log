@@ -6376,3 +6376,4 @@ VERDICT: PASS — PERF-T1 acceptance criteria met. F1 is implementation-ready fo
 
 [2026-11-24T09:54:44.051292+00:00] [ORCHESTRATOR] claimed SCHED-T1
 [2026-11-24T09:54:47.731427+00:00] [ORCHESTRATOR] completed SCHED-T1 -> Shipped at commit 8ed072c (orchestrator-A, direct user request). Guard: default session date = today-1d (verified --check on 2026-11-24 evaluates 2026-11-23 -> TRADING); --check --date 2026-11-26 Thanksgiving -> NON-TRADING; --date 2026-11-28 Saturday -> NON-TRADING; fail-open preserved. Trigger: Set-ScheduledTask Daily -At 06:00 -> Get-ScheduledTask shows MSFT_TaskDailyTrigger DaysInterval=1 StartBoundary 2026-11-24T06:00+00:00, action/principal untouched. Effective run days Tue-Sat mornings; goal met: as-of = last trading date.
+[2026-11-24T09:55:35.422284+00:00] [CHALLENGER] claimed SCHED-T2
