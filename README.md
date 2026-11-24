@@ -273,15 +273,18 @@ not part of the daily run.
 
 ## Scheduled daily runs (Task Scheduler)
 
-The `FundamentalRanking-Daily` task runs `daily` every **weekday at
-23:00 local time** via `scripts/run_daily_scheduled.py`. The wrapper
-checks the configured exchange calendar (`valuation.exchange_calendar`,
-`XNYS`) first — weekends and market holidays exit quietly without
-running, while early-close days still run. It uses `pythonw.exe`, so
+The `FundamentalRanking-Daily` task fires **every day at 06:00 local
+time** via `scripts/run_daily_scheduled.py`. The wrapper runs `daily`
+only when **yesterday** was a trading session on the configured exchange
+calendar (`valuation.exchange_calendar`, `XNYS`) — i.e. the morning
+after each session, once the provider's daily bar is settled, so
+`market data as-of` equals the last trading date. Sunday/Monday
+mornings and post-holiday mornings exit quietly without running;
+early-close days still run the next morning. It uses `pythonw.exe`, so
 no console window appears; output goes to `data/output/daily_task.log`.
 
 ```powershell
-# dry-run the trading-day check for any date
+# dry-run the session-date check (evaluates yesterday by default)
 python scripts\run_daily_scheduled.py --check --date 2026-11-26
 
 # fire the task manually
@@ -299,9 +302,11 @@ Start-ScheduledTask -TaskName 'FundamentalRanking-Daily'
 
 ### Recovering missed days
 
-Only the *snapshot* is lost on a missed day — prices refetch their
-whole window on the next run, and classification resolves labels
-as-of each date, so point-in-time correctness holds. To backfill a
+Only the *snapshot* is lost on a missed day — prices delta-fetch with a
+~14-calendar-day lookback behind `last_stored` on the next run (a gap
+longer than that is re-covered by the weekly
+`FundamentalRanking-PriceRevalidate` task), and classification resolves
+labels as-of each date, so point-in-time correctness holds. To backfill a
 missed **trading** day (oldest first):
 
 ```powershell
