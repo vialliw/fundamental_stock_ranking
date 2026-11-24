@@ -801,5 +801,24 @@
     ],
     "acceptance_criteria": "Independent final gate — re-run every SCHED-T1 AC yourself: fresh --check probes on a weekday, a weekend, Thanksgiving 2026-11-26, Christmas period; Get-ScheduledTask trigger + action + principal independently inspected; git show 8ed072c scope audit; adjudicate any C advisories; confirm no regression path (e.g. a future manual `--date` invocation, calendar-outage fail-open, subprocess cwd/log handling untouched). Confirm the actual goal is met: next run 2026-11-25 06:00 evaluates 2026-11-24 -> TRADING -> runs -> fetches through 11-24. Verdict PASS or FAIL with command-output evidence.",
     "assigned_to": "D"
+  },
+  {
+    "id": "SCHED-T2b",
+    "title": "Challenger delta-review of C-SCHED-F1 README fix",
+    "role": "challenger",
+    "status": "in_progress",
+    "depends_on": [
+      "SCHED-T2"
+    ],
+    "input_files": [
+      "README.md",
+      "scripts/run_daily_scheduled.py"
+    ],
+    "output_files": [
+      "devin_blackboard/EVENTS.log",
+      "devin_blackboard/STATE.md"
+    ],
+    "acceptance_criteria": "Delta review of commit b83521b discharging C-SCHED-F1 (+ A3). Verify: (1) README schedule paragraph now matches reality — Daily 06:00 trigger, yesterday-session guard, Sat mornings run, Sun/Mon + post-holiday mornings skip; (2) no remaining stale claims in README re: schedule/weekend behavior (--check example semantics, missed-run/backfill section consistent with delta-fetch wording); (3) the 14-day lookback + weekly revalidate claim in the new text is accurate vs runner.py; (4) no other doc in the repo contradicts the new schedule (grep docs/ for 23:00/weekday/daily schedule references). Verdict APPROVED or NEEDS-WORK.",
+    "assigned_to": "C"
   }
 ]
