@@ -746,5 +746,60 @@
     ],
     "acceptance_criteria": "Independent re-verification — do not trust prior reports: re-run new tests + valuation-focused suite; re-derive union completeness from member-access call sites; own probe on temp copy or read_only prod fundamentals.duckdb quantifying filtered-vs-unfiltered load; verify drain path consumer.py:563/:746 passes tickers through compute_valuation_with_registry -> compute_valuation unchanged; adjudicate any C advisories; verify drain semantics (ack/payload) untouched. Verdict PASS or FAIL with evidence.",
     "assigned_to": "D"
+  },
+  {
+    "id": "SCHED-T1",
+    "title": "Daily job reschedule: Daily 06:00 trigger + guard evaluates yesterday's session",
+    "role": "executor",
+    "status": "in_progress",
+    "depends_on": [],
+    "input_files": [
+      "scripts/run_daily_scheduled.py"
+    ],
+    "output_files": [
+      "scripts/run_daily_scheduled.py"
+    ],
+    "acceptance_criteria": "Implement the daily-job reschedule so nightly output's market data as-of equals the last trading date. Root cause: 23:00 GMT trigger ran ~2h after US close before yfinance published the daily bar (prod evidence: zero market_prices rows for run date across all nights; pipeline requests end=today via fetch_end=end+1d at cli.py:951/runner.py:129). Implementation shipped at commit 8ed072c + system trigger change: (1) scripts/run_daily_scheduled.py guard now evaluates date.today()-1d (session date) instead of today — run the morning AFTER each trading session; --date flag documented as 'session date to evaluate (default: yesterday)'; docstring updated; timedelta imported. (2) Task Scheduler 'FundamentalRanking-Daily' trigger replaced Mon-Fri 23:00 weekly with Daily 06:00 (DaysInterval=1, StartBoundary 2026-11-24T06:00, MSFT_TaskDailyTrigger) — fires every morning; guard decides. ACs: (a) --check default evaluates yesterday (verified: 2026-11-23 -> TRADING on 2026-11-24); (b) --check --date 2026-11-26 (Thanksgiving) -> NON-TRADING; --date 2026-11-28 (Saturday) -> NON-TRADING; (c) Get-ScheduledTask trigger = daily 06:00, action/principal unchanged; (d) fail-open on calendar outage preserved; (e) non-trading exit 0 preserved. Semantics: Tue-Sat mornings run, Sun/Mon mornings + post-holiday mornings auto-skip; missed runs self-heal via delta-fetch lookback (runner.py last_stored-14d).",
+    "assigned_to": "A"
+  },
+  {
+    "id": "SCHED-T2",
+    "title": "Challenger review of SCHED-T1 schedule change + guard edit",
+    "role": "challenger",
+    "status": "todo",
+    "depends_on": [
+      "SCHED-T1"
+    ],
+    "input_files": [
+      "scripts/run_daily_scheduled.py",
+      "src/stock_fundamental/cli.py",
+      "src/stock_fundamental/valuation/runner.py",
+      "scripts/run_revalidate_scheduled.py"
+    ],
+    "output_files": [
+      "devin_blackboard/EVENTS.log",
+      "devin_blackboard/STATE.md"
+    ],
+    "acceptance_criteria": "Adversarial review of commit 8ed072c (git show) + live task state — do NOT trust the orchestrator's report. Verify: (1) diff correctness — yesterday default, timedelta import, docstring/--date help text consistent, no stale 'today' wording left; (2) session-date semantics — walk the calendar edge cases: Mon-morning (yesterday=Sun) skips, Sat-morning (yesterday=Fri) runs, holiday-morning skips, early-close day still runs next morning, DST (BST: 06:00 local = 01:00 ET) still post-publication, missed-Saturday self-heals via delta lookback; (3) trigger — Get-ScheduledTask independently confirms Daily 06:00 + action/principal/settings unchanged (no other trigger mutations); (4) blast radius — any other caller/test/doc assuming today-semantics (grep run_daily_scheduled, _trading_day); does `daily` internals (end=date.today() cli.py:951, analysis_date) behave correctly when run on a non-trading calendar date (Sat run -> end=Sat still fetches Fri bar); (5) run_revalidate_scheduled.py unaffected; (6) any correctness hole the AC set missed. Verdict APPROVED or NEEDS-WORK with file:line evidence.",
+    "assigned_to": "C"
+  },
+  {
+    "id": "SCHED-T3",
+    "title": "Critic re-verify of SCHED-T1 schedule change (independent final gate)",
+    "role": "critic",
+    "status": "todo",
+    "depends_on": [
+      "SCHED-T2"
+    ],
+    "input_files": [
+      "scripts/run_daily_scheduled.py",
+      "devin_blackboard/STATE.md"
+    ],
+    "output_files": [
+      "devin_blackboard/EVENTS.log",
+      "devin_blackboard/STATE.md"
+    ],
+    "acceptance_criteria": "Independent final gate — re-run every SCHED-T1 AC yourself: fresh --check probes on a weekday, a weekend, Thanksgiving 2026-11-26, Christmas period; Get-ScheduledTask trigger + action + principal independently inspected; git show 8ed072c scope audit; adjudicate any C advisories; confirm no regression path (e.g. a future manual `--date` invocation, calendar-outage fail-open, subprocess cwd/log handling untouched). Confirm the actual goal is met: next run 2026-11-25 06:00 evaluates 2026-11-24 -> TRADING -> runs -> fetches through 11-24. Verdict PASS or FAIL with command-output evidence.",
+    "assigned_to": "D"
   }
 ]
