@@ -787,7 +787,7 @@
     "id": "SCHED-T3",
     "title": "Critic re-verify of SCHED-T1 schedule change (independent final gate)",
     "role": "critic",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "SCHED-T2"
     ],
