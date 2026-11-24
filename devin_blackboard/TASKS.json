@@ -751,7 +751,7 @@
     "id": "SCHED-T1",
     "title": "Daily job reschedule: Daily 06:00 trigger + guard evaluates yesterday's session",
     "role": "executor",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [],
     "input_files": [
       "scripts/run_daily_scheduled.py"
