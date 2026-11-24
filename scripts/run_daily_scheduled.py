@@ -1,10 +1,12 @@
 """Task-Scheduler guard for the `daily` orchestrator.
 
-Runs ``python -m stock_fundamental.cli daily`` only when today is a
-trading session on the configured exchange calendar
-(``valuation.exchange_calendar``, currently ``XNYS`` via
+The task fires every morning (after the prior US close has been
+published), so this guard evaluates **yesterday**: runs
+``python -m stock_fundamental.cli daily`` only when the previous
+calendar day was a trading session on the configured exchange
+calendar (``valuation.exchange_calendar``, currently ``XNYS`` via
 ``exchange_calendars`` — so weekends and market holidays skip, while
-early-close days still run). On non-trading days it exits 0 quietly.
+early-close days still run the next morning). Otherwise exits 0 quietly.
 
 Usage:
     python scripts/run_daily_scheduled.py            # guard + run
@@ -17,7 +19,7 @@ from __future__ import annotations
 import argparse
 import subprocess
 import sys
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -52,12 +54,12 @@ def main() -> int:
     ap.add_argument("--check", action="store_true",
                     help="print the trading-day decision; do not run")
     ap.add_argument("--date", type=str, default=None,
-                    help="evaluate this date YYYY-MM-DD (default: today)")
+                    help="session date to evaluate YYYY-MM-DD (default: yesterday)")
     args = ap.parse_args()
 
     d = (
         datetime.strptime(args.date, "%Y-%m-%d").date()
-        if args.date else date.today()
+        if args.date else date.today() - timedelta(days=1)
     )
     verdict = _trading_day(d)
 
