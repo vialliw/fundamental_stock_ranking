@@ -79,16 +79,16 @@ def _tier_short(r) -> str:
     return "NONE"
 
 
-def _row(r) -> str:
+def _row(r, side: str) -> str:
     fl = r.red_flags if isinstance(r.red_flags, str) and r.red_flags else "-"
     val = f"{r.valuation_score:.0f}" if pd.notna(r.valuation_score) else "n/a"
-    return (f"| {r.ticker} | {int(r['rank'])} | {r.composite_score:.1f} "
+    return (f"| {side} | {r.ticker} | {int(r['rank'])} | {r.composite_score:.1f} "
             f"| {r.confidence_adjusted_score:.1f} | {int(r.data_quality_score)} "
             f"| {r.investment_status} | {val} | {fl} |")
 
 
-HDR = ("| ticker | rank | comp | adj | DQ | status | val | flags |\n"
-       "|---|---|---|---|---|---|---|---|")
+HDR = ("| side | ticker | rank | comp | adj | DQ | status | val | flags |\n"
+       "|---|---|---|---|---|---|---|---|---|")
 
 VAL_LONG_EXP = 20    # below -> long entry is expensive (ran up)
 VAL_SHORT_CHEAP = 70  # above -> short screens cheap (value-trap risk)
@@ -167,21 +167,19 @@ def main() -> int:
          f"{len(pairs)}\n"]
     for ind, n, _, _, b, w in pairs:
         L += [f"\n### {ind} (n={n})\n", HDR, "\n",
-              "**LONG**  \n", _row(b), "\n", _val_note(b, "long") or "",
-              "**SHORT**  \n", _row(w), "\n", _val_note(w, "short") or "",
+              _row(b, "LONG"), "\n", _row(w, "SHORT"), "\n",
+              _val_note(b, "long") or "", _val_note(w, "short") or "",
               f"- long: {b.why_good}\n- short: {w.why_bad}\n"]
     L += ["\n## STRONG longs, FAIR counterparty (report anyway)\n"]
     for ind, n, _, st, b, w in one_long:
         L += [f"\n### {ind} (n={n})\n", HDR, "\n",
-              "**LONG**  \n", _row(b), "\n", _val_note(b, "long") or "",
-              f"**SHORT ({st})**  \n", _row(w), "\n",
-              _val_note(w, "short") or ""]
+              _row(b, "LONG"), "\n", _row(w, f"SHORT ({st})"), "\n",
+              _val_note(b, "long") or "", _val_note(w, "short") or ""]
     L += ["\n## STRONG shorts, FAIR counterparty (report anyway)\n"]
     for ind, n, lt, _, b, w in one_short:
         L += [f"\n### {ind} (n={n})\n", HDR, "\n",
-              "**SHORT**  \n", _row(w), "\n", _val_note(w, "short") or "",
-              f"**LONG ({lt})**  \n", _row(b), "\n",
-              _val_note(b, "long") or ""]
+              _row(w, "SHORT"), "\n", _row(b, f"LONG ({lt})"), "\n",
+              _val_note(w, "short") or "", _val_note(b, "long") or ""]
 
     rel = df[df.data_quality_score >= DQ_GATE]
     L += ["\n## Universe standouts (any industry)\n\n",
