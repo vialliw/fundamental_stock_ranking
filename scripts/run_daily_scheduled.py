@@ -91,7 +91,8 @@ def main() -> int:
             log.write(f"\n===== longshort_report {datetime.now():%Y-%m-%d %H:%M:%S} =====\n")
             log.flush()
             subprocess.run(
-                [sys.executable, "scripts/longshort_report.py", "--quiet"],
+                [sys.executable, "scripts/longshort_report.py",
+                 "--quiet", "--publish"],
                 cwd=REPO_ROOT,
                 stdout=log,
                 stderr=subprocess.STDOUT,

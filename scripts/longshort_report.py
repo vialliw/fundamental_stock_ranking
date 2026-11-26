@@ -20,11 +20,13 @@ Usage:
     python scripts/longshort_report.py --date 2026-11-25
     python scripts/longshort_report.py --no-file       # stdout only
     python scripts/longshort_report.py --quiet         # file only, no dump
+    python scripts/longshort_report.py --publish       # + git commit reports/ and push
 """
 
 from __future__ import annotations
 
 import argparse
+import subprocess
 from datetime import date
 from pathlib import Path
 
@@ -32,6 +34,7 @@ import pandas as pd
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 OUT_DIR = REPO_ROOT / "data" / "output"
+PUBLISH_DIR = REPO_ROOT / "reports"
 
 DQ_GATE = 50
 MIN_N = 3
@@ -130,6 +133,8 @@ def main() -> int:
     ap.add_argument("--no-file", action="store_true")
     ap.add_argument("--quiet", action="store_true",
                     help="write the file only; do not dump the report")
+    ap.add_argument("--publish", action="store_true",
+                    help="also copy to reports/, git commit + push")
     args = ap.parse_args()
 
     path = (OUT_DIR / f"ranking_{args.date}.parquet"
@@ -201,7 +206,30 @@ def main() -> int:
         out = OUT_DIR / f"longshort_report_{asof}.md"
         out.write_text(text, encoding="utf-8")
         print(f"written: {out}")
+    if args.publish:
+        try:
+            PUBLISH_DIR.mkdir(exist_ok=True)
+            pub = PUBLISH_DIR / f"longshort_report_{asof}.md"
+            pub.write_text(text, encoding="utf-8")
+            _git("add", str(pub.relative_to(REPO_ROOT)))
+            if _git("status", "--porcelain", "reports/").strip():
+                _git("commit", "-m",
+                     f"report: long/short candidates {asof} [auto]")
+                _git("push")
+                print(f"published: {pub}")
+            else:
+                print(f"published: {pub} unchanged (already committed)")
+        except Exception as exc:  # noqa: BLE001
+            print(f"publish failed (report still written locally): {exc}")
     return 0
+
+
+def _git(*args: str) -> str:
+    r = subprocess.run(["git", *args], cwd=REPO_ROOT,
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args)} failed: {r.stderr.strip()}")
+    return r.stdout
 
 
 if __name__ == "__main__":
