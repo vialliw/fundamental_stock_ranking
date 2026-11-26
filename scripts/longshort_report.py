@@ -19,6 +19,7 @@ Usage:
     python scripts/longshort_report.py                 # latest parquet
     python scripts/longshort_report.py --date 2026-11-25
     python scripts/longshort_report.py --no-file       # stdout only
+    python scripts/longshort_report.py --quiet         # file only, no dump
 """
 
 from __future__ import annotations
@@ -89,11 +90,46 @@ def _row(r) -> str:
 HDR = ("| ticker | rank | comp | adj | DQ | status | val | flags |\n"
        "|---|---|---|---|---|---|---|---|")
 
+VAL_LONG_EXP = 20    # below -> long entry is expensive (ran up)
+VAL_SHORT_CHEAP = 70  # above -> short screens cheap (value-trap risk)
+
+
+def _val_note(r, side: str) -> str | None:
+    if pd.isna(r.valuation_score):
+        return None
+    v = r.valuation_score
+    if side == "long" and v < VAL_LONG_EXP:
+        return (f"- val {v:.0f} — **expensive entry** (likely already ran "
+                "up; fundamentals score is price-blind)\n")
+    if side == "short" and v > VAL_SHORT_CHEAP:
+        return (f"- val {v:.0f} — **screens cheap** (possible value trap; "
+                "verify the weakness before shorting)\n")
+    return None
+
+
+GUIDE = (
+    "\n### How to read this report\n"
+    "- **comp / adj / rank** — fundamentals composite (SEC-filings driven, "
+    "quarterly cadence). A price move does NOT change these — a candidate "
+    "that rockets stays STRONG; check `val` before entry.\n"
+    f"- **val** — valuation_score 0–100, higher = cheaper. Telemetry only "
+    "(not in composite; pre-OD4 gate) — the price-sensitive escape valve.\n"
+    f"  - LONG val <{VAL_LONG_EXP} → expensive entry (annotated below)\n"
+    f"  - SHORT val >{VAL_SHORT_CHEAP} → possible value trap (annotated)\n"
+    "- **flags** — NEGATIVE_FCF / DILUTION / HIGH_LEVERAGE / "
+    "COLLAPSING_REVENUE\n"
+    "- **Tiers** — STRONG long = GOOD + DQ≥70 + adj≥60; STRONG short = "
+    "HIGH_RISK or flagged WEAK + comp≤40; one-sided signals reported "
+    "deliberately per the asymmetric rule.\n"
+)
+
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--date", type=str, default=None)
     ap.add_argument("--no-file", action="store_true")
+    ap.add_argument("--quiet", action="store_true",
+                    help="write the file only; do not dump the report")
     args = ap.parse_args()
 
     path = (OUT_DIR / f"ranking_{args.date}.parquet"
@@ -126,22 +162,26 @@ def main() -> int:
     L = [f"# Long/Short candidate report — {asof}\n",
          f"_Source: `{path.name}` — {len(df)} tickers; DQ gate {DQ_GATE}; "
          f"industries with n>={MIN_N}_\n",
+         GUIDE,
          f"\n## IDEAL pairs (STRONG long vs STRONG short, same industry): "
          f"{len(pairs)}\n"]
     for ind, n, _, _, b, w in pairs:
         L += [f"\n### {ind} (n={n})\n", HDR, "\n",
-              "**LONG**  \n", _row(b), "\n", "**SHORT**  \n", _row(w), "\n",
+              "**LONG**  \n", _row(b), "\n", _val_note(b, "long") or "",
+              "**SHORT**  \n", _row(w), "\n", _val_note(w, "short") or "",
               f"- long: {b.why_good}\n- short: {w.why_bad}\n"]
     L += ["\n## STRONG longs, FAIR counterparty (report anyway)\n"]
     for ind, n, _, st, b, w in one_long:
         L += [f"\n### {ind} (n={n})\n", HDR, "\n",
-              "**LONG**  \n", _row(b), "\n",
-              f"**SHORT ({st})**  \n", _row(w), "\n"]
+              "**LONG**  \n", _row(b), "\n", _val_note(b, "long") or "",
+              f"**SHORT ({st})**  \n", _row(w), "\n",
+              _val_note(w, "short") or ""]
     L += ["\n## STRONG shorts, FAIR counterparty (report anyway)\n"]
     for ind, n, lt, _, b, w in one_short:
         L += [f"\n### {ind} (n={n})\n", HDR, "\n",
-              "**SHORT**  \n", _row(w), "\n",
-              f"**LONG ({lt})**  \n", _row(b), "\n"]
+              "**SHORT**  \n", _row(w), "\n", _val_note(w, "short") or "",
+              f"**LONG ({lt})**  \n", _row(b), "\n",
+              _val_note(b, "long") or ""]
 
     rel = df[df.data_quality_score >= DQ_GATE]
     L += ["\n## Universe standouts (any industry)\n\n",
@@ -157,11 +197,12 @@ def main() -> int:
             "DILUTION / HIGH_LEVERAGE / COLLAPSING_REVENUE._\n"]
 
     text = "".join(L)
-    print(text)
+    if not args.quiet:
+        print(text)
     if not args.no_file:
         out = OUT_DIR / f"longshort_report_{asof}.md"
         out.write_text(text, encoding="utf-8")
-        print(f"\nwritten: {out}")
+        print(f"written: {out}")
     return 0
 
 

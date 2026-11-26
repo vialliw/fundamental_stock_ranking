@@ -87,6 +87,15 @@ def main() -> int:
             stderr=subprocess.STDOUT,
         )
         log.write(f"===== exit code {proc.returncode} =====\n")
+        if proc.returncode == 0:
+            log.write(f"\n===== longshort_report {datetime.now():%Y-%m-%d %H:%M:%S} =====\n")
+            log.flush()
+            subprocess.run(
+                [sys.executable, "scripts/longshort_report.py", "--quiet"],
+                cwd=REPO_ROOT,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+            )
     _say(f"daily exited {proc.returncode}; log: {LOG_PATH}")
     return proc.returncode
 
