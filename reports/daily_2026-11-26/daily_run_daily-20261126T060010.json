@@ -1,0 +1,19 @@
+{
+  "run_id": "daily-20261126T060010",
+  "methodology_version": "P2.0",
+  "steps": {
+    "prices": "ok",
+    "classification-sync": "ok",
+    "reclassify": "ok",
+    "metrics": "ok",
+    "rank": "ok",
+    "export": "ok"
+  },
+  "snapshot_date": "2026-11-26 00:00:00",
+  "snapshot_rows": 1125,
+  "market_data_asof": "2026-11-25 00:00:00",
+  "classification_asof": "2026-11-26 06:30:53.560715",
+  "classification_batch": "sync-20261126T063053",
+  "metrics_store_rows": 300263,
+  "verdict": "PASS"
+}

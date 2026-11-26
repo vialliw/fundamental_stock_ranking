@@ -1,0 +1,697 @@
+{
+  "system_prompt": "You are an experienced equity analyst interpreting point-in-time fundamental rankings.",
+  "user_prompt": "You are an experienced equity analyst comparing companies within the same sector.\n\nThe user will provide a JSON pack containing a point-in-time ranking of companies in a single sector, each with a composite quality score (0-100), data quality score, group scores for growth, profitability, cash generation, balance sheet, shareholder quality, and stability, the latest filing date, and the top 3 strengths/weaknesses.\n\nPlease:\n1. Explain why the top-ranked company in this sector scores well.\n2. Compare the best and worst companies within the sector.\n3. Note any common sector-wide patterns (e.g., capital intensity, margins, leverage).\n4. Flag any company with low data quality and explain what is missing.\n5. Mention the caveats: annual 10-K data, TTM approximations, and the coarse SIC-based sector label.\n\nKeep the tone objective and analytical.",
+  "metadata": {
+    "analysis_date": "2026-11-26",
+    "pack_type": "sector",
+    "sector": "Real Estate",
+    "universe": [
+      "AMT",
+      "SPG",
+      "HIW",
+      "EXR",
+      "SBAC",
+      "EQIX",
+      "PECO",
+      "UDR",
+      "HST",
+      "XRN",
+      "REG",
+      "OLP",
+      "TRNO",
+      "CPT",
+      "LXP",
+      "ESS",
+      "RHP",
+      "VNO",
+      "HPP",
+      "MAA",
+      "VTR",
+      "LAMR",
+      "GTY",
+      "CUBE",
+      "DLR"
+    ],
+    "ranking_weights": {
+      "growth": 0.25,
+      "profitability": 0.3,
+      "cash_generation": 0.2,
+      "balance_sheet": 0.15,
+      "shareholder_quality": 0.05,
+      "stability": 0.05
+    },
+    "max_companies": 25
+  },
+  "companies": [
+    {
+      "rank": 101,
+      "ticker": "AMT",
+      "company_name": "AMERICAN TOWER CORP /MA/",
+      "cik": "0001053507",
+      "industry": "REIT - Specialty",
+      "composite_score": 61.0794,
+      "data_quality_score": 65.0,
+      "growth_score": 55.944,
+      "profitability_score": 74.4435,
+      "cash_generation_score": 71.7371,
+      "balance_sheet_score": 38.14,
+      "shareholder_quality_score": 38.8258,
+      "stability_score": 55.0127,
+      "latest_filing_date": "2026-04-28 00:00:00",
+      "strengths": [
+        "profitability_score",
+        "cash_generation_score",
+        "growth_score"
+      ],
+      "weaknesses": [
+        "balance_sheet_score",
+        "shareholder_quality_score",
+        "stability_score"
+      ]
+    },
+    {
+      "rank": 109,
+      "ticker": "SPG",
+      "company_name": "SIMON PROPERTY GROUP INC.",
+      "cik": "0001063761",
+      "industry": "REIT - Retail",
+      "composite_score": 60.7303,
+      "data_quality_score": 80.0,
+      "growth_score": 67.1778,
+      "profitability_score": 72.921,
+      "cash_generation_score": 67.7614,
+      "balance_sheet_score": 15.8176,
+      "shareholder_quality_score": 43.75,
+      "stability_score": 78.9428,
+      "latest_filing_date": "2026-08-10 00:00:00",
+      "strengths": [
+        "stability_score",
+        "profitability_score",
+        "cash_generation_score"
+      ],
+      "weaknesses": [
+        "balance_sheet_score",
+        "shareholder_quality_score",
+        "growth_score"
+      ]
+    },
+    {
+      "rank": 120,
+      "ticker": "HIW",
+      "company_name": "HIGHWOODS PROPERTIES, INC.",
+      "cik": "0000921082",
+      "industry": "REIT - Office",
+      "composite_score": 60.5628,
+      "data_quality_score": 80.0,
+      "growth_score": 52.1275,
+      "profitability_score": 62.372,
+      "cash_generation_score": 72.5347,
+      "balance_sheet_score": 73.5445,
+      "shareholder_quality_score": 22.2538,
+      "stability_score": 43.3604,
+      "latest_filing_date": "2026-04-28 00:00:00",
+      "strengths": [
+        "balance_sheet_score",
+        "cash_generation_score",
+        "profitability_score"
+      ],
+      "weaknesses": [
+        "shareholder_quality_score",
+        "stability_score",
+        "growth_score"
+      ]
+    },
+    {
+      "rank": 134,
+      "ticker": "EXR",
+      "company_name": "Extra Space Storage Inc.",
+      "cik": "0001289490",
+      "industry": "REIT - Industrial",
+      "composite_score": 60.2419,
+      "data_quality_score": 60.0,
+      "growth_score": 53.3306,
+      "profitability_score": 62.0238,
+      "cash_generation_score": 73.1535,
+      "balance_sheet_score": 50.0,
+      "shareholder_quality_score": 39.0152,
+      "stability_score": 84.4134,
+      "latest_filing_date": "2026-07-31 00:00:00",
+      "strengths": [
+        "stability_score",
+        "cash_generation_score",
+        "profitability_score"
+      ],
+      "weaknesses": [
+        "shareholder_quality_score",
+        "balance_sheet_score",
+        "growth_score"
+      ]
+    },
+    {
+      "rank": 142,
+      "ticker": "SBAC",
+      "company_name": "SBA COMMUNICATIONS CORP",
+      "cik": "0001034054",
+      "industry": "REIT - Specialty",
+      "composite_score": 59.9886,
+      "data_quality_score": 90.0,
+      "growth_score": 57.5613,
+      "profitability_score": 73.4944,
+      "cash_generation_score": 67.299,
+      "balance_sheet_score": 28.733,
+      "shareholder_quality_score": 51.7045,
+      "stability_score": 63.9002,
+      "latest_filing_date": "2026-08-06 00:00:00",
+      "strengths": [
+        "profitability_score",
+        "cash_generation_score",
+        "stability_score"
+      ],
+      "weaknesses": [
+        "balance_sheet_score",
+        "shareholder_quality_score",
+        "growth_score"
+      ]
+    },
+    {
+      "rank": 159,
+      "ticker": "EQIX",
+      "company_name": "EQUINIX INC",
+      "cik": "0001101239",
+      "industry": "REIT - Specialty",
+      "composite_score": 59.279,
+      "data_quality_score": 65.0,
+      "growth_score": 60.9463,
+      "profitability_score": 58.1122,
+      "cash_generation_score": 68.0311,
+      "balance_sheet_score": 47.5218,
+      "shareholder_quality_score": 20.928,
+      "stability_score": 96.5568,
+      "latest_filing_date": "2026-07-29 00:00:00",
+      "strengths": [
+        "stability_score",
+        "cash_generation_score",
+        "growth_score"
+      ],
+      "weaknesses": [
+        "shareholder_quality_score",
+        "balance_sheet_score",
+        "profitability_score"
+      ]
+    },
+    {
+      "rank": 179,
+      "ticker": "PECO",
+      "company_name": "Phillips Edison & Company, Inc.",
+      "cik": "0001476204",
+      "industry": "REIT - Retail",
+      "composite_score": 58.421,
+      "data_quality_score": 55.0,
+      "growth_score": 67.2541,
+      "profitability_score": 51.5615,
+      "cash_generation_score": 78.1583,
+      "balance_sheet_score": 39.9263,
+      "shareholder_quality_score": 24.5265,
+      "stability_score": 65.8416,
+      "latest_filing_date": "2026-07-24 00:00:00",
+      "strengths": [
+        "cash_generation_score",
+        "growth_score",
+        "stability_score"
+      ],
+      "weaknesses": [
+        "shareholder_quality_score",
+        "balance_sheet_score",
+        "profitability_score"
+      ]
+    },
+    {
+      "rank": 210,
+      "ticker": "UDR",
+      "company_name": "UDR, Inc.",
+      "cik": "0000074208",
+      "industry": "REIT - Residential",
+      "composite_score": 57.3617,
+      "data_quality_score": 80.0,
+      "growth_score": 60.71,
+      "profitability_score": 61.9705,
+      "cash_generation_score": 76.3326,
+      "balance_sheet_score": 23.7242,
+      "shareholder_quality_score": 35.5114,
+      "stability_score": 59.8462,
+      "latest_filing_date": "2026-04-30 00:00:00",
+      "strengths": [
+        "cash_generation_score",
+        "profitability_score",
+        "growth_score"
+      ],
+      "weaknesses": [
+        "balance_sheet_score",
+        "shareholder_quality_score",
+        "stability_score"
+      ]
+    },
+    {
+      "rank": 235,
+      "ticker": "HST",
+      "company_name": "HOST HOTELS & RESORTS, INC.",
+      "cik": "0001070750",
+      "industry": "REIT - Hotel & Motel",
+      "composite_score": 56.7367,
+      "data_quality_score": 75.0,
+      "growth_score": 52.4985,
+      "profitability_score": 65.7402,
+      "cash_generation_score": 50.0472,
+      "balance_sheet_score": 61.5591,
+      "shareholder_quality_score": 62.0265,
+      "stability_score": 30.9081,
+      "latest_filing_date": "2026-08-07 00:00:00",
+      "strengths": [
+        "profitability_score",
+        "shareholder_quality_score",
+        "balance_sheet_score"
+      ],
+      "weaknesses": [
+        "stability_score",
+        "cash_generation_score",
+        "growth_score"
+      ]
+    },
+    {
+      "rank": 240,
+      "ticker": "XRN",
+      "company_name": "Chiron Real Estate Inc.",
+      "cik": "0001533615",
+      "industry": "REIT - Healthcare Facilities",
+      "composite_score": 56.5721,
+      "data_quality_score": 50.0,
+      "growth_score": 51.4349,
+      "profitability_score": 46.4672,
+      "cash_generation_score": 62.1026,
+      "balance_sheet_score": 65.4415,
+      "shareholder_quality_score": 97.4432,
+      "stability_score": 53.2858,
+      "latest_filing_date": "2026-08-10 00:00:00",
+      "strengths": [
+        "shareholder_quality_score",
+        "balance_sheet_score",
+        "cash_generation_score"
+      ],
+      "weaknesses": [
+        "profitability_score",
+        "growth_score",
+        "stability_score"
+      ]
+    },
+    {
+      "rank": 265,
+      "ticker": "REG",
+      "company_name": "REGENCY CENTERS CORP",
+      "cik": "0000910606",
+      "industry": "REIT - Retail",
+      "composite_score": 55.7775,
+      "data_quality_score": 50.0,
+      "growth_score": 47.2406,
+      "profitability_score": 60.4857,
+      "cash_generation_score": 69.6438,
+      "balance_sheet_score": 46.7399,
+      "shareholder_quality_score": 50.0,
+      "stability_score": 47.6386,
+      "latest_filing_date": "2026-05-04 00:00:00",
+      "strengths": [
+        "cash_generation_score",
+        "profitability_score",
+        "shareholder_quality_score"
+      ],
+      "weaknesses": [
+        "balance_sheet_score",
+        "growth_score",
+        "stability_score"
+      ]
+    },
+    {
+      "rank": 276,
+      "ticker": "OLP",
+      "company_name": "ONE LIBERTY PROPERTIES INC",
+      "cik": "0000712770",
+      "industry": "REIT - Diversified",
+      "composite_score": 55.423,
+      "data_quality_score": 60.0,
+      "growth_score": 60.1145,
+      "profitability_score": 49.1691,
+      "cash_generation_score": 50.6767,
+      "balance_sheet_score": 68.3868,
+      "shareholder_quality_score": 31.8182,
+      "stability_score": 73.1872,
+      "latest_filing_date": "2026-08-05 00:00:00",
+      "strengths": [
+        "stability_score",
+        "balance_sheet_score",
+        "growth_score"
+      ],
+      "weaknesses": [
+        "shareholder_quality_score",
+        "profitability_score",
+        "cash_generation_score"
+      ]
+    },
+    {
+      "rank": 281,
+      "ticker": "TRNO",
+      "company_name": "Terreno Realty Corp",
+      "cik": "0001476150",
+      "industry": "REIT - Industrial",
+      "composite_score": 55.3642,
+      "data_quality_score": 60.0,
+      "growth_score": 64.1586,
+      "profitability_score": 57.3064,
+      "cash_generation_score": 55.1303,
+      "balance_sheet_score": 54.2262,
+      "shareholder_quality_score": 11.0795,
+      "stability_score": 48.372,
+      "latest_filing_date": "2026-08-05 00:00:00",
+      "strengths": [
+        "growth_score",
+        "profitability_score",
+        "cash_generation_score"
+      ],
+      "weaknesses": [
+        "shareholder_quality_score",
+        "stability_score",
+        "balance_sheet_score"
+      ]
+    },
+    {
+      "rank": 306,
+      "ticker": "CPT",
+      "company_name": "CAMDEN PROPERTY TRUST",
+      "cik": "0000906345",
+      "industry": "REIT - Residential",
+      "composite_score": 54.8897,
+      "data_quality_score": 75.0,
+      "growth_score": 66.4695,
+      "profitability_score": 56.8426,
+      "cash_generation_score": 62.1656,
+      "balance_sheet_score": 30.4507,
+      "shareholder_quality_score": 45.6439,
+      "stability_score": 38.7327,
+      "latest_filing_date": "2026-07-31 00:00:00",
+      "strengths": [
+        "growth_score",
+        "cash_generation_score",
+        "profitability_score"
+      ],
+      "weaknesses": [
+        "balance_sheet_score",
+        "stability_score",
+        "shareholder_quality_score"
+      ]
+    },
+    {
+      "rank": 312,
+      "ticker": "LXP",
+      "company_name": "LXP Industrial Trust",
+      "cik": "0000910108",
+      "industry": "REIT - Industrial",
+      "composite_score": 54.792,
+      "data_quality_score": 75.0,
+      "growth_score": 53.6292,
+      "profitability_score": 55.5166,
+      "cash_generation_score": 58.5458,
+      "balance_sheet_score": 37.7588,
+      "shareholder_quality_score": 97.4432,
+      "stability_score": 49.6922,
+      "latest_filing_date": "2026-04-29 00:00:00",
+      "strengths": [
+        "shareholder_quality_score",
+        "cash_generation_score",
+        "profitability_score"
+      ],
+      "weaknesses": [
+        "balance_sheet_score",
+        "stability_score",
+        "growth_score"
+      ]
+    },
+    {
+      "rank": 315,
+      "ticker": "ESS",
+      "company_name": "ESSEX PROPERTY TRUST, INC.",
+      "cik": "0000920522",
+      "industry": "REIT - Residential",
+      "composite_score": 54.7318,
+      "data_quality_score": 60.0,
+      "growth_score": 34.2073,
+      "profitability_score": 69.9049,
+      "cash_generation_score": 61.2213,
+      "balance_sheet_score": 50.0,
+      "shareholder_quality_score": 36.8371,
+      "stability_score": 72.4475,
+      "latest_filing_date": "2026-07-30 00:00:00",
+      "strengths": [
+        "stability_score",
+        "profitability_score",
+        "cash_generation_score"
+      ],
+      "weaknesses": [
+        "growth_score",
+        "shareholder_quality_score",
+        "balance_sheet_score"
+      ]
+    },
+    {
+      "rank": 402,
+      "ticker": "RHP",
+      "company_name": "Ryman Hospitality Properties, Inc.",
+      "cik": "0001040829",
+      "industry": "REIT - Hotel & Motel",
+      "composite_score": 52.8342,
+      "data_quality_score": 55.0,
+      "growth_score": 49.9534,
+      "profitability_score": 59.2722,
+      "cash_generation_score": 61.4416,
+      "balance_sheet_score": 50.0,
+      "shareholder_quality_score": 17.803,
+      "stability_score": 37.7141,
+      "latest_filing_date": "2026-08-07 00:00:00",
+      "strengths": [
+        "cash_generation_score",
+        "profitability_score",
+        "balance_sheet_score"
+      ],
+      "weaknesses": [
+        "shareholder_quality_score",
+        "stability_score",
+        "growth_score"
+      ]
+    },
+    {
+      "rank": 417,
+      "ticker": "VNO",
+      "company_name": "VORNADO REALTY TRUST",
+      "cik": "0000899689",
+      "industry": "REIT - Office",
+      "composite_score": 52.5209,
+      "data_quality_score": 35.0,
+      "growth_score": 61.8798,
+      "profitability_score": 53.8088,
+      "cash_generation_score": 49.1344,
+      "balance_sheet_score": 50.0756,
+      "shareholder_quality_score": 21.4015,
+      "stability_score": 50.0,
+      "latest_filing_date": "2026-08-03 00:00:00",
+      "strengths": [
+        "growth_score",
+        "profitability_score",
+        "balance_sheet_score"
+      ],
+      "weaknesses": [
+        "shareholder_quality_score",
+        "cash_generation_score",
+        "stability_score"
+      ]
+    },
+    {
+      "rank": 433,
+      "ticker": "HPP",
+      "company_name": "Hudson Pacific Properties, Inc.",
+      "cik": "0001482512",
+      "industry": "REIT - Office",
+      "composite_score": 52.3722,
+      "data_quality_score": 5.0,
+      "growth_score": 50.0,
+      "profitability_score": 50.0,
+      "cash_generation_score": 50.0,
+      "balance_sheet_score": 50.0,
+      "shareholder_quality_score": 97.4432,
+      "stability_score": 50.0,
+      "latest_filing_date": "2026-05-08 00:00:00",
+      "strengths": [
+        "shareholder_quality_score",
+        "growth_score",
+        "profitability_score"
+      ],
+      "weaknesses": [
+        "stability_score",
+        "balance_sheet_score",
+        "cash_generation_score"
+      ]
+    },
+    {
+      "rank": 435,
+      "ticker": "MAA",
+      "company_name": "MID AMERICA APARTMENT COMMUNITIES INC.",
+      "cik": "0000912595",
+      "industry": "REIT - Residential",
+      "composite_score": 52.3405,
+      "data_quality_score": 55.0,
+      "growth_score": 36.3566,
+      "profitability_score": 54.2275,
+      "cash_generation_score": 56.6572,
+      "balance_sheet_score": 66.5792,
+      "shareholder_quality_score": 35.2273,
+      "stability_score": 78.0688,
+      "latest_filing_date": "2026-04-30 00:00:00",
+      "strengths": [
+        "stability_score",
+        "balance_sheet_score",
+        "cash_generation_score"
+      ],
+      "weaknesses": [
+        "shareholder_quality_score",
+        "growth_score",
+        "profitability_score"
+      ]
+    },
+    {
+      "rank": 449,
+      "ticker": "VTR",
+      "company_name": "Ventas, Inc.",
+      "cik": "0000740260",
+      "industry": "REIT - Healthcare Facilities",
+      "composite_score": 52.0678,
+      "data_quality_score": 40.0,
+      "growth_score": 68.3796,
+      "profitability_score": 50.0,
+      "cash_generation_score": 59.6595,
+      "balance_sheet_score": 34.5185,
+      "shareholder_quality_score": 9.1856,
+      "stability_score": 48.0787,
+      "latest_filing_date": "2026-07-30 00:00:00",
+      "strengths": [
+        "growth_score",
+        "cash_generation_score",
+        "profitability_score"
+      ],
+      "weaknesses": [
+        "shareholder_quality_score",
+        "balance_sheet_score",
+        "stability_score"
+      ]
+    },
+    {
+      "rank": 450,
+      "ticker": "LAMR",
+      "company_name": "LAMAR ADVERTISING CO/NEW",
+      "cik": "0001090425",
+      "industry": "REIT - Specialty",
+      "composite_score": 52.0382,
+      "data_quality_score": 25.0,
+      "growth_score": 58.3969,
+      "profitability_score": 54.2441,
+      "cash_generation_score": 50.6138,
+      "balance_sheet_score": 38.14,
+      "shareholder_quality_score": 56.4394,
+      "stability_score": 50.0,
+      "latest_filing_date": "2026-08-06 00:00:00",
+      "strengths": [
+        "growth_score",
+        "shareholder_quality_score",
+        "profitability_score"
+      ],
+      "weaknesses": [
+        "balance_sheet_score",
+        "stability_score",
+        "cash_generation_score"
+      ]
+    },
+    {
+      "rank": 482,
+      "ticker": "GTY",
+      "company_name": "GETTY REALTY CORP /MD/",
+      "cik": "0001052752",
+      "industry": "REIT - Retail",
+      "composite_score": 51.5628,
+      "data_quality_score": 75.0,
+      "growth_score": 51.1889,
+      "profitability_score": 59.4056,
+      "cash_generation_score": 52.8171,
+      "balance_sheet_score": 32.7329,
+      "shareholder_quality_score": 18.0871,
+      "stability_score": 91.3239,
+      "latest_filing_date": "2026-07-23 00:00:00",
+      "strengths": [
+        "stability_score",
+        "profitability_score",
+        "cash_generation_score"
+      ],
+      "weaknesses": [
+        "shareholder_quality_score",
+        "balance_sheet_score",
+        "growth_score"
+      ]
+    },
+    {
+      "rank": 493,
+      "ticker": "CUBE",
+      "company_name": "CubeSmart",
+      "cik": "0001298675",
+      "industry": "REIT - Industrial",
+      "composite_score": 51.402,
+      "data_quality_score": 75.0,
+      "growth_score": 37.3669,
+      "profitability_score": 44.5731,
+      "cash_generation_score": 77.5447,
+      "balance_sheet_score": 59.5924,
+      "shareholder_quality_score": 28.4091,
+      "stability_score": 56.4028,
+      "latest_filing_date": "2026-05-01 00:00:00",
+      "strengths": [
+        "cash_generation_score",
+        "balance_sheet_score",
+        "stability_score"
+      ],
+      "weaknesses": [
+        "shareholder_quality_score",
+        "growth_score",
+        "profitability_score"
+      ]
+    },
+    {
+      "rank": 504,
+      "ticker": "DLR",
+      "company_name": "DIGITAL REALTY TRUST, INC.",
+      "cik": "0001297996",
+      "industry": "REIT - Specialty",
+      "composite_score": 51.2244,
+      "data_quality_score": 55.0,
+      "growth_score": 57.1091,
+      "profitability_score": 51.108,
+      "cash_generation_score": 55.3037,
+      "balance_sheet_score": 50.0,
+      "shareholder_quality_score": 15.0568,
+      "stability_score": 46.0231,
+      "latest_filing_date": "2026-05-01 00:00:00",
+      "strengths": [
+        "growth_score",
+        "cash_generation_score",
+        "profitability_score"
+      ],
+      "weaknesses": [
+        "shareholder_quality_score",
+        "stability_score",
+        "balance_sheet_score"
+      ]
+    }
+  ]
+}

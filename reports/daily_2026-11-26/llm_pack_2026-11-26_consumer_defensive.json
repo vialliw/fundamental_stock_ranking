@@ -1,0 +1,697 @@
+{
+  "system_prompt": "You are an experienced equity analyst interpreting point-in-time fundamental rankings.",
+  "user_prompt": "You are an experienced equity analyst comparing companies within the same sector.\n\nThe user will provide a JSON pack containing a point-in-time ranking of companies in a single sector, each with a composite quality score (0-100), data quality score, group scores for growth, profitability, cash generation, balance sheet, shareholder quality, and stability, the latest filing date, and the top 3 strengths/weaknesses.\n\nPlease:\n1. Explain why the top-ranked company in this sector scores well.\n2. Compare the best and worst companies within the sector.\n3. Note any common sector-wide patterns (e.g., capital intensity, margins, leverage).\n4. Flag any company with low data quality and explain what is missing.\n5. Mention the caveats: annual 10-K data, TTM approximations, and the coarse SIC-based sector label.\n\nKeep the tone objective and analytical.",
+  "metadata": {
+    "analysis_date": "2026-11-26",
+    "pack_type": "sector",
+    "sector": "Consumer Defensive",
+    "universe": [
+      "MNST",
+      "LRN",
+      "KO",
+      "PM",
+      "HSY",
+      "CENTA",
+      "CENT",
+      "CHD",
+      "ELF",
+      "JBSS",
+      "MO",
+      "FIZZ",
+      "APEI",
+      "PSMT",
+      "CL",
+      "KDP",
+      "COKE",
+      "SFM",
+      "STRA",
+      "DLTR",
+      "KVUE",
+      "PG",
+      "COST",
+      "MKC",
+      "INGR"
+    ],
+    "ranking_weights": {
+      "growth": 0.25,
+      "profitability": 0.3,
+      "cash_generation": 0.2,
+      "balance_sheet": 0.15,
+      "shareholder_quality": 0.05,
+      "stability": 0.05
+    },
+    "max_companies": 25
+  },
+  "companies": [
+    {
+      "rank": 18,
+      "ticker": "MNST",
+      "company_name": "Monster Beverage Corp",
+      "cik": "0000865752",
+      "industry": "Beverages - Non-Alcoholic",
+      "composite_score": 68.1864,
+      "data_quality_score": 85.0,
+      "growth_score": 57.8642,
+      "profitability_score": 82.709,
+      "cash_generation_score": 51.0258,
+      "balance_sheet_score": 86.3504,
+      "shareholder_quality_score": 75.8523,
+      "stability_score": 39.1458,
+      "latest_filing_date": "2026-08-07 00:00:00",
+      "strengths": [
+        "balance_sheet_score",
+        "profitability_score",
+        "shareholder_quality_score"
+      ],
+      "weaknesses": [
+        "stability_score",
+        "cash_generation_score",
+        "growth_score"
+      ]
+    },
+    {
+      "rank": 37,
+      "ticker": "LRN",
+      "company_name": "Stride, Inc.",
+      "cik": "0001157408",
+      "industry": "Education & Training Services",
+      "composite_score": 64.9579,
+      "data_quality_score": 90.0,
+      "growth_score": 52.8893,
+      "profitability_score": 70.5555,
+      "cash_generation_score": 52.1467,
+      "balance_sheet_score": 81.6904,
+      "shareholder_quality_score": 71.1174,
+      "stability_score": 86.6038,
+      "latest_filing_date": "2026-08-05 00:00:00",
+      "strengths": [
+        "stability_score",
+        "balance_sheet_score",
+        "shareholder_quality_score"
+      ],
+      "weaknesses": [
+        "cash_generation_score",
+        "growth_score",
+        "profitability_score"
+      ]
+    },
+    {
+      "rank": 140,
+      "ticker": "KO",
+      "company_name": "COCA COLA CO",
+      "cik": "0000021344",
+      "industry": "Beverages - Non-Alcoholic",
+      "composite_score": 60.0309,
+      "data_quality_score": 70.0,
+      "growth_score": 49.0488,
+      "profitability_score": 80.0553,
+      "cash_generation_score": 51.924,
+      "balance_sheet_score": 49.0741,
+      "shareholder_quality_score": 46.5909,
+      "stability_score": 73.5339,
+      "latest_filing_date": "2026-04-30 00:00:00",
+      "strengths": [
+        "profitability_score",
+        "stability_score",
+        "cash_generation_score"
+      ],
+      "weaknesses": [
+        "shareholder_quality_score",
+        "growth_score",
+        "balance_sheet_score"
+      ]
+    },
+    {
+      "rank": 251,
+      "ticker": "PM",
+      "company_name": "Philip Morris International Inc.",
+      "cik": "0001413329",
+      "industry": "Tobacco",
+      "composite_score": 56.3542,
+      "data_quality_score": 70.0,
+      "growth_score": 58.2931,
+      "profitability_score": 66.2203,
+      "cash_generation_score": 56.8512,
+      "balance_sheet_score": 42.2113,
+      "shareholder_quality_score": 39.1098,
+      "stability_score": 45.1491,
+      "latest_filing_date": "2026-07-24 00:00:00",
+      "strengths": [
+        "profitability_score",
+        "growth_score",
+        "cash_generation_score"
+      ],
+      "weaknesses": [
+        "shareholder_quality_score",
+        "balance_sheet_score",
+        "stability_score"
+      ]
+    },
+    {
+      "rank": 263,
+      "ticker": "HSY",
+      "company_name": "HERSHEY CO",
+      "cik": "0000047111",
+      "industry": "Confectioners",
+      "composite_score": 55.8434,
+      "data_quality_score": 60.0,
+      "growth_score": 44.0673,
+      "profitability_score": 60.4286,
+      "cash_generation_score": 64.3439,
+      "balance_sheet_score": 45.6155,
+      "shareholder_quality_score": 50.0,
+      "stability_score": 89.7384,
+      "latest_filing_date": "2026-07-30 00:00:00",
+      "strengths": [
+        "stability_score",
+        "cash_generation_score",
+        "profitability_score"
+      ],
+      "weaknesses": [
+        "growth_score",
+        "balance_sheet_score",
+        "shareholder_quality_score"
+      ]
+    },
+    {
+      "rank": 298,
+      "ticker": "CENTA",
+      "company_name": "CENTRAL GARDEN & PET CO",
+      "cik": "0000887733",
+      "industry": "Packaged Foods",
+      "composite_score": 55.0725,
+      "data_quality_score": 90.0,
+      "growth_score": 48.9666,
+      "profitability_score": 56.1056,
+      "cash_generation_score": 49.0697,
+      "balance_sheet_score": 60.8406,
+      "shareholder_quality_score": 86.6004,
+      "stability_score": 54.5815,
+      "latest_filing_date": "2026-08-06 00:00:00",
+      "strengths": [
+        "shareholder_quality_score",
+        "balance_sheet_score",
+        "profitability_score"
+      ],
+      "weaknesses": [
+        "growth_score",
+        "cash_generation_score",
+        "stability_score"
+      ]
+    },
+    {
+      "rank": 298,
+      "ticker": "CENT",
+      "company_name": "CENTRAL GARDEN & PET CO",
+      "cik": "0000887733",
+      "industry": "Packaged Foods",
+      "composite_score": 55.0725,
+      "data_quality_score": 90.0,
+      "growth_score": 48.9666,
+      "profitability_score": 56.1056,
+      "cash_generation_score": 49.0697,
+      "balance_sheet_score": 60.8406,
+      "shareholder_quality_score": 86.6004,
+      "stability_score": 54.5815,
+      "latest_filing_date": "2026-08-06 00:00:00",
+      "strengths": [
+        "shareholder_quality_score",
+        "balance_sheet_score",
+        "profitability_score"
+      ],
+      "weaknesses": [
+        "growth_score",
+        "cash_generation_score",
+        "stability_score"
+      ]
+    },
+    {
+      "rank": 311,
+      "ticker": "CHD",
+      "company_name": "CHURCH & DWIGHT CO INC /DE/",
+      "cik": "0000313927",
+      "industry": "Household & Personal Products",
+      "composite_score": 54.7967,
+      "data_quality_score": 90.0,
+      "growth_score": 48.6195,
+      "profitability_score": 67.2443,
+      "cash_generation_score": 53.2578,
+      "balance_sheet_score": 40.0153,
+      "shareholder_quality_score": 58.2386,
+      "stability_score": 58.0552,
+      "latest_filing_date": "2026-07-31 00:00:00",
+      "strengths": [
+        "profitability_score",
+        "shareholder_quality_score",
+        "stability_score"
+      ],
+      "weaknesses": [
+        "balance_sheet_score",
+        "growth_score",
+        "cash_generation_score"
+      ]
+    },
+    {
+      "rank": 319,
+      "ticker": "ELF",
+      "company_name": "e.l.f. Beauty, Inc.",
+      "cik": "0001600033",
+      "industry": "Household & Personal Products",
+      "composite_score": 54.6814,
+      "data_quality_score": 85.0,
+      "growth_score": 60.3477,
+      "profitability_score": 48.4667,
+      "cash_generation_score": 62.1856,
+      "balance_sheet_score": 51.2017,
+      "shareholder_quality_score": 23.3902,
+      "stability_score": 75.3521,
+      "latest_filing_date": "2026-08-06 00:00:00",
+      "strengths": [
+        "stability_score",
+        "cash_generation_score",
+        "growth_score"
+      ],
+      "weaknesses": [
+        "shareholder_quality_score",
+        "profitability_score",
+        "balance_sheet_score"
+      ]
+    },
+    {
+      "rank": 332,
+      "ticker": "JBSS",
+      "company_name": "SANFILIPPO JOHN B & SON INC",
+      "cik": "0000880117",
+      "industry": "Packaged Foods",
+      "composite_score": 54.4233,
+      "data_quality_score": 40.0,
+      "growth_score": 48.5369,
+      "profitability_score": 57.3356,
+      "cash_generation_score": 56.6257,
+      "balance_sheet_score": 54.2756,
+      "shareholder_quality_score": 33.3333,
+      "stability_score": 79.1039,
+      "latest_filing_date": "2026-08-19 00:00:00",
+      "strengths": [
+        "stability_score",
+        "profitability_score",
+        "cash_generation_score"
+      ],
+      "weaknesses": [
+        "shareholder_quality_score",
+        "growth_score",
+        "balance_sheet_score"
+      ]
+    },
+    {
+      "rank": 339,
+      "ticker": "MO",
+      "company_name": "ALTRIA GROUP, INC.",
+      "cik": "0000764180",
+      "industry": "Tobacco",
+      "composite_score": 54.3178,
+      "data_quality_score": 90.0,
+      "growth_score": 33.9478,
+      "profitability_score": 76.5489,
+      "cash_generation_score": 55.9357,
+      "balance_sheet_score": 38.8354,
+      "shareholder_quality_score": 68.6553,
+      "stability_score": 48.4202,
+      "latest_filing_date": "2026-07-30 00:00:00",
+      "strengths": [
+        "profitability_score",
+        "shareholder_quality_score",
+        "cash_generation_score"
+      ],
+      "weaknesses": [
+        "growth_score",
+        "balance_sheet_score",
+        "stability_score"
+      ]
+    },
+    {
+      "rank": 346,
+      "ticker": "FIZZ",
+      "company_name": "NATIONAL BEVERAGE CORP",
+      "cik": "0000069891",
+      "industry": "Beverages - Non-Alcoholic",
+      "composite_score": 54.0911,
+      "data_quality_score": 75.0,
+      "growth_score": 44.5596,
+      "profitability_score": 68.9293,
+      "cash_generation_score": 44.2124,
+      "balance_sheet_score": 60.3486,
+      "shareholder_quality_score": 43.5606,
+      "stability_score": 43.9934,
+      "latest_filing_date": "2026-07-01 00:00:00",
+      "strengths": [
+        "profitability_score",
+        "balance_sheet_score",
+        "growth_score"
+      ],
+      "weaknesses": [
+        "shareholder_quality_score",
+        "stability_score",
+        "cash_generation_score"
+      ]
+    },
+    {
+      "rank": 372,
+      "ticker": "APEI",
+      "company_name": "AMERICAN PUBLIC EDUCATION INC",
+      "cik": "0001201792",
+      "industry": "Education & Training Services",
+      "composite_score": 53.3441,
+      "data_quality_score": 85.0,
+      "growth_score": 48.24,
+      "profitability_score": 49.7128,
+      "cash_generation_score": 58.1399,
+      "balance_sheet_score": 78.6603,
+      "shareholder_quality_score": 19.4129,
+      "stability_score": 39.4523,
+      "latest_filing_date": "2026-08-10 00:00:00",
+      "strengths": [
+        "balance_sheet_score",
+        "cash_generation_score",
+        "profitability_score"
+      ],
+      "weaknesses": [
+        "shareholder_quality_score",
+        "stability_score",
+        "growth_score"
+      ]
+    },
+    {
+      "rank": 378,
+      "ticker": "PSMT",
+      "company_name": "PRICESMART INC",
+      "cik": "0001041803",
+      "industry": "Discount Stores",
+      "composite_score": 53.2137,
+      "data_quality_score": 85.0,
+      "growth_score": 54.276,
+      "profitability_score": 50.7514,
+      "cash_generation_score": 42.5742,
+      "balance_sheet_score": 67.8178,
+      "shareholder_quality_score": 39.678,
+      "stability_score": 74.9576,
+      "latest_filing_date": "2026-07-08 00:00:00",
+      "strengths": [
+        "stability_score",
+        "balance_sheet_score",
+        "growth_score"
+      ],
+      "weaknesses": [
+        "shareholder_quality_score",
+        "cash_generation_score",
+        "profitability_score"
+      ]
+    },
+    {
+      "rank": 395,
+      "ticker": "CL",
+      "company_name": "COLGATE PALMOLIVE CO",
+      "cik": "0000021665",
+      "industry": "Household & Personal Products",
+      "composite_score": 52.9781,
+      "data_quality_score": 85.0,
+      "growth_score": 39.338,
+      "profitability_score": 80.4088,
+      "cash_generation_score": 52.5653,
+      "balance_sheet_score": 21.366,
+      "shareholder_quality_score": 63.0682,
+      "stability_score": 42.9919,
+      "latest_filing_date": "2026-07-31 00:00:00",
+      "strengths": [
+        "profitability_score",
+        "shareholder_quality_score",
+        "cash_generation_score"
+      ],
+      "weaknesses": [
+        "balance_sheet_score",
+        "growth_score",
+        "stability_score"
+      ]
+    },
+    {
+      "rank": 404,
+      "ticker": "KDP",
+      "company_name": "Keurig Dr Pepper Inc.",
+      "cik": "0001418135",
+      "industry": "Beverages - Non-Alcoholic",
+      "composite_score": 52.7909,
+      "data_quality_score": 70.0,
+      "growth_score": 67.7736,
+      "profitability_score": 47.9582,
+      "cash_generation_score": 50.9055,
+      "balance_sheet_score": 39.0251,
+      "shareholder_quality_score": 50.5682,
+      "stability_score": 57.9363,
+      "latest_filing_date": "2026-08-10 00:00:00",
+      "strengths": [
+        "growth_score",
+        "stability_score",
+        "cash_generation_score"
+      ],
+      "weaknesses": [
+        "balance_sheet_score",
+        "profitability_score",
+        "shareholder_quality_score"
+      ]
+    },
+    {
+      "rank": 420,
+      "ticker": "COKE",
+      "company_name": "Coca-Cola Consolidated, Inc.",
+      "cik": "0000317540",
+      "industry": "Beverages - Non-Alcoholic",
+      "composite_score": 52.4665,
+      "data_quality_score": 80.0,
+      "growth_score": 53.3664,
+      "profitability_score": 54.8951,
+      "cash_generation_score": 49.1292,
+      "balance_sheet_score": 51.6179,
+      "shareholder_quality_score": 50.0,
+      "stability_score": 51.7573,
+      "latest_filing_date": "2026-08-05 00:00:00",
+      "strengths": [
+        "profitability_score",
+        "growth_score",
+        "stability_score"
+      ],
+      "weaknesses": [
+        "cash_generation_score",
+        "shareholder_quality_score",
+        "balance_sheet_score"
+      ]
+    },
+    {
+      "rank": 451,
+      "ticker": "SFM",
+      "company_name": "Sprouts Farmers Market, Inc.",
+      "cik": "0001575515",
+      "industry": "Grocery Stores",
+      "composite_score": 52.0319,
+      "data_quality_score": 70.0,
+      "growth_score": 57.4156,
+      "profitability_score": 58.0802,
+      "cash_generation_score": 38.2012,
+      "balance_sheet_score": 41.8573,
+      "shareholder_quality_score": 75.0,
+      "stability_score": 51.7023,
+      "latest_filing_date": "2026-07-29 00:00:00",
+      "strengths": [
+        "shareholder_quality_score",
+        "profitability_score",
+        "growth_score"
+      ],
+      "weaknesses": [
+        "cash_generation_score",
+        "balance_sheet_score",
+        "stability_score"
+      ]
+    },
+    {
+      "rank": 458,
+      "ticker": "STRA",
+      "company_name": "Strategic Education, Inc.",
+      "cik": "0001013934",
+      "industry": "Education & Training Services",
+      "composite_score": 51.9092,
+      "data_quality_score": 65.0,
+      "growth_score": 48.202,
+      "profitability_score": 51.4319,
+      "cash_generation_score": 55.6454,
+      "balance_sheet_score": 46.9499,
+      "shareholder_quality_score": 78.0303,
+      "stability_score": 47.1204,
+      "latest_filing_date": "2026-07-29 00:00:00",
+      "strengths": [
+        "shareholder_quality_score",
+        "cash_generation_score",
+        "profitability_score"
+      ],
+      "weaknesses": [
+        "balance_sheet_score",
+        "stability_score",
+        "growth_score"
+      ]
+    },
+    {
+      "rank": 469,
+      "ticker": "DLTR",
+      "company_name": "DOLLAR TREE, INC.",
+      "cik": "0000935703",
+      "industry": "Discount Stores",
+      "composite_score": 51.7377,
+      "data_quality_score": 85.0,
+      "growth_score": 38.1485,
+      "profitability_score": 59.7782,
+      "cash_generation_score": 61.144,
+      "balance_sheet_score": 40.3112,
+      "shareholder_quality_score": 86.1742,
+      "stability_score": 33.6584,
+      "latest_filing_date": "2026-05-28 00:00:00",
+      "strengths": [
+        "shareholder_quality_score",
+        "cash_generation_score",
+        "profitability_score"
+      ],
+      "weaknesses": [
+        "stability_score",
+        "growth_score",
+        "balance_sheet_score"
+      ]
+    },
+    {
+      "rank": 476,
+      "ticker": "KVUE",
+      "company_name": "Kenvue Inc.",
+      "cik": "0001944048",
+      "industry": "Household & Personal Products",
+      "composite_score": 51.6515,
+      "data_quality_score": 39.0,
+      "growth_score": 51.64,
+      "profitability_score": 62.2288,
+      "cash_generation_score": 49.0701,
+      "balance_sheet_score": 42.2386,
+      "shareholder_quality_score": 40.3409,
+      "stability_score": 38.1205,
+      "latest_filing_date": "2026-08-06 00:00:00",
+      "strengths": [
+        "profitability_score",
+        "growth_score",
+        "cash_generation_score"
+      ],
+      "weaknesses": [
+        "stability_score",
+        "shareholder_quality_score",
+        "balance_sheet_score"
+      ]
+    },
+    {
+      "rank": 500,
+      "ticker": "PG",
+      "company_name": "PROCTER & GAMBLE Co",
+      "cik": "0000080424",
+      "industry": "Household & Personal Products",
+      "composite_score": 51.3032,
+      "data_quality_score": 70.0,
+      "growth_score": 38.1402,
+      "profitability_score": 69.9385,
+      "cash_generation_score": 51.0379,
+      "balance_sheet_score": 39.3791,
+      "shareholder_quality_score": 60.7008,
+      "stability_score": 32.7417,
+      "latest_filing_date": "2026-08-04 00:00:00",
+      "strengths": [
+        "profitability_score",
+        "shareholder_quality_score",
+        "cash_generation_score"
+      ],
+      "weaknesses": [
+        "stability_score",
+        "growth_score",
+        "balance_sheet_score"
+      ]
+    },
+    {
+      "rank": 542,
+      "ticker": "COST",
+      "company_name": "COSTCO WHOLESALE CORP /NEW",
+      "cik": "0000909832",
+      "industry": "Discount Stores",
+      "composite_score": 50.6059,
+      "data_quality_score": 65.0,
+      "growth_score": 55.3018,
+      "profitability_score": 52.7505,
+      "cash_generation_score": 46.6096,
+      "balance_sheet_score": 43.1373,
+      "shareholder_quality_score": 41.3826,
+      "stability_score": 61.8727,
+      "latest_filing_date": "2026-06-03 00:00:00",
+      "strengths": [
+        "stability_score",
+        "growth_score",
+        "profitability_score"
+      ],
+      "weaknesses": [
+        "shareholder_quality_score",
+        "balance_sheet_score",
+        "cash_generation_score"
+      ]
+    },
+    {
+      "rank": 555,
+      "ticker": "MKC",
+      "company_name": "MCCORMICK & CO INC",
+      "cik": "0000063754",
+      "industry": "Packaged Foods",
+      "composite_score": 50.451,
+      "data_quality_score": 90.0,
+      "growth_score": 50.487,
+      "profitability_score": 66.646,
+      "cash_generation_score": 43.0455,
+      "balance_sheet_score": 26.3814,
+      "shareholder_quality_score": 45.1705,
+      "stability_score": 60.2124,
+      "latest_filing_date": "2026-06-25 00:00:00",
+      "strengths": [
+        "profitability_score",
+        "stability_score",
+        "growth_score"
+      ],
+      "weaknesses": [
+        "balance_sheet_score",
+        "cash_generation_score",
+        "shareholder_quality_score"
+      ]
+    },
+    {
+      "rank": 591,
+      "ticker": "INGR",
+      "company_name": "Ingredion Inc",
+      "cik": "0001046257",
+      "industry": "Packaged Foods",
+      "composite_score": 49.8365,
+      "data_quality_score": 70.0,
+      "growth_score": 51.152,
+      "profitability_score": 47.7106,
+      "cash_generation_score": 40.0398,
+      "balance_sheet_score": 56.9989,
+      "shareholder_quality_score": 69.697,
+      "stability_score": 53.8541,
+      "latest_filing_date": "2026-08-07 00:00:00",
+      "strengths": [
+        "shareholder_quality_score",
+        "balance_sheet_score",
+        "stability_score"
+      ],
+      "weaknesses": [
+        "cash_generation_score",
+        "profitability_score",
+        "growth_score"
+      ]
+    }
+  ]
+}

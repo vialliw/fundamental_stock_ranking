@@ -1,0 +1,697 @@
+{
+  "system_prompt": "You are an experienced equity analyst interpreting point-in-time fundamental rankings.",
+  "user_prompt": "You are an experienced equity analyst comparing companies within the same sector.\n\nThe user will provide a JSON pack containing a point-in-time ranking of companies in a single sector, each with a composite quality score (0-100), data quality score, group scores for growth, profitability, cash generation, balance sheet, shareholder quality, and stability, the latest filing date, and the top 3 strengths/weaknesses.\n\nPlease:\n1. Explain why the top-ranked company in this sector scores well.\n2. Compare the best and worst companies within the sector.\n3. Note any common sector-wide patterns (e.g., capital intensity, margins, leverage).\n4. Flag any company with low data quality and explain what is missing.\n5. Mention the caveats: annual 10-K data, TTM approximations, and the coarse SIC-based sector label.\n\nKeep the tone objective and analytical.",
+  "metadata": {
+    "analysis_date": "2026-11-26",
+    "pack_type": "sector",
+    "sector": "Industrials",
+    "universe": [
+      "VRT",
+      "FIX",
+      "HWM",
+      "SNA",
+      "WWD",
+      "VRSK",
+      "URI",
+      "AOS",
+      "TT",
+      "NSSC",
+      "CAT",
+      "FAST",
+      "NDSN",
+      "FCN",
+      "WTS",
+      "UNP",
+      "AME",
+      "CSL",
+      "CASS",
+      "CTAS",
+      "ALLE",
+      "ODFL",
+      "KEX",
+      "GWW",
+      "ROK"
+    ],
+    "ranking_weights": {
+      "growth": 0.25,
+      "profitability": 0.3,
+      "cash_generation": 0.2,
+      "balance_sheet": 0.15,
+      "shareholder_quality": 0.05,
+      "stability": 0.05
+    },
+    "max_companies": 25
+  },
+  "companies": [
+    {
+      "rank": 48,
+      "ticker": "VRT",
+      "company_name": "Vertiv Holdings Co",
+      "cik": "0001674101",
+      "industry": "Electrical Equipment & Parts",
+      "composite_score": 64.1928,
+      "data_quality_score": 85.0,
+      "growth_score": 70.0268,
+      "profitability_score": 74.7573,
+      "cash_generation_score": 67.3402,
+      "balance_sheet_score": 47.9936,
+      "shareholder_quality_score": 26.9886,
+      "stability_score": 44.8476,
+      "latest_filing_date": "2026-07-29 00:00:00",
+      "strengths": [
+        "profitability_score",
+        "growth_score",
+        "cash_generation_score"
+      ],
+      "weaknesses": [
+        "shareholder_quality_score",
+        "stability_score",
+        "balance_sheet_score"
+      ]
+    },
+    {
+      "rank": 68,
+      "ticker": "FIX",
+      "company_name": "COMFORT SYSTEMS USA INC",
+      "cik": "0001035983",
+      "industry": "Engineering & Construction",
+      "composite_score": 62.7813,
+      "data_quality_score": 60.0,
+      "growth_score": 59.4466,
+      "profitability_score": 71.5917,
+      "cash_generation_score": 44.7907,
+      "balance_sheet_score": 72.0568,
+      "shareholder_quality_score": 57.6705,
+      "stability_score": 75.8403,
+      "latest_filing_date": "2026-07-23 00:00:00",
+      "strengths": [
+        "stability_score",
+        "balance_sheet_score",
+        "profitability_score"
+      ],
+      "weaknesses": [
+        "cash_generation_score",
+        "shareholder_quality_score",
+        "growth_score"
+      ]
+    },
+    {
+      "rank": 78,
+      "ticker": "HWM",
+      "company_name": "Howmet Aerospace Inc.",
+      "cik": "0000004281",
+      "industry": "Aerospace & Defense",
+      "composite_score": 62.3313,
+      "data_quality_score": 85.0,
+      "growth_score": 63.2242,
+      "profitability_score": 79.0572,
+      "cash_generation_score": 51.5431,
+      "balance_sheet_score": 51.1615,
+      "shareholder_quality_score": 57.1023,
+      "stability_score": 39.4028,
+      "latest_filing_date": "2026-08-06 00:00:00",
+      "strengths": [
+        "profitability_score",
+        "growth_score",
+        "shareholder_quality_score"
+      ],
+      "weaknesses": [
+        "stability_score",
+        "balance_sheet_score",
+        "cash_generation_score"
+      ]
+    },
+    {
+      "rank": 105,
+      "ticker": "SNA",
+      "company_name": "Snap-on Inc",
+      "cik": "0000091440",
+      "industry": "Tools & Accessories",
+      "composite_score": 60.875,
+      "data_quality_score": 80.0,
+      "growth_score": 43.082,
+      "profitability_score": 73.8288,
+      "cash_generation_score": 44.7277,
+      "balance_sheet_score": 82.3335,
+      "shareholder_quality_score": 56.6288,
+      "stability_score": 76.5775,
+      "latest_filing_date": "2026-07-23 00:00:00",
+      "strengths": [
+        "balance_sheet_score",
+        "stability_score",
+        "profitability_score"
+      ],
+      "weaknesses": [
+        "growth_score",
+        "cash_generation_score",
+        "shareholder_quality_score"
+      ]
+    },
+    {
+      "rank": 135,
+      "ticker": "WWD",
+      "company_name": "Woodward, Inc.",
+      "cik": "0000108312",
+      "industry": "Aerospace & Defense",
+      "composite_score": 60.1925,
+      "data_quality_score": 85.0,
+      "growth_score": 63.5088,
+      "profitability_score": 67.9059,
+      "cash_generation_score": 41.9452,
+      "balance_sheet_score": 66.6517,
+      "shareholder_quality_score": 57.2917,
+      "stability_score": 53.8438,
+      "latest_filing_date": "2026-07-30 00:00:00",
+      "strengths": [
+        "profitability_score",
+        "balance_sheet_score",
+        "growth_score"
+      ],
+      "weaknesses": [
+        "cash_generation_score",
+        "stability_score",
+        "shareholder_quality_score"
+      ]
+    },
+    {
+      "rank": 138,
+      "ticker": "VRSK",
+      "company_name": "Verisk Analytics, Inc.",
+      "cik": "0001442145",
+      "industry": "Consulting Services",
+      "composite_score": 60.0845,
+      "data_quality_score": 85.0,
+      "growth_score": 40.7626,
+      "profitability_score": 84.7959,
+      "cash_generation_score": 65.7888,
+      "balance_sheet_score": 28.2725,
+      "shareholder_quality_score": 67.4242,
+      "stability_score": 73.7047,
+      "latest_filing_date": "2026-04-29 00:00:00",
+      "strengths": [
+        "profitability_score",
+        "stability_score",
+        "shareholder_quality_score"
+      ],
+      "weaknesses": [
+        "balance_sheet_score",
+        "growth_score",
+        "cash_generation_score"
+      ]
+    },
+    {
+      "rank": 160,
+      "ticker": "URI",
+      "company_name": "UNITED RENTALS, INC.",
+      "cik": "0001067701",
+      "industry": "Rental & Leasing Services",
+      "composite_score": 59.2307,
+      "data_quality_score": 90.0,
+      "growth_score": 40.9404,
+      "profitability_score": 77.7386,
+      "cash_generation_score": 74.4126,
+      "balance_sheet_score": 16.0327,
+      "shareholder_quality_score": 77.178,
+      "stability_score": 90.554,
+      "latest_filing_date": "2026-04-22 00:00:00",
+      "strengths": [
+        "stability_score",
+        "profitability_score",
+        "shareholder_quality_score"
+      ],
+      "weaknesses": [
+        "balance_sheet_score",
+        "growth_score",
+        "cash_generation_score"
+      ]
+    },
+    {
+      "rank": 170,
+      "ticker": "AOS",
+      "company_name": "SMITH A O CORP",
+      "cik": "0000091142",
+      "industry": "Specialty Industrial Machinery",
+      "composite_score": 58.9166,
+      "data_quality_score": 80.0,
+      "growth_score": 45.447,
+      "profitability_score": 73.1581,
+      "cash_generation_score": 51.9773,
+      "balance_sheet_score": 68.8802,
+      "shareholder_quality_score": 50.0,
+      "stability_score": 47.5978,
+      "latest_filing_date": "2026-07-30 00:00:00",
+      "strengths": [
+        "profitability_score",
+        "balance_sheet_score",
+        "cash_generation_score"
+      ],
+      "weaknesses": [
+        "growth_score",
+        "stability_score",
+        "shareholder_quality_score"
+      ]
+    },
+    {
+      "rank": 174,
+      "ticker": "TT",
+      "company_name": "Trane Technologies plc",
+      "cik": "0001466258",
+      "industry": "Building Products & Equipment",
+      "composite_score": 58.7612,
+      "data_quality_score": 85.0,
+      "growth_score": 52.6362,
+      "profitability_score": 75.1783,
+      "cash_generation_score": 49.2431,
+      "balance_sheet_score": 43.1557,
+      "shareholder_quality_score": 63.7311,
+      "stability_score": 70.8026,
+      "latest_filing_date": "2026-07-30 00:00:00",
+      "strengths": [
+        "profitability_score",
+        "stability_score",
+        "shareholder_quality_score"
+      ],
+      "weaknesses": [
+        "balance_sheet_score",
+        "cash_generation_score",
+        "growth_score"
+      ]
+    },
+    {
+      "rank": 175,
+      "ticker": "NSSC",
+      "company_name": "NAPCO SECURITY TECHNOLOGIES, INC",
+      "cik": "0000069633",
+      "industry": "Security & Protection Services",
+      "composite_score": 58.7103,
+      "data_quality_score": 70.0,
+      "growth_score": 37.0529,
+      "profitability_score": 79.3986,
+      "cash_generation_score": 50.7714,
+      "balance_sheet_score": 61.8873,
+      "shareholder_quality_score": 63.5417,
+      "stability_score": 60.2606,
+      "latest_filing_date": "2026-05-05 00:00:00",
+      "strengths": [
+        "profitability_score",
+        "shareholder_quality_score",
+        "balance_sheet_score"
+      ],
+      "weaknesses": [
+        "growth_score",
+        "cash_generation_score",
+        "stability_score"
+      ]
+    },
+    {
+      "rank": 182,
+      "ticker": "CAT",
+      "company_name": "CATERPILLAR INC",
+      "cik": "0000018230",
+      "industry": "Farm & Heavy Construction Machinery",
+      "composite_score": 58.3138,
+      "data_quality_score": 65.0,
+      "growth_score": 49.8964,
+      "profitability_score": 60.6009,
+      "cash_generation_score": 52.9691,
+      "balance_sheet_score": 71.2631,
+      "shareholder_quality_score": 81.0606,
+      "stability_score": 46.4625,
+      "latest_filing_date": "2026-08-05 00:00:00",
+      "strengths": [
+        "shareholder_quality_score",
+        "balance_sheet_score",
+        "profitability_score"
+      ],
+      "weaknesses": [
+        "stability_score",
+        "growth_score",
+        "cash_generation_score"
+      ]
+    },
+    {
+      "rank": 190,
+      "ticker": "FAST",
+      "company_name": "FASTENAL CO",
+      "cik": "0000815556",
+      "industry": "Industrial Distribution",
+      "composite_score": 57.9276,
+      "data_quality_score": 90.0,
+      "growth_score": 44.4745,
+      "profitability_score": 78.2873,
+      "cash_generation_score": 42.6561,
+      "balance_sheet_score": 83.3391,
+      "shareholder_quality_score": 2.4621,
+      "stability_score": 43.3508,
+      "latest_filing_date": "2026-07-16 00:00:00",
+      "strengths": [
+        "balance_sheet_score",
+        "profitability_score",
+        "growth_score"
+      ],
+      "weaknesses": [
+        "shareholder_quality_score",
+        "cash_generation_score",
+        "stability_score"
+      ]
+    },
+    {
+      "rank": 193,
+      "ticker": "NDSN",
+      "company_name": "NORDSON CORP",
+      "cik": "0000072331",
+      "industry": "Specialty Industrial Machinery",
+      "composite_score": 57.8097,
+      "data_quality_score": 85.0,
+      "growth_score": 54.1955,
+      "profitability_score": 68.6866,
+      "cash_generation_score": 59.1821,
+      "balance_sheet_score": 41.9219,
+      "shareholder_quality_score": 60.0379,
+      "stability_score": 50.565,
+      "latest_filing_date": "2026-08-20 00:00:00",
+      "strengths": [
+        "profitability_score",
+        "shareholder_quality_score",
+        "cash_generation_score"
+      ],
+      "weaknesses": [
+        "balance_sheet_score",
+        "stability_score",
+        "growth_score"
+      ]
+    },
+    {
+      "rank": 200,
+      "ticker": "FCN",
+      "company_name": "FTI CONSULTING, INC",
+      "cik": "0000887936",
+      "industry": "Consulting Services",
+      "composite_score": 57.6328,
+      "data_quality_score": 90.0,
+      "growth_score": 47.4093,
+      "profitability_score": 55.9137,
+      "cash_generation_score": 49.2091,
+      "balance_sheet_score": 77.0397,
+      "shareholder_quality_score": 97.4432,
+      "stability_score": 54.7279,
+      "latest_filing_date": "2026-07-30 00:00:00",
+      "strengths": [
+        "shareholder_quality_score",
+        "balance_sheet_score",
+        "profitability_score"
+      ],
+      "weaknesses": [
+        "growth_score",
+        "cash_generation_score",
+        "stability_score"
+      ]
+    },
+    {
+      "rank": 213,
+      "ticker": "WTS",
+      "company_name": "WATTS WATER TECHNOLOGIES INC",
+      "cik": "0000795403",
+      "industry": "Specialty Industrial Machinery",
+      "composite_score": 57.3374,
+      "data_quality_score": 70.0,
+      "growth_score": 60.4682,
+      "profitability_score": 67.4529,
+      "cash_generation_score": 43.9901,
+      "balance_sheet_score": 56.3998,
+      "shareholder_quality_score": 42.3769,
+      "stability_score": 52.1532,
+      "latest_filing_date": "2026-08-06 00:00:00",
+      "strengths": [
+        "profitability_score",
+        "growth_score",
+        "balance_sheet_score"
+      ],
+      "weaknesses": [
+        "shareholder_quality_score",
+        "cash_generation_score",
+        "stability_score"
+      ]
+    },
+    {
+      "rank": 218,
+      "ticker": "UNP",
+      "company_name": "UNION PACIFIC CORP",
+      "cik": "0000100885",
+      "industry": "Railroads",
+      "composite_score": 57.12,
+      "data_quality_score": 85.0,
+      "growth_score": 47.9136,
+      "profitability_score": 78.6034,
+      "cash_generation_score": 58.5483,
+      "balance_sheet_score": 16.1892,
+      "shareholder_quality_score": 69.5076,
+      "stability_score": 78.9428,
+      "latest_filing_date": "2026-07-23 00:00:00",
+      "strengths": [
+        "stability_score",
+        "profitability_score",
+        "shareholder_quality_score"
+      ],
+      "weaknesses": [
+        "balance_sheet_score",
+        "growth_score",
+        "cash_generation_score"
+      ]
+    },
+    {
+      "rank": 226,
+      "ticker": "AME",
+      "company_name": "AMETEK INC/",
+      "cik": "0001037868",
+      "industry": "Specialty Industrial Machinery",
+      "composite_score": 56.9638,
+      "data_quality_score": 70.0,
+      "growth_score": 52.8318,
+      "profitability_score": 68.1075,
+      "cash_generation_score": 55.7735,
+      "balance_sheet_score": 47.6665,
+      "shareholder_quality_score": 50.3788,
+      "stability_score": 50.0,
+      "latest_filing_date": "2026-08-04 00:00:00",
+      "strengths": [
+        "profitability_score",
+        "cash_generation_score",
+        "growth_score"
+      ],
+      "weaknesses": [
+        "balance_sheet_score",
+        "stability_score",
+        "shareholder_quality_score"
+      ]
+    },
+    {
+      "rank": 229,
+      "ticker": "CSL",
+      "company_name": "CARLISLE COMPANIES INC",
+      "cik": "0000790051",
+      "industry": "Building Products & Equipment",
+      "composite_score": 56.8609,
+      "data_quality_score": 85.0,
+      "growth_score": 38.1528,
+      "profitability_score": 76.0736,
+      "cash_generation_score": 49.2054,
+      "balance_sheet_score": 46.8746,
+      "shareholder_quality_score": 97.4432,
+      "stability_score": 55.1242,
+      "latest_filing_date": "2026-07-30 00:00:00",
+      "strengths": [
+        "shareholder_quality_score",
+        "profitability_score",
+        "stability_score"
+      ],
+      "weaknesses": [
+        "growth_score",
+        "balance_sheet_score",
+        "cash_generation_score"
+      ]
+    },
+    {
+      "rank": 237,
+      "ticker": "CASS",
+      "company_name": "CASS INFORMATION SYSTEMS INC",
+      "cik": "0000708781",
+      "industry": "Specialty Business Services",
+      "composite_score": 56.7095,
+      "data_quality_score": 55.0,
+      "growth_score": 49.2499,
+      "profitability_score": 60.559,
+      "cash_generation_score": 60.8856,
+      "balance_sheet_score": 50.0,
+      "shareholder_quality_score": 71.7803,
+      "stability_score": 59.2631,
+      "latest_filing_date": "2026-08-05 00:00:00",
+      "strengths": [
+        "shareholder_quality_score",
+        "cash_generation_score",
+        "profitability_score"
+      ],
+      "weaknesses": [
+        "growth_score",
+        "balance_sheet_score",
+        "stability_score"
+      ]
+    },
+    {
+      "rank": 258,
+      "ticker": "CTAS",
+      "company_name": "CINTAS CORP",
+      "cik": "0000723254",
+      "industry": "Specialty Business Services",
+      "composite_score": 56.0276,
+      "data_quality_score": 90.0,
+      "growth_score": 38.6487,
+      "profitability_score": 80.117,
+      "cash_generation_score": 48.2306,
+      "balance_sheet_score": 52.5245,
+      "shareholder_quality_score": 2.4621,
+      "stability_score": 93.6485,
+      "latest_filing_date": "2026-04-07 00:00:00",
+      "strengths": [
+        "stability_score",
+        "profitability_score",
+        "balance_sheet_score"
+      ],
+      "weaknesses": [
+        "shareholder_quality_score",
+        "growth_score",
+        "cash_generation_score"
+      ]
+    },
+    {
+      "rank": 259,
+      "ticker": "ALLE",
+      "company_name": "Allegion plc",
+      "cik": "0001579241",
+      "industry": "Security & Protection Services",
+      "composite_score": 56.0243,
+      "data_quality_score": 65.0,
+      "growth_score": 52.6341,
+      "profitability_score": 61.8604,
+      "cash_generation_score": 47.2144,
+      "balance_sheet_score": 49.2226,
+      "shareholder_quality_score": 59.2803,
+      "stability_score": 90.3479,
+      "latest_filing_date": "2026-07-23 00:00:00",
+      "strengths": [
+        "stability_score",
+        "profitability_score",
+        "shareholder_quality_score"
+      ],
+      "weaknesses": [
+        "cash_generation_score",
+        "balance_sheet_score",
+        "growth_score"
+      ]
+    },
+    {
+      "rank": 260,
+      "ticker": "ODFL",
+      "company_name": "OLD DOMINION FREIGHT LINE, INC.",
+      "cik": "0000878927",
+      "industry": "Trucking",
+      "composite_score": 56.0026,
+      "data_quality_score": 65.0,
+      "growth_score": 37.9965,
+      "profitability_score": 72.4983,
+      "cash_generation_score": 52.8245,
+      "balance_sheet_score": 48.9107,
+      "shareholder_quality_score": 71.4962,
+      "stability_score": 65.5534,
+      "latest_filing_date": "2026-08-05 00:00:00",
+      "strengths": [
+        "profitability_score",
+        "shareholder_quality_score",
+        "stability_score"
+      ],
+      "weaknesses": [
+        "growth_score",
+        "balance_sheet_score",
+        "cash_generation_score"
+      ]
+    },
+    {
+      "rank": 261,
+      "ticker": "KEX",
+      "company_name": "KIRBY CORP",
+      "cik": "0000056047",
+      "industry": "Marine Shipping",
+      "composite_score": 55.8462,
+      "data_quality_score": 85.0,
+      "growth_score": 54.3268,
+      "profitability_score": 54.008,
+      "cash_generation_score": 58.6691,
+      "balance_sheet_score": 53.5646,
+      "shareholder_quality_score": 83.5227,
+      "stability_score": 42.3493,
+      "latest_filing_date": "2026-08-05 00:00:00",
+      "strengths": [
+        "shareholder_quality_score",
+        "cash_generation_score",
+        "growth_score"
+      ],
+      "weaknesses": [
+        "stability_score",
+        "balance_sheet_score",
+        "profitability_score"
+      ]
+    },
+    {
+      "rank": 266,
+      "ticker": "GWW",
+      "company_name": "W.W. GRAINGER, INC.",
+      "cik": "0000277135",
+      "industry": "Industrial Distribution",
+      "composite_score": 55.7417,
+      "data_quality_score": 90.0,
+      "growth_score": 45.8154,
+      "profitability_score": 72.6072,
+      "cash_generation_score": 40.6988,
+      "balance_sheet_score": 54.2575,
+      "shareholder_quality_score": 68.8447,
+      "stability_score": 55.7018,
+      "latest_filing_date": "2026-08-04 00:00:00",
+      "strengths": [
+        "profitability_score",
+        "shareholder_quality_score",
+        "stability_score"
+      ],
+      "weaknesses": [
+        "cash_generation_score",
+        "growth_score",
+        "balance_sheet_score"
+      ]
+    },
+    {
+      "rank": 270,
+      "ticker": "ROK",
+      "company_name": "ROCKWELL AUTOMATION, INC",
+      "cik": "0001024478",
+      "industry": "Specialty Industrial Machinery",
+      "composite_score": 55.6198,
+      "data_quality_score": 65.0,
+      "growth_score": 49.5149,
+      "profitability_score": 69.7581,
+      "cash_generation_score": 52.0603,
+      "balance_sheet_score": 44.8257,
+      "shareholder_quality_score": 60.1326,
+      "stability_score": 43.4215,
+      "latest_filing_date": "2026-08-04 00:00:00",
+      "strengths": [
+        "profitability_score",
+        "shareholder_quality_score",
+        "cash_generation_score"
+      ],
+      "weaknesses": [
+        "stability_score",
+        "balance_sheet_score",
+        "growth_score"
+      ]
+    }
+  ]
+}

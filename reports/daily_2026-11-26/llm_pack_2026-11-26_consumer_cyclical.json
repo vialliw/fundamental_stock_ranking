@@ -1,0 +1,697 @@
+{
+  "system_prompt": "You are an experienced equity analyst interpreting point-in-time fundamental rankings.",
+  "user_prompt": "You are an experienced equity analyst comparing companies within the same sector.\n\nThe user will provide a JSON pack containing a point-in-time ranking of companies in a single sector, each with a composite quality score (0-100), data quality score, group scores for growth, profitability, cash generation, balance sheet, shareholder quality, and stability, the latest filing date, and the top 3 strengths/weaknesses.\n\nPlease:\n1. Explain why the top-ranked company in this sector scores well.\n2. Compare the best and worst companies within the sector.\n3. Note any common sector-wide patterns (e.g., capital intensity, margins, leverage).\n4. Flag any company with low data quality and explain what is missing.\n5. Mention the caveats: annual 10-K data, TTM approximations, and the coarse SIC-based sector label.\n\nKeep the tone objective and analytical.",
+  "metadata": {
+    "analysis_date": "2026-11-26",
+    "pack_type": "sector",
+    "sector": "Consumer Cyclical",
+    "universe": [
+      "TPR",
+      "CART",
+      "CMG",
+      "ULTA",
+      "FTDR",
+      "ABNB",
+      "GNTX",
+      "EBAY",
+      "ROST",
+      "LVS",
+      "AMZN",
+      "DASH",
+      "PDD",
+      "RL",
+      "ROL",
+      "DECK",
+      "MELI",
+      "EXPE",
+      "LULU",
+      "RSI",
+      "RH",
+      "YUM",
+      "AMCR",
+      "PHM",
+      "TSCO"
+    ],
+    "ranking_weights": {
+      "growth": 0.25,
+      "profitability": 0.3,
+      "cash_generation": 0.2,
+      "balance_sheet": 0.15,
+      "shareholder_quality": 0.05,
+      "stability": 0.05
+    },
+    "max_companies": 25
+  },
+  "companies": [
+    {
+      "rank": 11,
+      "ticker": "TPR",
+      "company_name": "TAPESTRY, INC.",
+      "cik": "0001116132",
+      "industry": "Luxury Goods",
+      "composite_score": 69.9001,
+      "data_quality_score": 95.0,
+      "growth_score": 78.0184,
+      "profitability_score": 89.6004,
+      "cash_generation_score": 55.5259,
+      "balance_sheet_score": 40.617,
+      "shareholder_quality_score": 91.6667,
+      "stability_score": 34.6852,
+      "latest_filing_date": "2026-08-13 00:00:00",
+      "strengths": [
+        "shareholder_quality_score",
+        "profitability_score",
+        "growth_score"
+      ],
+      "weaknesses": [
+        "stability_score",
+        "balance_sheet_score",
+        "cash_generation_score"
+      ]
+    },
+    {
+      "rank": 14,
+      "ticker": "CART",
+      "company_name": "Maplebear Inc.",
+      "cik": "0001579091",
+      "industry": "Internet Retail",
+      "composite_score": 69.3038,
+      "data_quality_score": 51.0,
+      "growth_score": 51.9182,
+      "profitability_score": 75.8911,
+      "cash_generation_score": 70.7555,
+      "balance_sheet_score": 85.315,
+      "shareholder_quality_score": 79.9242,
+      "stability_score": 52.2464,
+      "latest_filing_date": "2026-08-07 00:00:00",
+      "strengths": [
+        "balance_sheet_score",
+        "shareholder_quality_score",
+        "profitability_score"
+      ],
+      "weaknesses": [
+        "growth_score",
+        "stability_score",
+        "cash_generation_score"
+      ]
+    },
+    {
+      "rank": 61,
+      "ticker": "CMG",
+      "company_name": "CHIPOTLE MEXICAN GRILL INC",
+      "cik": "0001058090",
+      "industry": "Restaurants",
+      "composite_score": 63.2168,
+      "data_quality_score": 85.0,
+      "growth_score": 49.9511,
+      "profitability_score": 75.3638,
+      "cash_generation_score": 52.8402,
+      "balance_sheet_score": 72.1135,
+      "shareholder_quality_score": 73.9583,
+      "stability_score": 60.738,
+      "latest_filing_date": "2026-07-31 00:00:00",
+      "strengths": [
+        "profitability_score",
+        "shareholder_quality_score",
+        "balance_sheet_score"
+      ],
+      "weaknesses": [
+        "growth_score",
+        "cash_generation_score",
+        "stability_score"
+      ]
+    },
+    {
+      "rank": 72,
+      "ticker": "ULTA",
+      "company_name": "Ulta Beauty, Inc.",
+      "cik": "0001403568",
+      "industry": "Specialty Retail",
+      "composite_score": 62.627,
+      "data_quality_score": 90.0,
+      "growth_score": 51.9257,
+      "profitability_score": 71.9754,
+      "cash_generation_score": 47.0635,
+      "balance_sheet_score": 72.9353,
+      "shareholder_quality_score": 89.4886,
+      "stability_score": 64.5113,
+      "latest_filing_date": "2026-06-02 00:00:00",
+      "strengths": [
+        "shareholder_quality_score",
+        "balance_sheet_score",
+        "profitability_score"
+      ],
+      "weaknesses": [
+        "cash_generation_score",
+        "growth_score",
+        "stability_score"
+      ]
+    },
+    {
+      "rank": 88,
+      "ticker": "FTDR",
+      "company_name": "Frontdoor, Inc.",
+      "cik": "0001727263",
+      "industry": "Personal Services",
+      "composite_score": 61.8379,
+      "data_quality_score": 90.0,
+      "growth_score": 52.7661,
+      "profitability_score": 81.7527,
+      "cash_generation_score": 47.6183,
+      "balance_sheet_score": 40.5753,
+      "shareholder_quality_score": 86.3636,
+      "stability_score": 83.8489,
+      "latest_filing_date": "2026-08-06 00:00:00",
+      "strengths": [
+        "shareholder_quality_score",
+        "stability_score",
+        "profitability_score"
+      ],
+      "weaknesses": [
+        "balance_sheet_score",
+        "cash_generation_score",
+        "growth_score"
+      ]
+    },
+    {
+      "rank": 91,
+      "ticker": "ABNB",
+      "company_name": "Airbnb, Inc.",
+      "cik": "0001559720",
+      "industry": "Travel Services",
+      "composite_score": 61.599,
+      "data_quality_score": 60.0,
+      "growth_score": 45.3642,
+      "profitability_score": 71.657,
+      "cash_generation_score": 65.8397,
+      "balance_sheet_score": 48.2298,
+      "shareholder_quality_score": 80.6818,
+      "stability_score": 86.4875,
+      "latest_filing_date": "2026-08-06 00:00:00",
+      "strengths": [
+        "stability_score",
+        "shareholder_quality_score",
+        "profitability_score"
+      ],
+      "weaknesses": [
+        "growth_score",
+        "balance_sheet_score",
+        "cash_generation_score"
+      ]
+    },
+    {
+      "rank": 93,
+      "ticker": "GNTX",
+      "company_name": "GENTEX CORP",
+      "cik": "0000355811",
+      "industry": "Auto Parts",
+      "composite_score": 61.569,
+      "data_quality_score": 70.0,
+      "growth_score": 61.7988,
+      "profitability_score": 63.5288,
+      "cash_generation_score": 55.3245,
+      "balance_sheet_score": 57.7887,
+      "shareholder_quality_score": 81.9129,
+      "stability_score": 64.6373,
+      "latest_filing_date": "2026-08-04 00:00:00",
+      "strengths": [
+        "shareholder_quality_score",
+        "stability_score",
+        "profitability_score"
+      ],
+      "weaknesses": [
+        "cash_generation_score",
+        "balance_sheet_score",
+        "growth_score"
+      ]
+    },
+    {
+      "rank": 94,
+      "ticker": "EBAY",
+      "company_name": "EBAY INC",
+      "cik": "0001065088",
+      "industry": "Internet Retail",
+      "composite_score": 61.5355,
+      "data_quality_score": 70.0,
+      "growth_score": 55.9533,
+      "profitability_score": 75.2086,
+      "cash_generation_score": 56.2817,
+      "balance_sheet_score": 44.1993,
+      "shareholder_quality_score": 93.6553,
+      "stability_score": 48.3116,
+      "latest_filing_date": "2026-08-06 00:00:00",
+      "strengths": [
+        "shareholder_quality_score",
+        "profitability_score",
+        "cash_generation_score"
+      ],
+      "weaknesses": [
+        "balance_sheet_score",
+        "stability_score",
+        "growth_score"
+      ]
+    },
+    {
+      "rank": 98,
+      "ticker": "ROST",
+      "company_name": "ROSS STORES, INC.",
+      "cik": "0000745732",
+      "industry": "Apparel Retail",
+      "composite_score": 61.2771,
+      "data_quality_score": 80.0,
+      "growth_score": 49.7828,
+      "profitability_score": 70.7821,
+      "cash_generation_score": 53.7114,
+      "balance_sheet_score": 75.0786,
+      "shareholder_quality_score": 67.9924,
+      "stability_score": 43.8616,
+      "latest_filing_date": "2026-06-02 00:00:00",
+      "strengths": [
+        "balance_sheet_score",
+        "profitability_score",
+        "shareholder_quality_score"
+      ],
+      "weaknesses": [
+        "stability_score",
+        "growth_score",
+        "cash_generation_score"
+      ]
+    },
+    {
+      "rank": 100,
+      "ticker": "LVS",
+      "company_name": "LAS VEGAS SANDS CORP",
+      "cik": "0001300514",
+      "industry": "Resorts & Casinos",
+      "composite_score": 61.1238,
+      "data_quality_score": 65.0,
+      "growth_score": 60.7519,
+      "profitability_score": 68.3717,
+      "cash_generation_score": 64.4188,
+      "balance_sheet_score": 45.0708,
+      "shareholder_quality_score": 92.5189,
+      "stability_score": 23.079,
+      "latest_filing_date": "2026-07-24 00:00:00",
+      "strengths": [
+        "shareholder_quality_score",
+        "profitability_score",
+        "cash_generation_score"
+      ],
+      "weaknesses": [
+        "stability_score",
+        "balance_sheet_score",
+        "growth_score"
+      ]
+    },
+    {
+      "rank": 114,
+      "ticker": "AMZN",
+      "company_name": "AMAZON COM INC",
+      "cik": "0001018724",
+      "industry": "Internet Retail",
+      "composite_score": 60.6556,
+      "data_quality_score": 85.0,
+      "growth_score": 61.1041,
+      "profitability_score": 71.3772,
+      "cash_generation_score": 48.7125,
+      "balance_sheet_score": 67.3514,
+      "shareholder_quality_score": 27.6515,
+      "stability_score": 54.7718,
+      "latest_filing_date": "2026-07-31 00:00:00",
+      "strengths": [
+        "profitability_score",
+        "balance_sheet_score",
+        "growth_score"
+      ],
+      "weaknesses": [
+        "shareholder_quality_score",
+        "cash_generation_score",
+        "stability_score"
+      ]
+    },
+    {
+      "rank": 117,
+      "ticker": "DASH",
+      "company_name": "DoorDash, Inc.",
+      "cik": "0001792789",
+      "industry": "Internet Retail",
+      "composite_score": 60.6121,
+      "data_quality_score": 85.0,
+      "growth_score": 72.0067,
+      "profitability_score": 45.5048,
+      "cash_generation_score": 66.6481,
+      "balance_sheet_score": 77.1475,
+      "shareholder_quality_score": 21.5909,
+      "stability_score": 59.5541,
+      "latest_filing_date": "2026-08-05 00:00:00",
+      "strengths": [
+        "balance_sheet_score",
+        "growth_score",
+        "cash_generation_score"
+      ],
+      "weaknesses": [
+        "shareholder_quality_score",
+        "profitability_score",
+        "stability_score"
+      ]
+    },
+    {
+      "rank": 129,
+      "ticker": "PDD",
+      "company_name": "PDD Holdings Inc.",
+      "cik": "0001737806",
+      "industry": "Internet Retail",
+      "composite_score": 60.3724,
+      "data_quality_score": 80.0,
+      "growth_score": 52.436,
+      "profitability_score": 75.661,
+      "cash_generation_score": 43.6575,
+      "balance_sheet_score": 84.309,
+      "shareholder_quality_score": 2.4621,
+      "stability_score": 61.2824,
+      "latest_filing_date": "2026-04-29 00:00:00",
+      "strengths": [
+        "balance_sheet_score",
+        "profitability_score",
+        "stability_score"
+      ],
+      "weaknesses": [
+        "shareholder_quality_score",
+        "cash_generation_score",
+        "growth_score"
+      ]
+    },
+    {
+      "rank": 130,
+      "ticker": "RL",
+      "company_name": "RALPH LAUREN CORP",
+      "cik": "0001037038",
+      "industry": "Apparel Manufacturing",
+      "composite_score": 60.3242,
+      "data_quality_score": 70.0,
+      "growth_score": 57.4977,
+      "profitability_score": 72.4455,
+      "cash_generation_score": 46.7179,
+      "balance_sheet_score": 54.5479,
+      "shareholder_quality_score": 75.0947,
+      "stability_score": 58.7133,
+      "latest_filing_date": "2026-08-06 00:00:00",
+      "strengths": [
+        "shareholder_quality_score",
+        "profitability_score",
+        "stability_score"
+      ],
+      "weaknesses": [
+        "cash_generation_score",
+        "balance_sheet_score",
+        "growth_score"
+      ]
+    },
+    {
+      "rank": 141,
+      "ticker": "ROL",
+      "company_name": "ROLLINS INC",
+      "cik": "0000084839",
+      "industry": "Personal Services",
+      "composite_score": 60.0207,
+      "data_quality_score": 85.0,
+      "growth_score": 53.6131,
+      "profitability_score": 76.4486,
+      "cash_generation_score": 48.2582,
+      "balance_sheet_score": 46.9566,
+      "shareholder_quality_score": 43.8447,
+      "stability_score": 95.9104,
+      "latest_filing_date": "2026-07-23 00:00:00",
+      "strengths": [
+        "stability_score",
+        "profitability_score",
+        "growth_score"
+      ],
+      "weaknesses": [
+        "shareholder_quality_score",
+        "balance_sheet_score",
+        "cash_generation_score"
+      ]
+    },
+    {
+      "rank": 148,
+      "ticker": "DECK",
+      "company_name": "DECKERS OUTDOOR CORP",
+      "cik": "0000910521",
+      "industry": "Footwear & Accessories",
+      "composite_score": 59.8319,
+      "data_quality_score": 70.0,
+      "growth_score": 41.3029,
+      "profitability_score": 77.0127,
+      "cash_generation_score": 52.144,
+      "balance_sheet_score": 59.2048,
+      "shareholder_quality_score": 86.4583,
+      "stability_score": 55.3991,
+      "latest_filing_date": "2026-07-30 00:00:00",
+      "strengths": [
+        "shareholder_quality_score",
+        "profitability_score",
+        "balance_sheet_score"
+      ],
+      "weaknesses": [
+        "growth_score",
+        "cash_generation_score",
+        "stability_score"
+      ]
+    },
+    {
+      "rank": 161,
+      "ticker": "MELI",
+      "company_name": "MERCADOLIBRE INC",
+      "cik": "0001099590",
+      "industry": "Internet Retail",
+      "composite_score": 59.2224,
+      "data_quality_score": 90.0,
+      "growth_score": 59.4046,
+      "profitability_score": 62.2182,
+      "cash_generation_score": 80.6147,
+      "balance_sheet_score": 29.5847,
+      "shareholder_quality_score": 43.2765,
+      "stability_score": 59.6256,
+      "latest_filing_date": "2026-08-06 00:00:00",
+      "strengths": [
+        "cash_generation_score",
+        "profitability_score",
+        "stability_score"
+      ],
+      "weaknesses": [
+        "balance_sheet_score",
+        "shareholder_quality_score",
+        "growth_score"
+      ]
+    },
+    {
+      "rank": 164,
+      "ticker": "EXPE",
+      "company_name": "Expedia Group, Inc.",
+      "cik": "0001324424",
+      "industry": "Travel Services",
+      "composite_score": 59.0717,
+      "data_quality_score": 85.0,
+      "growth_score": 49.2251,
+      "profitability_score": 74.3914,
+      "cash_generation_score": 70.2795,
+      "balance_sheet_score": 33.0837,
+      "shareholder_quality_score": 85.5114,
+      "stability_score": 23.079,
+      "latest_filing_date": "2026-08-06 00:00:00",
+      "strengths": [
+        "shareholder_quality_score",
+        "profitability_score",
+        "cash_generation_score"
+      ],
+      "weaknesses": [
+        "stability_score",
+        "balance_sheet_score",
+        "growth_score"
+      ]
+    },
+    {
+      "rank": 197,
+      "ticker": "LULU",
+      "company_name": "lululemon athletica inc.",
+      "cik": "0001397187",
+      "industry": "Apparel Retail",
+      "composite_score": 57.6604,
+      "data_quality_score": 70.0,
+      "growth_score": 40.5623,
+      "profitability_score": 69.344,
+      "cash_generation_score": 54.8017,
+      "balance_sheet_score": 55.3105,
+      "shareholder_quality_score": 83.3333,
+      "stability_score": 65.8603,
+      "latest_filing_date": "2026-06-04 00:00:00",
+      "strengths": [
+        "shareholder_quality_score",
+        "profitability_score",
+        "stability_score"
+      ],
+      "weaknesses": [
+        "growth_score",
+        "cash_generation_score",
+        "balance_sheet_score"
+      ]
+    },
+    {
+      "rank": 199,
+      "ticker": "RSI",
+      "company_name": "Rush Street Interactive, Inc.",
+      "cik": "0001793659",
+      "industry": "Gambling",
+      "composite_score": 57.6346,
+      "data_quality_score": 65.0,
+      "growth_score": 72.5862,
+      "profitability_score": 54.0503,
+      "cash_generation_score": 65.9573,
+      "balance_sheet_score": 53.2407,
+      "shareholder_quality_score": 2.4621,
+      "stability_score": 39.4447,
+      "latest_filing_date": "2026-07-30 00:00:00",
+      "strengths": [
+        "growth_score",
+        "cash_generation_score",
+        "profitability_score"
+      ],
+      "weaknesses": [
+        "shareholder_quality_score",
+        "stability_score",
+        "balance_sheet_score"
+      ]
+    },
+    {
+      "rank": 205,
+      "ticker": "RH",
+      "company_name": "RH",
+      "cik": "0001528849",
+      "industry": "Specialty Retail",
+      "composite_score": 57.5387,
+      "data_quality_score": 40.0,
+      "growth_score": 58.7786,
+      "profitability_score": 55.9515,
+      "cash_generation_score": 62.9525,
+      "balance_sheet_score": 45.5882,
+      "shareholder_quality_score": 57.4811,
+      "stability_score": 75.1166,
+      "latest_filing_date": "2026-06-11 00:00:00",
+      "strengths": [
+        "stability_score",
+        "cash_generation_score",
+        "growth_score"
+      ],
+      "weaknesses": [
+        "balance_sheet_score",
+        "profitability_score",
+        "shareholder_quality_score"
+      ]
+    },
+    {
+      "rank": 212,
+      "ticker": "YUM",
+      "company_name": "YUM BRANDS INC",
+      "cik": "0001041061",
+      "industry": "Restaurants",
+      "composite_score": 57.3478,
+      "data_quality_score": 60.0,
+      "growth_score": 53.0488,
+      "profitability_score": 69.2366,
+      "cash_generation_score": 49.5072,
+      "balance_sheet_score": 47.9031,
+      "shareholder_quality_score": 61.9318,
+      "stability_score": 62.6226,
+      "latest_filing_date": "2026-08-05 00:00:00",
+      "strengths": [
+        "profitability_score",
+        "stability_score",
+        "shareholder_quality_score"
+      ],
+      "weaknesses": [
+        "balance_sheet_score",
+        "cash_generation_score",
+        "growth_score"
+      ]
+    },
+    {
+      "rank": 222,
+      "ticker": "AMCR",
+      "company_name": "Amcor plc",
+      "cik": "0001748790",
+      "industry": "Packaging & Containers",
+      "composite_score": 57.076,
+      "data_quality_score": 70.0,
+      "growth_score": 76.0316,
+      "profitability_score": 37.2941,
+      "cash_generation_score": 56.2166,
+      "balance_sheet_score": 46.4325,
+      "shareholder_quality_score": 97.4432,
+      "stability_score": 75.9904,
+      "latest_filing_date": "2026-08-14 00:00:00",
+      "strengths": [
+        "shareholder_quality_score",
+        "growth_score",
+        "stability_score"
+      ],
+      "weaknesses": [
+        "profitability_score",
+        "balance_sheet_score",
+        "cash_generation_score"
+      ]
+    },
+    {
+      "rank": 225,
+      "ticker": "PHM",
+      "company_name": "PULTEGROUP INC/MI/",
+      "cik": "0000822416",
+      "industry": "Residential Construction",
+      "composite_score": 56.9651,
+      "data_quality_score": 75.0,
+      "growth_score": 41.9211,
+      "profitability_score": 65.7509,
+      "cash_generation_score": 38.5467,
+      "balance_sheet_score": 78.2775,
+      "shareholder_quality_score": 88.3523,
+      "stability_score": 57.82,
+      "latest_filing_date": "2026-07-22 00:00:00",
+      "strengths": [
+        "shareholder_quality_score",
+        "balance_sheet_score",
+        "profitability_score"
+      ],
+      "weaknesses": [
+        "cash_generation_score",
+        "growth_score",
+        "stability_score"
+      ]
+    },
+    {
+      "rank": 230,
+      "ticker": "TSCO",
+      "company_name": "TRACTOR SUPPLY CO /DE/",
+      "cik": "0000916365",
+      "industry": "Specialty Retail",
+      "composite_score": 56.8436,
+      "data_quality_score": 90.0,
+      "growth_score": 50.8921,
+      "profitability_score": 66.1319,
+      "cash_generation_score": 32.7575,
+      "balance_sheet_score": 68.6891,
+      "shareholder_quality_score": 61.7424,
+      "stability_score": 86.7812,
+      "latest_filing_date": "2026-08-06 00:00:00",
+      "strengths": [
+        "stability_score",
+        "balance_sheet_score",
+        "profitability_score"
+      ],
+      "weaknesses": [
+        "cash_generation_score",
+        "growth_score",
+        "shareholder_quality_score"
+      ]
+    }
+  ]
+}

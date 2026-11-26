@@ -1,0 +1,481 @@
+{
+  "system_prompt": "You are an experienced equity analyst interpreting point-in-time fundamental rankings.",
+  "user_prompt": "You are an experienced equity analyst comparing companies within the same sector.\n\nThe user will provide a JSON pack containing a point-in-time ranking of companies in a single sector, each with a composite quality score (0-100), data quality score, group scores for growth, profitability, cash generation, balance sheet, shareholder quality, and stability, the latest filing date, and the top 3 strengths/weaknesses.\n\nPlease:\n1. Explain why the top-ranked company in this sector scores well.\n2. Compare the best and worst companies within the sector.\n3. Note any common sector-wide patterns (e.g., capital intensity, margins, leverage).\n4. Flag any company with low data quality and explain what is missing.\n5. Mention the caveats: annual 10-K data, TTM approximations, and the coarse SIC-based sector label.\n\nKeep the tone objective and analytical.",
+  "metadata": {
+    "analysis_date": "2026-11-26",
+    "pack_type": "sector",
+    "sector": "Unknown",
+    "universe": [
+      "WBS",
+      "AVB",
+      "USO",
+      "DBC",
+      "WEAT",
+      "CANE",
+      "SOYB",
+      "CORN",
+      "DBB",
+      "PLTM",
+      "SLV",
+      "HLX",
+      "TWO",
+      "NCSM",
+      "UNG",
+      "GIS",
+      "CRNX"
+    ],
+    "ranking_weights": {
+      "growth": 0.25,
+      "profitability": 0.3,
+      "cash_generation": 0.2,
+      "balance_sheet": 0.15,
+      "shareholder_quality": 0.05,
+      "stability": 0.05
+    },
+    "max_companies": 25
+  },
+  "companies": [
+    {
+      "rank": 96,
+      "ticker": "WBS",
+      "company_name": "WEBSTER FINANCIAL CORP",
+      "cik": "0000801337",
+      "industry": "Unknown",
+      "composite_score": 61.4542,
+      "data_quality_score": 80.0,
+      "growth_score": 51.5408,
+      "profitability_score": 63.9469,
+      "cash_generation_score": 63.9625,
+      "balance_sheet_score": 64.6074,
+      "shareholder_quality_score": 76.8939,
+      "stability_score": 61.1332,
+      "latest_filing_date": "2026-07-27 00:00:00",
+      "strengths": [
+        "shareholder_quality_score",
+        "balance_sheet_score",
+        "cash_generation_score"
+      ],
+      "weaknesses": [
+        "growth_score",
+        "stability_score",
+        "profitability_score"
+      ]
+    },
+    {
+      "rank": 370,
+      "ticker": "AVB",
+      "company_name": "AVALONBAY COMMUNITIES INC",
+      "cik": "0000915912",
+      "industry": "Unknown",
+      "composite_score": 53.3704,
+      "data_quality_score": 80.0,
+      "growth_score": 41.4628,
+      "profitability_score": 65.4302,
+      "cash_generation_score": 67.5822,
+      "balance_sheet_score": 30.6799,
+      "shareholder_quality_score": 36.2689,
+      "stability_score": 68.8765,
+      "latest_filing_date": "2026-07-30 00:00:00",
+      "strengths": [
+        "stability_score",
+        "cash_generation_score",
+        "profitability_score"
+      ],
+      "weaknesses": [
+        "balance_sheet_score",
+        "shareholder_quality_score",
+        "growth_score"
+      ]
+    },
+    {
+      "rank": 371,
+      "ticker": "USO",
+      "company_name": "United States Oil Fund, LP",
+      "cik": "0001327068",
+      "industry": "Unknown",
+      "composite_score": 53.367,
+      "data_quality_score": 35.0,
+      "growth_score": 38.1485,
+      "profitability_score": 73.2821,
+      "cash_generation_score": 50.4564,
+      "balance_sheet_score": 50.0,
+      "shareholder_quality_score": 50.0,
+      "stability_score": 35.079,
+      "latest_filing_date": "2026-08-07 00:00:00",
+      "strengths": [
+        "profitability_score",
+        "cash_generation_score",
+        "balance_sheet_score"
+      ],
+      "weaknesses": [
+        "stability_score",
+        "growth_score",
+        "shareholder_quality_score"
+      ]
+    },
+    {
+      "rank": 386,
+      "ticker": "DBC",
+      "company_name": "Invesco DB Commodity Index Tracking Fund",
+      "cik": "0001328237",
+      "industry": "Unknown",
+      "composite_score": 53.1026,
+      "data_quality_score": 20.0,
+      "growth_score": 50.0,
+      "profitability_score": 51.2494,
+      "cash_generation_score": 51.7784,
+      "balance_sheet_score": 50.0,
+      "shareholder_quality_score": 97.4432,
+      "stability_score": 50.0,
+      "latest_filing_date": "2026-08-07 00:00:00",
+      "strengths": [
+        "shareholder_quality_score",
+        "cash_generation_score",
+        "profitability_score"
+      ],
+      "weaknesses": [
+        "stability_score",
+        "balance_sheet_score",
+        "growth_score"
+      ]
+    },
+    {
+      "rank": 429,
+      "ticker": "WEAT",
+      "company_name": "Teucrium Commodity Trust",
+      "cik": "0001471824",
+      "industry": "Unknown",
+      "composite_score": 52.3756,
+      "data_quality_score": 5.0,
+      "growth_score": 50.0,
+      "profitability_score": 57.9187,
+      "cash_generation_score": 50.0,
+      "balance_sheet_score": 50.0,
+      "shareholder_quality_score": 50.0,
+      "stability_score": 50.0,
+      "latest_filing_date": "2026-08-14 00:00:00",
+      "strengths": [
+        "profitability_score",
+        "growth_score",
+        "cash_generation_score"
+      ],
+      "weaknesses": [
+        "stability_score",
+        "shareholder_quality_score",
+        "balance_sheet_score"
+      ]
+    },
+    {
+      "rank": 429,
+      "ticker": "CANE",
+      "company_name": "Teucrium Commodity Trust",
+      "cik": "0001471824",
+      "industry": "Unknown",
+      "composite_score": 52.3756,
+      "data_quality_score": 5.0,
+      "growth_score": 50.0,
+      "profitability_score": 57.9187,
+      "cash_generation_score": 50.0,
+      "balance_sheet_score": 50.0,
+      "shareholder_quality_score": 50.0,
+      "stability_score": 50.0,
+      "latest_filing_date": "2026-08-14 00:00:00",
+      "strengths": [
+        "profitability_score",
+        "growth_score",
+        "cash_generation_score"
+      ],
+      "weaknesses": [
+        "stability_score",
+        "shareholder_quality_score",
+        "balance_sheet_score"
+      ]
+    },
+    {
+      "rank": 429,
+      "ticker": "SOYB",
+      "company_name": "Teucrium Commodity Trust",
+      "cik": "0001471824",
+      "industry": "Unknown",
+      "composite_score": 52.3756,
+      "data_quality_score": 5.0,
+      "growth_score": 50.0,
+      "profitability_score": 57.9187,
+      "cash_generation_score": 50.0,
+      "balance_sheet_score": 50.0,
+      "shareholder_quality_score": 50.0,
+      "stability_score": 50.0,
+      "latest_filing_date": "2026-08-14 00:00:00",
+      "strengths": [
+        "profitability_score",
+        "growth_score",
+        "cash_generation_score"
+      ],
+      "weaknesses": [
+        "stability_score",
+        "shareholder_quality_score",
+        "balance_sheet_score"
+      ]
+    },
+    {
+      "rank": 429,
+      "ticker": "CORN",
+      "company_name": "Teucrium Commodity Trust",
+      "cik": "0001471824",
+      "industry": "Unknown",
+      "composite_score": 52.3756,
+      "data_quality_score": 5.0,
+      "growth_score": 50.0,
+      "profitability_score": 57.9187,
+      "cash_generation_score": 50.0,
+      "balance_sheet_score": 50.0,
+      "shareholder_quality_score": 50.0,
+      "stability_score": 50.0,
+      "latest_filing_date": "2026-08-14 00:00:00",
+      "strengths": [
+        "profitability_score",
+        "growth_score",
+        "cash_generation_score"
+      ],
+      "weaknesses": [
+        "stability_score",
+        "shareholder_quality_score",
+        "balance_sheet_score"
+      ]
+    },
+    {
+      "rank": 736,
+      "ticker": "DBB",
+      "company_name": "INVESCO DB BASE METALS FUND",
+      "cik": "0001383084",
+      "industry": "Unknown",
+      "composite_score": 47.3459,
+      "data_quality_score": 20.0,
+      "growth_score": 50.0,
+      "profitability_score": 58.7182,
+      "cash_generation_score": 35.5367,
+      "balance_sheet_score": 50.0,
+      "shareholder_quality_score": 2.4621,
+      "stability_score": 50.0,
+      "latest_filing_date": "2026-08-07 00:00:00",
+      "strengths": [
+        "profitability_score",
+        "growth_score",
+        "balance_sheet_score"
+      ],
+      "weaknesses": [
+        "shareholder_quality_score",
+        "cash_generation_score",
+        "stability_score"
+      ]
+    },
+    {
+      "rank": 798,
+      "ticker": "PLTM",
+      "company_name": "GraniteShares Platinum Trust",
+      "cik": "0001690842",
+      "industry": "Unknown",
+      "composite_score": 45.6528,
+      "data_quality_score": 10.0,
+      "growth_score": 50.0,
+      "profitability_score": 43.4325,
+      "cash_generation_score": 50.0,
+      "balance_sheet_score": 50.0,
+      "shareholder_quality_score": 2.4621,
+      "stability_score": 50.0,
+      "latest_filing_date": "2026-08-13 00:00:00",
+      "strengths": [
+        "growth_score",
+        "cash_generation_score",
+        "balance_sheet_score"
+      ],
+      "weaknesses": [
+        "shareholder_quality_score",
+        "profitability_score",
+        "stability_score"
+      ]
+    },
+    {
+      "rank": 811,
+      "ticker": "SLV",
+      "company_name": "iShares Silver Trust",
+      "cik": "0001330568",
+      "industry": "Unknown",
+      "composite_score": 45.3369,
+      "data_quality_score": 10.0,
+      "growth_score": 50.0,
+      "profitability_score": 50.0,
+      "cash_generation_score": 37.6456,
+      "balance_sheet_score": 50.0,
+      "shareholder_quality_score": 6.1553,
+      "stability_score": 50.0,
+      "latest_filing_date": "2026-08-06 00:00:00",
+      "strengths": [
+        "growth_score",
+        "profitability_score",
+        "balance_sheet_score"
+      ],
+      "weaknesses": [
+        "shareholder_quality_score",
+        "cash_generation_score",
+        "stability_score"
+      ]
+    },
+    {
+      "rank": 833,
+      "ticker": "HLX",
+      "company_name": "HELIX ENERGY SOLUTIONS GROUP INC",
+      "cik": "0000866829",
+      "industry": "Unknown",
+      "composite_score": 44.8819,
+      "data_quality_score": 85.0,
+      "growth_score": 31.3778,
+      "profitability_score": 21.9564,
+      "cash_generation_score": 65.8483,
+      "balance_sheet_score": 78.0481,
+      "shareholder_quality_score": 83.9015,
+      "stability_score": 27.5711,
+      "latest_filing_date": "2026-08-06 00:00:00",
+      "strengths": [
+        "shareholder_quality_score",
+        "balance_sheet_score",
+        "cash_generation_score"
+      ],
+      "weaknesses": [
+        "profitability_score",
+        "stability_score",
+        "growth_score"
+      ]
+    },
+    {
+      "rank": 874,
+      "ticker": "TWO",
+      "company_name": "TWO HARBORS INVESTMENT CORP.",
+      "cik": "0001465740",
+      "industry": "Unknown",
+      "composite_score": 43.7401,
+      "data_quality_score": 35.0,
+      "growth_score": 50.0,
+      "profitability_score": 27.6873,
+      "cash_generation_score": 37.4252,
+      "balance_sheet_score": 53.8443,
+      "shareholder_quality_score": 97.4432,
+      "stability_score": 50.0,
+      "latest_filing_date": "2026-04-29 00:00:00",
+      "strengths": [
+        "shareholder_quality_score",
+        "balance_sheet_score",
+        "growth_score"
+      ],
+      "weaknesses": [
+        "profitability_score",
+        "cash_generation_score",
+        "stability_score"
+      ]
+    },
+    {
+      "rank": 990,
+      "ticker": "NCSM",
+      "company_name": "NCS Multistage Holdings, Inc.",
+      "cik": "0001692427",
+      "industry": "Unknown",
+      "composite_score": 39.769,
+      "data_quality_score": 50.0,
+      "growth_score": 50.337,
+      "profitability_score": 27.5405,
+      "cash_generation_score": 33.7477,
+      "balance_sheet_score": 60.1307,
+      "shareholder_quality_score": 13.0682,
+      "stability_score": 50.0,
+      "latest_filing_date": "2026-07-31 00:00:00",
+      "strengths": [
+        "balance_sheet_score",
+        "growth_score",
+        "stability_score"
+      ],
+      "weaknesses": [
+        "shareholder_quality_score",
+        "profitability_score",
+        "cash_generation_score"
+      ]
+    },
+    {
+      "rank": 1046,
+      "ticker": "UNG",
+      "company_name": "United States Natural Gas Fund, LP",
+      "cik": "0001376227",
+      "industry": "Unknown",
+      "composite_score": 36.8697,
+      "data_quality_score": 40.0,
+      "growth_score": 43.0326,
+      "profitability_score": 29.0302,
+      "cash_generation_score": 36.4495,
+      "balance_sheet_score": 50.0,
+      "shareholder_quality_score": 2.4621,
+      "stability_score": 49.7893,
+      "latest_filing_date": "2026-08-07 00:00:00",
+      "strengths": [
+        "balance_sheet_score",
+        "stability_score",
+        "growth_score"
+      ],
+      "weaknesses": [
+        "shareholder_quality_score",
+        "profitability_score",
+        "cash_generation_score"
+      ]
+    },
+    {
+      "rank": 1068,
+      "ticker": "GIS",
+      "company_name": "GENERAL MILLS INC",
+      "cik": "0000040704",
+      "industry": "Unknown",
+      "composite_score": 35.2846,
+      "data_quality_score": 90.0,
+      "growth_score": 35.8481,
+      "profitability_score": 26.1515,
+      "cash_generation_score": 48.5187,
+      "balance_sheet_score": 8.1079,
+      "shareholder_quality_score": 81.3447,
+      "stability_score": 69.8,
+      "latest_filing_date": "2026-07-01 00:00:00",
+      "strengths": [
+        "shareholder_quality_score",
+        "stability_score",
+        "cash_generation_score"
+      ],
+      "weaknesses": [
+        "balance_sheet_score",
+        "profitability_score",
+        "growth_score"
+      ]
+    },
+    {
+      "rank": 1072,
+      "ticker": "CRNX",
+      "company_name": "Crinetics Pharmaceuticals, Inc.",
+      "cik": "0001658247",
+      "industry": "Unknown",
+      "composite_score": 35.0936,
+      "data_quality_score": 80.0,
+      "growth_score": 61.8791,
+      "profitability_score": 10.9347,
+      "cash_generation_score": 24.9975,
+      "balance_sheet_score": 65.5023,
+      "shareholder_quality_score": 7.2917,
+      "stability_score": 23.079,
+      "latest_filing_date": "2026-08-03 00:00:00",
+      "strengths": [
+        "balance_sheet_score",
+        "growth_score",
+        "cash_generation_score"
+      ],
+      "weaknesses": [
+        "shareholder_quality_score",
+        "profitability_score",
+        "stability_score"
+      ]
+    }
+  ]
+}
