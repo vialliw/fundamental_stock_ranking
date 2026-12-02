@@ -1231,7 +1231,7 @@
     "id": "P41-T18",
     "title": "Challenger delta review of v11 fix round (T17)",
     "role": "challenger",
-    "status": "todo",
+    "status": "in_progress",
     "depends_on": [
       "P41-T17"
     ],
