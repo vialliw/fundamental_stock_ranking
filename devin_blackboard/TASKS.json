@@ -1249,7 +1249,7 @@
     "id": "P41-T19",
     "title": "P4.1 R2 diagnostics completion per critic D: IC decay horizons 1/2/3/10d labels+eval, overnight/intraday wiring, within-sector deciles, FF5+MOM+STR legs, realized ADV-scaled liquidity net alpha, failure-modes/jackknife sections",
     "role": "executor",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "P41-T17"
     ],
