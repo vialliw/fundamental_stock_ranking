@@ -1113,7 +1113,7 @@
     "id": "P41-T12",
     "title": "Challenger delta review of v8 fix round (T11)",
     "role": "challenger",
-    "status": "todo",
+    "status": "in_progress",
     "depends_on": [
       "P41-T11"
     ],
