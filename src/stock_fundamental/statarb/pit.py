@@ -15,6 +15,7 @@ import pandas as pd
 
 DB_PATH = "data/fundamentals.duckdb"
 
+_DAY = np.timedelta64(1, "D")
 _Q = (80, 110)        # discrete-quarter duration bounds (days)
 _YTD6 = (160, 200)
 _YTD9 = (250, 290)
@@ -183,7 +184,7 @@ def _quarters_from_winners(winners: dict) -> dict:
         cand = sorted(e for (s2, e, b), v in winners.items() if b == "q" and s2 == sd)
         if cand:
             q1e = cand[0]
-            if 60 <= (ed - q1e).days <= 120 and ed not in out:
+            if 60 <= (ed - q1e) / _DAY <= 120 and ed not in out:
                 out[ed] = v6 - winners[(sd, q1e, "q")]
     return out
 
@@ -219,19 +220,30 @@ def ttm_events(facts: pd.DataFrame, metric: str) -> pd.DataFrame:
     rows = []
     for ticker, g in f.groupby("ticker"):
         g = g.sort_values("filed")
+        # single pass over numpy columns — pandas per-scan slicing dominates
+        # the cost otherwise (~10ms/scan -> ~0.1ms/scan)
+        sd_a = g["start_date"].values
+        ed_a = g["end_date"].values
+        fl_a = g["filed"].values
+        va_a = g["value"].values
+        bk_a = g["bucket"].values
         winners: dict = {}
         prev_ttm = object()
-        for D, day in g.groupby("filed"):
-            for r in day.itertuples():
-                winners[(r.start_date, r.end_date, r.bucket)] = r.value
+        i = 0
+        n = len(g)
+        while i < n:
+            D = fl_a[i]
+            while i < n and fl_a[i] == D:
+                winners[(sd_a[i], ed_a[i], bk_a[i])] = va_a[i]
+                i += 1
             qs = _quarters_from_winners(winners)
             if len(qs) < 4:
                 continue
             ends = sorted(qs)
             ttm = np.nan
-            for i in range(len(ends) - 1, 2, -1):
-                window = ends[i - 3:i + 1]
-                gaps = [(window[j + 1] - window[j]).days for j in range(3)]
+            for k in range(len(ends) - 1, 2, -1):
+                window = ends[k - 3:k + 1]
+                gaps = [(window[j + 1] - window[j]) / _DAY for j in range(3)]
                 if all(60 <= gp <= 130 for gp in gaps):
                     ttm = sum(qs[e] for e in window)
                     break

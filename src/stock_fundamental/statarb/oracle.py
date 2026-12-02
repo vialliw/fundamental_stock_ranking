@@ -148,6 +148,10 @@ def oracle_check(facts: pd.DataFrame, regime: pd.DataFrame,
             rows.append({"ticker": t, "date": D,
                          "targeted": t in pick_t})
 
+    # pre-group facts per ticker once — filtering the 4.5M-row frame per
+    # check dominates the runtime otherwise
+    by_ticker = {t: g for t, g in facts.groupby("ticker")}
+
     mismatches = []
     n_checks = 0
     for r in rows:
@@ -156,9 +160,10 @@ def oracle_check(facts: pd.DataFrame, regime: pd.DataFrame,
         if key not in pit.index:
             continue
         regime_row = pit.loc[key]
+        ft = by_ticker.get(t, facts.iloc[:0])
         for m in FLOWS:
             col = f"{m}_ttm"
-            ref = brute_force_ttm(facts, t, m, D)
+            ref = brute_force_ttm(ft, t, m, D)
             got = regime_row.get(col, np.nan)
             got = got[col] if isinstance(got, pd.Series) else got
             n_checks += 1
@@ -167,7 +172,7 @@ def oracle_check(facts: pd.DataFrame, regime: pd.DataFrame,
                                    "oracle": ref, "regime": _f(got),
                                    "targeted": r["targeted"]})
         for m in INSTANTS:
-            ref = brute_force_instant(facts, t, m, D)
+            ref = brute_force_instant(ft, t, m, D)
             got = regime_row.get(m, np.nan)
             got = got[m] if isinstance(got, pd.Series) else got
             n_checks += 1
