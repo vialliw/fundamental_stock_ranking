@@ -1012,7 +1012,7 @@
     "id": "P41-T8",
     "title": "P4.1 AM3+AM4+AM6 PIT fixes: TTM staleness invalidation events; oracle independent reimplementation at 1e-9; mixed-vintage provenance propagation + coverage comparison",
     "role": "executor",
-    "status": "todo",
+    "status": "in_progress",
     "depends_on": [
       "P41-T3"
     ],
