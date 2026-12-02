@@ -21,10 +21,14 @@ _YTD9 = (250, 290)
 _FY = (330, 400)
 
 
-def load_facts(concept_map: dict[str, list[str]], tickers: list[str]) -> pd.DataFrame:
+def load_facts(concept_map: dict[str, list[str]], tickers: list[str],
+               knowledge_lag_days: int = 0) -> pd.DataFrame:
     """Pull normalized_facts rows for the fact_map concepts + tickers.
 
     fact_map: our-metric-name -> [concept, ...] (config order = precedence).
+    P4.1 R4.2: knowledge_lag_days shifts `filed` later at ingestion — the
+    +1 trading-day acceptance-time sensitivity substitute (R0.5); every
+    downstream known_date inherits the shift consistently.
     """
     concepts = sorted({c for cs in concept_map.values() for c in cs})
     metric_of = {c: m for m, cs in concept_map.items() for c in cs}
@@ -41,6 +45,14 @@ def load_facts(concept_map: dict[str, list[str]], tickers: list[str]) -> pd.Data
     df["metric"] = df["concept"].map(metric_of)
     for c in ["start_date", "end_date", "instant_date", "filed"]:
         df[c] = pd.to_datetime(df[c], errors="coerce")
+    if knowledge_lag_days:
+        # +1 calendar day approximates +1 trading day conservatively for most
+        # filings (Fri filings land Sat->Sun; the Friday-close decision point
+        # is what matters) — use 3 calendar days for Friday filings
+        wd = df["filed"].dt.dayofweek
+        shift = pd.Series(knowledge_lag_days, index=df.index)
+        shift = shift + (wd == 4).astype(int) * 2   # Friday +1 trading day = +3 cal
+        df["filed"] = df["filed"] + pd.to_timedelta(shift, unit="D")
     df["dur"] = (df["end_date"] - df["start_date"]).dt.days
     df = df.dropna(subset=["value"])
     return df
@@ -76,6 +88,8 @@ def discrete_quarters(facts: pd.DataFrame, metric: str) -> pd.DataFrame:
 
     Prefers direct ~90d discrete facts; derives Q2/Q3/Q4 by YTD differencing
     within the same fiscal year (grouped by shared start_date) when absent.
+    P4.1 R4.3: mixed_vintage flag — YTD-derived quarters whose components come
+    from different filing vintages (component filed dates differ).
     """
     f = facts[(facts["metric"] == metric) & facts["start_date"].notna()
               & facts["end_date"].notna()].copy()
@@ -85,23 +99,39 @@ def discrete_quarters(facts: pd.DataFrame, metric: str) -> pd.DataFrame:
         return pd.DataFrame(columns=["ticker", "quarter_end", "value", "known_date"])
 
     w = _period_winners(f)
+    # per-period-end last-filed date (for the vintage comparison); keyed on
+    # (ticker, end_date) only — all duration buckets sharing an end date are
+    # the same fiscal-period evidence for vintage purposes; dedup via max
+    lastfiled = (f.groupby(["ticker", "end_date"], as_index=False)
+                 .agg(last_filed=("filed", "max")))
     q = w[w["bucket"] == "q"].rename(columns={"end_date": "quarter_end"})
     y6 = w[w["bucket"] == "ytd6"].set_index(["ticker", "start_date"])
     y9 = w[w["bucket"] == "ytd9"].set_index(["ticker", "start_date"])
     fy = w[w["bucket"] == "fy"].set_index(["ticker", "start_date"])
 
-    rows = [q[["ticker", "quarter_end", "value", "known_date"]].assign(src=0)]
+    rows = [q[["ticker", "quarter_end", "value", "known_date"]].assign(src=0, mixed_vintage=False)]
+
+    # filed-date of the winning fact per period end, for vintage mixing detection
+    def _last_filed(frame, end_col):
+        lf = lastfiled.set_index(["ticker", "end_date"])["last_filed"]
+        return frame.index.get_level_values("ticker"), frame[end_col]
 
     for ytd_a, ytd_b in ((y6, y9), (y9, fy)):
         j = ytd_b.join(ytd_a, lsuffix="_b", rsuffix="_a", how="inner")
         if j.empty:
             continue
+        lf = lastfiled.set_index(["ticker", "end_date"])["last_filed"]
+        key_b = list(zip(j.index.get_level_values("ticker"), j["end_date_b"]))
+        key_a = list(zip(j.index.get_level_values("ticker"), j["end_date_a"]))
+        filed_b = pd.Series(key_b).map(lf).to_numpy()
+        filed_a = pd.Series(key_a).map(lf).to_numpy()
         rows.append(pd.DataFrame({
             "ticker": j.index.get_level_values("ticker"),
             "quarter_end": j["end_date_b"],
             "value": j["value_b"] - j["value_a"],
             "known_date": np.maximum(j["known_date_b"], j["known_date_a"]),
             "src": 1,
+            "mixed_vintage": filed_b != filed_a,
         }))
 
     # Q2 = YTD6 - Q1 (Q1 = the earliest quarter_end within the same fiscal-year start)
@@ -113,12 +143,16 @@ def discrete_quarters(facts: pd.DataFrame, metric: str) -> pd.DataFrame:
     if not j.empty:
         same_fy = (j["end_date"] - j["quarter_end"]).dt.days.between(60, 120)
         j = j[same_fy]
+        lf = lastfiled.set_index(["ticker", "end_date"])["last_filed"]
+        filed_y6 = pd.Series(list(zip(j["ticker"], j["end_date"]))).map(lf).to_numpy()
+        filed_q1 = pd.Series(list(zip(j["ticker"], j["quarter_end"]))).map(lf).to_numpy()
         rows.append(pd.DataFrame({
             "ticker": j["ticker"],
             "quarter_end": j["end_date"],
             "value": j["value"] - j["value_q1"],
             "known_date": np.maximum(j["known_date"], j["known_date_q1"]),
             "src": 1,
+            "mixed_vintage": filed_y6 != filed_q1,
         }))
 
     out = pd.concat(rows, ignore_index=True)
@@ -170,7 +204,8 @@ def regime_frame(facts: pd.DataFrame) -> pd.DataFrame:
     Each row = the metric state that becomes knowable at effective_date.
     """
     flows = ["net_income", "gross_profit", "ocf", "capex", "revenue"]
-    instants = ["equity", "total_assets", "total_debt", "diluted_shares"]
+    instants = ["equity", "total_assets", "total_debt", "diluted_shares",
+                "shares_outstanding"]
     events = []
     for m in flows:
         ev = ttm_events(facts, m)

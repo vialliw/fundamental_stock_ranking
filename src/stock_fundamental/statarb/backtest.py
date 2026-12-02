@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 
 from .harness import label_window, folds, purge_train, assert_no_overlap
-from .model import train_ridge, train_lgbm
+from .model import train_ridge, train_lgbm, ridge_alpha_cv
 from .portfolio import simulate
 from .prices import load_or_fetch_panel, pivot
 from .residuals import load_sic_classification
@@ -39,6 +39,10 @@ def run_backtest(cfg: dict, horizon: int, label_col: str = "label_rank",
     fold_defs = folds(dates, H["holdout_years"])
 
     feat_cols = [c for c in feats.columns if c not in FEAT_EXCLUDE]
+    # P4.1 R1.4 — degenerate within-industry-constant context features are
+    # excluded from the ridge feature set entirely (kept for lgbm pending R2.4)
+    if model == "ridge" and cfg.get("ridge_drop_disp", True):
+        feat_cols = [c for c in feat_cols if not c.endswith("_disp")]
     sector_map = load_sic_classification().set_index("ticker")["sector"]
 
     preds = []
@@ -59,9 +63,19 @@ def run_backtest(cfg: dict, horizon: int, label_col: str = "label_rank",
         ytr = tr[label_col].to_numpy(float)
         Xte = test[feat_cols].to_numpy(float)
         if model == "ridge":
-            p = train_ridge(Xtr, ytr, Xte, cfg["model"]["ridge_alpha"])
+            alpha = cfg["model"]["ridge_alpha"]
+            cv_log = None
+            if "model_cv" in cfg:
+                tr_cv = tr[["feat_date"] + feat_cols].copy()
+                tr_cv["__label__"] = ytr
+                alpha, cv_log = ridge_alpha_cv(
+                    tr_cv, None, feat_cols, windows, trading_days, horizon,
+                    cfg["model_cv"]["ridge_alpha_grid"],
+                    cfg["model_cv"]["inner_folds"], purge_train)
+            p = train_ridge(Xtr, ytr, Xte, alpha)
             imp = None
         else:
+            cv_log = None
             p, imp = train_lgbm(Xtr, ytr, Xte, cfg["model"]["lgbm"])
             importances.append(imp)
         t = test[["feat_date", "ticker", label_col, "fwd_ret"]].copy()
@@ -69,7 +83,9 @@ def run_backtest(cfg: dict, horizon: int, label_col: str = "label_rank",
         t["pred"] = p
         preds.append(t)
         fold_log.append({"test_year": f["test_year"], "n_train": len(tr),
-                         "n_test": len(test), "n_purged": n_purged})
+                         "n_test": len(test), "n_purged": n_purged,
+                         "ridge_alpha": cv_log.get("chosen") if cv_log else None,
+                         "ridge_alpha_scores": cv_log.get("alpha_scores") if cv_log else None})
 
     pred = pd.concat(preds, ignore_index=True)
     weekly = simulate(horizon, pred[["date", "ticker", "pred"]],
@@ -80,7 +96,7 @@ def run_backtest(cfg: dict, horizon: int, label_col: str = "label_rank",
     weekly2 = simulate(horizon, pred[["date", "ticker", "pred"]], lab, sector_map, cfg2)
 
     imp_mean = np.mean(importances, axis=0) if importances else None
-    checks = verify_all(pred, weekly, imp_mean, feat_cols, weekly2)
+    checks = verify_all(pred, weekly, imp_mean, feat_cols, weekly2, horizon=horizon)
     checks["model"] = model
     checks["horizon"] = horizon
     checks["folds"] = fold_log

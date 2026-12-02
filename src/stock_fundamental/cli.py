@@ -897,10 +897,15 @@ def _cmd_reclassify(args: argparse.Namespace) -> int:
 
 
 def _cmd_statarb(args: argparse.Namespace) -> int:
-    """P4.0 stat-arb/CSER research module."""
+    """P4.0/P4.1 stat-arb/CSER research module."""
     from .statarb.prices import load_config, load_or_fetch_panel
     cfg = load_config()
     step = args.step
+    if step == "p41":
+        from .statarb.pipeline41 import run_pipeline41
+        steps = args.steps.split(",") if getattr(args, "steps", None) else None
+        run_pipeline41(cfg, steps)
+        return 0
     if step == "build-universe":
         from .statarb.universe import build_universe
         uni = build_universe(cfg, load_or_fetch_panel(cfg, refresh=args.refresh))
@@ -1212,15 +1217,17 @@ def build_parser() -> argparse.ArgumentParser:
     sa = sub.add_parser(
         "statarb", help="P4.0 stat-arb/CSER research module "
                         "(build-universe|build-residuals|build-features|"
-                        "build-labels|backtest|report)")
+                        "build-labels|backtest|report|p41)")
     sa.add_argument("step", choices=[
         "build-universe", "build-residuals", "build-features",
-        "build-labels", "backtest", "report"])
+        "build-labels", "backtest", "report", "p41"])
     sa.add_argument("--horizon", type=int, default=None,
                     help="Label horizon 5|20 (backtest; default: both)")
     sa.add_argument("--model", choices=["lgbm", "ridge"], default="lgbm")
     sa.add_argument("--refresh", action="store_true", default=False,
                     help="Re-pull the flight price panel before building")
+    sa.add_argument("--steps", type=str, default=None,
+                    help="p41: comma-separated subset of pipeline steps")
 
     return parser
 

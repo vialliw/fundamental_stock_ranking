@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from .groups import resolve_groups
 from .prices import load_or_fetch_panel, pivot
 from .residuals import load_sic_classification
 from .universe import friday_grid
@@ -81,9 +82,14 @@ def build_labels(cfg: dict, panel: pd.DataFrame | None = None) -> dict[int, pd.D
     ])
 
     cls = load_sic_classification().set_index("ticker")
-    ind = pd.Series(close.columns.map(cls["industry"]).fillna("Unknown"), index=close.columns)
-    sec = pd.Series(close.columns.map(cls["sector"]).fillna("Unknown"), index=close.columns)
-    glob = pd.Series("all", index=close.columns)
+
+    # P4.1 R1.5 — shared neutralization group G(t, D) over in-universe members
+    uni_path = Path(cfg["paths"]["out_dir"]) / cfg["paths"]["universe"]
+    members = pd.read_parquet(uni_path)
+    members["date"] = pd.to_datetime(members["date"]).astype("datetime64[ns]")
+    min_g = cfg.get("neutralization", {}).get("min_group_n", min_n)
+    grp = resolve_groups(members, cls, min_g)          # (date,ticker) -> group
+    vol_win = cfg.get("label_vol_window", 20)
 
     # market beta for the sensitivity label (fitted on <=D trailing window)
     r_m = ret[mkt]
@@ -93,22 +99,47 @@ def build_labels(cfg: dict, panel: pd.DataFrame | None = None) -> dict[int, pd.D
     for H in L["horizons"]:
         fwd = _forward_ret(close, open_, entry_i, H, fridays)
         fwd_fri = fwd.loc[fwd.index.notna()]
-        # industry median -> sector median -> global median fallback (C22)
-        med_i = _median_grouped(fwd_fri, ind, min_n)
-        med_s = _median_grouped(fwd_fri, sec, min_n)
-        med_g = _median_grouped(fwd_fri, glob, 1)
-        resid_im = fwd_fri - med_i.fillna(med_s).fillna(med_g)
+
+        long = fwd_fri.stack().rename("fwd_ret").reset_index()
+        long.columns = ["date", "ticker", "fwd_ret"]
+        long["date"] = long["date"].astype("datetime64[ns]")
+        long = long.merge(grp.rename("group").reset_index(), on=["date", "ticker"], how="left")
+        in_universe = long["group"].notna()
+
+        # within-G median residualization, then within-G pct rank (R1.5).
+        # (ranking within group is invariant to the median shift, but the
+        # residualized value is needed for the vol-scaled variant)
+        gmed = long.groupby(["date", "group"])["fwd_ret"].transform("median")
+        long["resid_g"] = long["fwd_ret"] - gmed
+        long["label_rank"] = long.groupby(["date", "group"])["resid_g"].rank(pct=True)
+
+        # vol-scaled variant: resid / trailing 20d idio vol, ranked within G
+        rpath = Path(cfg["paths"]["out_dir"]) / cfg["paths"]["residuals"]
+        resid_daily = pd.read_parquet(rpath).set_index(["date", "ticker"])["resid"].unstack()
+        iv = (resid_daily.rolling(vol_win, min_periods=vol_win).std()
+              .reindex(fwd_fri.index).stack().rename("idio_vol").reset_index())
+        iv.columns = ["date", "ticker", "idio_vol"]
+        iv["date"] = iv["date"].astype("datetime64[ns]")
+        long = long.merge(iv, on=["date", "ticker"], how="left")
+        long["resid_vs"] = long["resid_g"] / long["idio_vol"].where(long["idio_vol"] > 0)
+        long["label_rank_volscaled"] = long.groupby(["date", "group"])["resid_vs"].rank(pct=True)
+
         # market-only residualization (same entry window, beta from <=D)
         beta_at = beta_m.reindex(fwd_fri.index, method="ffill")
         spy_fwd = fwd_fri[mkt] if mkt in fwd_fri.columns else np.nan
         resid_mo = fwd_fri.sub(beta_at.mul(pd.Series(spy_fwd, index=fwd_fri.index), axis=0))
+        mo = resid_mo.stack().rename("resid_mo").reset_index()
+        mo.columns = ["date", "ticker", "resid_mo"]
+        mo["date"] = mo["date"].astype("datetime64[ns]")
+        long = long.merge(mo, on=["date", "ticker"], how="left")
+        long["label_rank_mkt"] = long.groupby("date")["resid_mo"].rank(pct=True)
 
-        lab = pd.DataFrame({
-            "fwd_ret": fwd_fri.stack(),
-            "label_rank": resid_im.rank(axis=1, pct=True).stack(),
-            "label_rank_mkt": resid_mo.rank(axis=1, pct=True).stack(),
-        }).reset_index()
-        lab.columns = ["date", "ticker", "fwd_ret", "label_rank", "label_rank_mkt"]
+        # ranks are only defined for in-universe members (the group resolution population)
+        for c in ["label_rank", "label_rank_volscaled"]:
+            long.loc[~in_universe, c] = np.nan
+
+        lab = long[["date", "ticker", "fwd_ret", "label_rank",
+                    "label_rank_volscaled", "label_rank_mkt"]].copy()
 
         out[H] = lab
         path = Path(cfg["paths"]["out_dir"]) / cfg["paths"][f"labels_{H}d"]

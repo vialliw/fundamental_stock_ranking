@@ -124,8 +124,14 @@ def simulate(horizon: int, preds: pd.DataFrame, labels: pd.DataFrame,
         if len(cohorts) > n_coh:
             exp = cohorts.pop(0)
             r = sum(w * lab.get((d, t), np.nan) for t, w in exp["weights"].items())
-            notional = sum(abs(v) for v in exp["weights"].values()) / n_coh
-            turnover = 2 * notional / n_coh          # open + close
-            weekly.append({"date": d, "ret": r / n_coh - turnover * rate,
-                           "turnover": turnover})
+            # P4.1 R1.1: cost = rate x (expiring notional + newly formed notional),
+            # each scaled by 1/n_coh. Turnover = traded notional per unit book.
+            # (Pre-fix code divided by n_coh twice — H20 costs under-charged ~4x.)
+            close_notional = sum(abs(v) for v in exp["weights"].values()) / n_coh
+            open_notional = sum(abs(v) for v in target.values()) / n_coh
+            turnover = close_notional + open_notional
+            cost = turnover * rate
+            gross = r / n_coh
+            weekly.append({"date": d, "ret": gross - cost, "ret_gross": gross,
+                           "cost": cost, "turnover": turnover})
     return pd.DataFrame(weekly)

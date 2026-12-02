@@ -41,6 +41,7 @@ statarb:
       ocf:           ["operating_cash_flow"]
       capex:         ["capital_expenditure"]
       diluted_shares: ["diluted_shares"]
+      shares_outstanding: ["shares_outstanding"]
     quarterly_duration_bounds: [80, 110]   # days
     annual_duration_bounds: [330, 400]
 
@@ -72,8 +73,69 @@ statarb:
     name_cap: 0.01                 # aggregate book per-name cap across all cohorts
     gross: 2.0                     # 100% per side
     cohorts_20d: 4
-    rank_change_threshold: 0.05    # trade-in gate vs existing position
+    rank_change_threshold: 0.05    # trade-in gate vs existing position (legacy book only)
     cost_bps_per_side: 10          # applied to turnover; verify reports 1x and 2x
+    mode: "score_weighted"         # legacy_deciles | score_weighted (P4.1 R3)
+    # P4.1 R3 — score-proportional weighting
+    sw_vol_window: 20              # trailing vol for inverse-vol scaling
+    sw_cap_iterations: 25          # alternating-projection bound (hard cap)
+    sw_neutrality_tol: 1.0e-6      # per-group sum / beta exposure tolerance
+    sw_gross_tol: 1.0e-9
+    # P4.1 R3.2 hysteresis bands (act on position state)
+    entry_pct: 0.10                # enter when |score rank| in top/bottom 10%
+    exit_pct: 0.35                 # exit only when rank crosses 35%
+    # P4.1 R3.3 EMA score smoothing (half-life in weeks; 0 = off)
+    ema_half_life_weeks: 1.0
+    # P4.1 R3.4 partial adjustment toward target per rebalance (1 = full)
+    lambda_adjust: 0.5
+
+  # P4.1 R1.2/R1.3 — market-cap construction
+  mcap:
+    split_jump_threshold: 1.4      # adj/raw ratio jump beyond this = split candidate
+    shares_preference: ["shares_outstanding", "diluted_shares"]
+    fallback_mad_reject: 0.10      # overlap-sample MAD above this rejects fallback
+    fallback_bias_reject: 0.05     # |median ratio - 1| above this rejects fallback
+    concordance_window_days: 120   # split validation: share-count jump within +-120d
+    concordance_tol: 0.10          # ratio tolerance +-10%
+    discordance_halt_frac: 0.25    # systematic discordance share halting R1.2
+
+  # P4.1 R1.6 ridge inner CV + R1.7 Newey-West
+  model_cv:
+    ridge_alpha_grid: [1.0, 100.0, 10000.0]
+    inner_folds: 4                 # time-series inner splits per train fold
+  nw_lag_overlap_base: 5           # lag = ceil(H/base)+1
+  ridge_drop_disp: true            # R1.4: exclude *_disp from ridge feature set
+
+  # P4.1 R1.5 — shared neutralization group + label variants
+  neutralization:
+    min_group_n: 5                 # industry members >= n else sector else global
+  label_primary: "label_rank"      # label_rank | label_rank_volscaled
+  label_vol_window: 20             # trailing idio vol for vol-scaled label
+
+  # P4.1 R2.5/R5 — ADV-scaled cost model: cost_bps = base + k/adv_millions
+  cost_model:
+    base_bps: 5.0
+    k_bps_adv_millions: 50.0       # cost_bps = base + k / ADV($M)
+
+  # P4.1 R4 — PIT hardening
+  pit_hardening:
+    knowledge_lag_days: 0          # +1 for sensitivity run (R4.2)
+    oracle_n_random: 100
+    oracle_n_targeted: 100
+    financial_sector_exclusions:   # R4.4: sectors excluded from GP/FCF features
+      - "Financials"
+
+  # P4.1 R5 — pre-registered experiments
+  experiments:
+    a_horizons: [20, 60]           # slow composite; primary gate at 20d
+    a_rebalance_weeks: 4           # monthly
+    b_pca_factors: 12              # eigenportfolios (pre-registered, D3)
+    b_ar1_window: 60
+    b_s_entry: 1.5                 # trade only |s| above this
+    b_expectancy_ratio_gate: 3.0   # mean(net_bps)/mean(cost_bps) >= 3
+    b_min_trades: 300
+    c_min_weeks: 100
+    min_ic_weeks: 100              # minimum pooled weekly IC observations (gates)
 
   report:
     ic_tstat_min: 3.0

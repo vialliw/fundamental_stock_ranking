@@ -109,7 +109,44 @@ def build_features(cfg: dict, panel: pd.DataFrame | None = None,
     pit = metrics_asof(regime, fridays).set_index(["date", "ticker"])
     px = raw.reindex(fridays).stack().rename("px")
     px.index.names = ["date", "ticker"]
-    mcap = pit["diluted_shares"] * px
+
+    # P4.1 R1.2/R1.3 — split-adjusted mcap with dei-share preference.
+    # DATA REALITY (P4.1 R0 finding): flight prices are already split-adjusted
+    # to current units (verified on AAPL 2020 4:1), so the spec's price-ratio
+    # jump detection is impossible; splits are detected from dei share-count
+    # jumps instead. Since prices are in current units:
+    #   mcap(D) = shares(F) x panel_price(D) x Pi_splits(F->now]
+    # — the factor converts the filing-vintage share count into current units;
+    # events in (F,D] cancel out (pure units conversion, no economic content).
+    from .mcap import (build_share_unit_factors, factor_after, invalidation_mask,
+                       pit_share_series, quantify_fallback, share_events)
+    cfg_m = cfg.get("mcap", {})
+    fb = quantify_fallback(regime, cfg_m)
+    fallback_ok = not fb["fallback_rejected"]
+    sh, tier, fdates = pit_share_series(regime, fridays, cfg_m, fallback_ok)
+    so_events = share_events(regime, "shares_outstanding")
+    factors, unval, audit = build_share_unit_factors(so_events, fridays, cfg_m)
+    common = [t for t in sh.columns if t in raw.columns]
+    raw_f = raw.reindex(fridays)[common]
+    sh_c = sh[common]
+    fd_c = fdates[common]
+    conv = pd.DataFrame(1.0, index=fridays, columns=common)
+    for t in common:
+        if t not in factors:
+            continue
+        fdv = pd.to_datetime(fd_c[t])
+        conv[t] = [factor_after(factors[t], v) if pd.notna(v) else 1.0 for v in fdv]
+    mcap_mat = sh_c * raw_f * conv
+    inv = invalidation_mask(unval, fd_c, fridays).reindex(columns=common, fill_value=False)
+    mcap_mat = mcap_mat.where(~inv)
+    mcap = mcap_mat.stack().rename("mcap")
+    mcap.index.names = ["date", "ticker"]
+    mcap = mcap.reindex(pit.index)
+    features_audit = {"mcap_fallback": fb, "split_audit": audit,
+                      "tier2_share": float((tier[common] == 2).mean().mean()) if common else 0.0}
+    import json
+    (Path(cfg["paths"]["out_dir"]) / "features_audit.json").write_text(
+        json.dumps(features_audit, indent=2, default=str))
     qual = pd.DataFrame(index=pit.index)
     qual["gross_profitability"] = pit["gross_profit_ttm"] / pit["total_assets"]
     qual["roe"] = pit["net_income_ttm"] / pit["equity"]
@@ -117,6 +154,20 @@ def build_features(cfg: dict, panel: pd.DataFrame | None = None,
     qual["earnings_yield"] = pit["net_income_ttm"] / mcap
     qual["book_price"] = pit["equity"] / mcap
     qual = qual.unstack("ticker")
+
+    # P4.1 R4.4 — financial-sector tickers excluded from GP/FCF features
+    # (GP/capex concepts not meaningful for banks/insurers; config-gated)
+    excl_sectors = set(cfg.get("pit_hardening", {}).get(
+        "financial_sector_exclusions", ["Financials"]))
+    if excl_sectors:
+        fin_tickers = cls.index[cls["sector"].isin(excl_sectors)]
+        for c in ["gross_profitability", "fcf_margin"]:
+            if c in qual.columns.levels[0]:
+                drop = [t for t in fin_tickers if t in qual[c].columns]
+                if drop:
+                    col = qual[c].copy()
+                    col.loc[:, drop] = np.nan
+                    qual[c] = col
 
     for c in qual.columns.levels[0]:
         raw_feats[c] = qual[c].reindex(close.columns, axis=1)
