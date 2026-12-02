@@ -86,9 +86,13 @@ def test_am7_expost_units_reconciliation_pre_split():
     dates = pd.DatetimeIndex([F0, D, F, pd.Timestamp("2024-03-15")])
     cfg_m = {"split_jump_threshold": 1.4,
              "shares_preference": ["shares_outstanding"]}
+    # AM15(c): the candidate needs >=2 post-jump evidence filings to emit a
+    # factor — two stable post-split prints follow the jump.
     regime = pd.DataFrame([
         {"ticker": "X", "effective_date": F0, "shares_outstanding": 100.0},
         {"ticker": "X", "effective_date": F, "shares_outstanding": 200.0},
+        {"ticker": "X", "effective_date": pd.Timestamp("2024-04-01"), "shares_outstanding": 200.5},
+        {"ticker": "X", "effective_date": pd.Timestamp("2024-05-01"), "shares_outstanding": 199.5},
     ])
 
     so_events = share_events(regime, "shares_outstanding")
@@ -257,6 +261,220 @@ def test_am14_split_then_erroneous_old_scale_print_preserves_validated_factor():
     assert run["end"] == pd.Timestamp("2024-05-01")
 
 
+def test_am15a_roundtrip_neutralization_emn_production_pattern():
+    """AM15(a) production regression: EMN 114.0698m -> 223.9380m -> 114.3500m.
+    The jump reverts to within +/-10% of its pre-jump baseline within <=3
+    filings — self-neutralizing, so NO factor in either direction (the T16
+    phantom validated 0.5 factor must disappear) and no erroneous-run
+    attribution is needed."""
+    rows = pd.DataFrame({
+        "ticker": ["EMN"] * 3,
+        "effective_date": pd.to_datetime(["2025-10-15", "2026-02-13", "2026-05-01"]),
+        "shares_outstanding": [114.0698e6, 223.9380e6, 114.3500e6],
+    })
+    factors, data_errors, audit = build_share_unit_factors(
+        share_events(rows, "shares_outstanding"), pd.DatetimeIndex(["2026-05-15"]),
+        {"split_jump_threshold": 1.4, "data_error_ticker_halt_frac": 1.0},
+        corpus_events={})
+    assert factors == {}
+    assert data_errors == {}
+    assert audit["round_trip_neutralized_count"] >= 1
+    # The return leg (0.5106x, round-0.5-shaped) is enumerated as neutralized.
+    neut = audit["round_trip_neutralized_events"]
+    assert any(abs(e["ratio"] - 0.5106) < 0.02 for e in neut)
+
+
+def test_am15a_roundtrip_neutralization_synthetic():
+    """AM15(a) exact synthetic probes: 100 -> 200 -> 100 and 100 -> 1000 ->
+    100 (with stable trailing filings) emit zero factors in either direction."""
+    for peak in (200.0, 1000.0):
+        rows = pd.DataFrame({
+            "ticker": ["X"] * 5,
+            "effective_date": pd.to_datetime(["2024-01-01", "2024-02-01", "2024-03-01",
+                                              "2024-04-01", "2024-05-01"]),
+            "shares_outstanding": [100.0, peak, 100.0, 100.0, 100.0],
+        })
+        factors, data_errors, audit = build_share_unit_factors(
+            share_events(rows, "shares_outstanding"), pd.DatetimeIndex(["2024-05-15"]),
+            {"split_jump_threshold": 1.4, "data_error_ticker_halt_frac": 1.0},
+            corpus_events={})
+        assert factors == {}, f"peak {peak}: phantom factor emitted"
+        assert audit["round_trip_neutralized_count"] >= 1
+
+
+def test_am15b_corpus_corroboration_exact_factor_unconditional():
+    """AM15(b) BKNG regression: observed ratio 24.4647 corroborated by the
+    CONFIRMED corpus 25:1 FORWARD_SPLIT (ex-date within +/-120d of the
+    detection interval, corpus factor within 5% of observed) uses the EXACT
+    corpus factor 25.0 — not 24 — and validates unconditionally, even with
+    fewer than 2 post-jump filings."""
+    rows = pd.DataFrame({
+        "ticker": ["BKNG"] * 3,
+        "effective_date": pd.to_datetime(["2026-02-15", "2026-04-28", "2026-08-01"]),
+        "shares_outstanding": [31.673346e6, 774.878436e6, 751.3805e6],
+    })
+    corpus = {"BKNG": [(pd.Timestamp("2026-04-06"), 25.0, "FORWARD_SPLIT")]}
+    factors, data_errors, audit = build_share_unit_factors(
+        share_events(rows, "shares_outstanding"), pd.DatetimeIndex(["2026-08-15"]),
+        {"split_jump_threshold": 1.4, "data_error_ticker_halt_frac": 1.0},
+        corpus_events=corpus)
+    assert len(factors["BKNG"]) == 1
+    assert factors["BKNG"][0][1] == pytest.approx(25.0)  # exact corpus factor, not 24
+    assert factors["BKNG"][0][0] == pd.Timestamp("2026-04-28")
+    assert audit["corpus_corroborated_count"] == 1
+    # Corpus absence never rejects — but the evidence threshold then applies:
+    # a single post-jump filing is thin evidence, so no factor.
+    factors2, _, audit2 = build_share_unit_factors(
+        share_events(rows, "shares_outstanding"), pd.DatetimeIndex(["2026-08-15"]),
+        {"split_jump_threshold": 1.4, "data_error_ticker_halt_frac": 1.0},
+        corpus_events={})
+    assert factors2 == {}
+    assert audit2["thin_evidence_count"] == 1
+
+
+def test_am15c_thin_evidence_cane_corn_weat_pattern():
+    """AM15(c): the CANE/CORN/WEAT production shape — a 9.75x jump at the end
+    of the series with zero post-jump filings — is thin evidence and emits NO
+    factor (was phantom factor 10 at T16).  One post-jump filing is still
+    thin; two stable filings validate."""
+    base_dates = ["2024-01-01", "2024-02-01"]
+    rows0 = pd.DataFrame({
+        "ticker": ["CANE"] * 2,
+        "effective_date": pd.to_datetime(base_dates),
+        "shares_outstanding": [0.800004e6, 7.800004e6],
+    })
+    cfg = {"split_jump_threshold": 1.4, "data_error_ticker_halt_frac": 1.0}
+    factors, _, audit = build_share_unit_factors(
+        share_events(rows0, "shares_outstanding"), pd.DatetimeIndex(["2024-02-15"]), cfg,
+        corpus_events={})
+    assert factors == {}
+    assert audit["thin_evidence_count"] == 1
+    assert audit["thin_evidence"][0]["ticker"] == "CANE"
+    # One post-jump filing: still thin.
+    rows1 = pd.DataFrame({
+        "ticker": ["CORN"] * 3,
+        "effective_date": pd.to_datetime(base_dates + ["2024-03-01"]),
+        "shares_outstanding": [0.800004e6, 7.800004e6, 7.81e6],
+    })
+    factors1, _, audit1 = build_share_unit_factors(
+        share_events(rows1, "shares_outstanding"), pd.DatetimeIndex(["2024-03-15"]), cfg,
+        corpus_events={})
+    assert factors1 == {}
+    assert audit1["thin_evidence_count"] == 1
+    # Two stable post-jump filings: validates and emits the factor.
+    rows2 = pd.DataFrame({
+        "ticker": ["WEAT"] * 4,
+        "effective_date": pd.to_datetime(base_dates + ["2024-03-01", "2024-04-01"]),
+        "shares_outstanding": [0.800004e6, 7.800004e6, 7.81e6, 7.79e6],
+    })
+    factors2, _, audit2 = build_share_unit_factors(
+        share_events(rows2, "shares_outstanding"), pd.DatetimeIndex(["2024-04-15"]), cfg,
+        corpus_events={})
+    assert len(factors2["WEAT"]) == 1
+    assert factors2["WEAT"][0][1] == pytest.approx(10.0)
+
+
+def test_am15d_consecutive_genuine_splits_both_validate():
+    """AM15(d): two genuine splits inside one validation window — 50:1 then
+    2:1 — both validate.  The second split's prints are rescaled by its
+    validated factor rather than counted as drift against the first split."""
+    rows = pd.DataFrame({
+        "ticker": ["X"] * 6,
+        "effective_date": pd.to_datetime(["2024-01-01", "2024-02-01", "2024-03-01",
+                                          "2024-04-01", "2024-05-01", "2024-06-01"]),
+        "shares_outstanding": [100.0, 5000.0, 5010.0, 10000.0, 10010.0, 10020.0],
+    })
+    factors, data_errors, audit = build_share_unit_factors(
+        share_events(rows, "shares_outstanding"), pd.DatetimeIndex(["2024-06-15"]),
+        {"split_jump_threshold": 1.4, "data_error_ticker_halt_frac": 1.0},
+        corpus_events={})
+    got = sorted(f for _, f in factors["X"])
+    assert got == [pytest.approx(2.0), pytest.approx(50.0)]
+    assert audit["stability_rejected_count"] == 0
+
+
+def test_am15e_slow_bad_print_after_genuine_split_preserves_factor():
+    """AM15(e) compound probe: 100 -> 5000 (genuine 50:1) -> 100 -> 100 ->
+    100 (slow bad print persisting through the statutory scan) -> 5000 ->
+    5001 -> 5002.  Only the erroneous prints invalidate; the validated 50x
+    factor survives and the correction leg emits no factor."""
+    rows = pd.DataFrame({
+        "ticker": ["X"] * 8,
+        "effective_date": pd.to_datetime(["2024-01-01", "2024-02-01", "2024-03-01",
+                                          "2024-04-01", "2024-05-01", "2024-06-01",
+                                          "2024-07-01", "2024-08-01"]),
+        "shares_outstanding": [100.0, 5000.0, 100.0, 100.0, 100.0, 5000.0, 5001.0, 5002.0],
+    })
+    grid = pd.DatetimeIndex(pd.to_datetime(
+        ["2024-01-15", "2024-02-15", "2024-03-15", "2024-04-15",
+         "2024-05-15", "2024-06-15", "2024-07-15", "2024-08-15"]))
+    cfg_m = {"split_jump_threshold": 1.4,
+             "shares_preference": ["shares_outstanding"],
+             "data_error_ticker_halt_frac": 1.0}
+    factors, data_errors, audit = build_share_unit_factors(
+        share_events(rows, "shares_outstanding"), grid, cfg_m, corpus_events={})
+    # The genuine 50x factor survives — exactly one factor.
+    assert len(factors["X"]) == 1
+    assert factors["X"][0][1] == pytest.approx(50.0)
+    assert factors["X"][0][0] == pd.Timestamp("2024-02-01")
+    # Only the three erroneous prints invalidate — the correct post-split
+    # vintages before AND after the excursion remain valid.
+    assert len(data_errors["X"]) == 1
+    run = data_errors["X"][0]
+    assert run["start"] == pd.Timestamp("2024-03-01")
+    assert run["end"] == pd.Timestamp("2024-06-01")
+    assert run["erroneous_values"] == [100.0]
+    sh, tier, fd = pit_share_series(rows, grid, cfg_m, fallback_ok=False)
+    mask = invalidation_mask(data_errors, fd, grid)
+    assert not mask.loc[pd.Timestamp("2024-02-15"), "X"]  # correct post-split vintage
+    assert mask.loc[pd.Timestamp("2024-03-15"), "X"]      # erroneous print
+    assert mask.loc[pd.Timestamp("2024-05-15"), "X"]      # erroneous print persists
+    assert not mask.loc[pd.Timestamp("2024-06-15"), "X"]  # corrected vintage valid
+    assert not mask.loc[pd.Timestamp("2024-08-15"), "X"]
+
+
+def test_am15e_two_splits_intervening_bad_print_both_factors_survive():
+    """AM15(e) compound probe: genuine 50:1, then an old-scale bad print, then
+    a genuine 2:1 — 100 -> 5000 -> 5010 -> 5020 -> 5030 -> 100 -> 5000 ->
+    10000 -> 10010 -> 10020.  BOTH validated factors survive; only the bad
+    print invalidates; the correction leg emits no factor."""
+    rows = pd.DataFrame({
+        "ticker": ["X"] * 10,
+        "effective_date": pd.to_datetime(["2024-01-01", "2024-02-01", "2024-03-01",
+                                          "2024-04-01", "2024-05-01", "2024-06-01",
+                                          "2024-07-01", "2024-08-01", "2024-09-01",
+                                          "2024-10-01"]),
+        "shares_outstanding": [100.0, 5000.0, 5010.0, 5020.0, 5030.0, 100.0,
+                               5000.0, 10000.0, 10010.0, 10020.0],
+    })
+    grid = pd.DatetimeIndex(pd.to_datetime(
+        ["2024-01-15", "2024-02-15", "2024-06-15", "2024-07-15",
+         "2024-08-15", "2024-09-15", "2024-10-15"]))
+    cfg_m = {"split_jump_threshold": 1.4,
+             "shares_preference": ["shares_outstanding"],
+             "data_error_ticker_halt_frac": 1.0}
+    factors, data_errors, audit = build_share_unit_factors(
+        share_events(rows, "shares_outstanding"), grid, cfg_m, corpus_events={})
+    got = sorted((d, f) for d, f in factors["X"])
+    assert len(got) == 2
+    assert got[0][0] == pd.Timestamp("2024-02-01")
+    assert got[0][1] == pytest.approx(50.0)
+    assert got[1][0] == pd.Timestamp("2024-08-01")
+    assert got[1][1] == pytest.approx(2.0)
+    # Only the single bad print invalidates.
+    assert len(data_errors["X"]) == 1
+    run = data_errors["X"][0]
+    assert run["start"] == pd.Timestamp("2024-06-01")
+    assert run["end"] == pd.Timestamp("2024-07-01")
+    assert run["erroneous_values"] == [100.0]
+    sh, tier, fd = pit_share_series(rows, grid, cfg_m, fallback_ok=False)
+    mask = invalidation_mask(data_errors, fd, grid)
+    assert not mask.loc[pd.Timestamp("2024-02-15"), "X"]  # correct post-first-split vintage
+    assert mask.loc[pd.Timestamp("2024-06-15"), "X"]      # erroneous print
+    assert not mask.loc[pd.Timestamp("2024-07-15"), "X"]  # corrected vintage valid
+    assert not mask.loc[pd.Timestamp("2024-09-15"), "X"]  # post-second-split vintage valid
+
+
 def test_am11_openended_round_classification_cmg_and_real_large_splits():
     """AM11(a) production-boundary regression: round support is open-ended to
     100x, so CMG's genuine 49.859x jump is a 50-for-1 split while 999x-style
@@ -337,8 +555,10 @@ def test_am7_systematic_round_error_halt_is_voided():
     series = {}
     for i in range(3):
         series[f"T{i}"] = pd.DataFrame({
-            "effective_date": pd.to_datetime(["2024-01-01", "2024-02-01"]),
-            "value": [100.0, 205.0],  # implied 2.05 vs round 2.0 = +2.5%
+            "effective_date": pd.to_datetime(["2024-01-01", "2024-02-01",
+                                              "2024-03-01", "2024-04-01"]),
+            "value": [100.0, 205.0, 205.5, 204.5],  # implied 2.05 vs round 2.0 = +2.5%
+            # AM15(c): two stable post-jump filings satisfy the evidence threshold
         })
     factors, data_errors, audit = build_share_unit_factors(
         series, pd.DatetimeIndex(["2024-02-01"]), cfg)
@@ -412,14 +632,20 @@ def test_am11_oscillation_invalidates_bad_prints_and_emits_zero_phantom_factors(
     factors, data_errors, audit = build_share_unit_factors(
         share_events(rows, "shares_outstanding"), grid, cfg_m)
     assert factors == {}
-    # AM13(a) accounting note: the entry transition 100 -> 1 is a 1/100 ratio,
-    # outside the <=50 integer cap, so it is data_error rather than round; the
-    # intra-excursion 1 -> 50 jump fails post-event stability validation (the
-    # excursion-end print looks like compounding) and is capital_action.  Only
-    # the round-2 exit transition is a suppressed round event.  The material
-    # invariant is unchanged: zero factors can appear from the excursion.
-    assert audit["suppressed_round_transition_events"] == 1
-    assert audit["class_counts"][ROUND_SPLIT] == 1  # round-2 exit, suppressed
+    # AM13(a)/AM15 accounting note: the entry transition 100 -> 1 is a 1/100
+    # ratio, outside the <=50 integer cap, so it is data_error rather than
+    # round; the intra-excursion 1 -> 50 jump fails post-event stability
+    # validation (the excursion-end print looks like compounding) and is
+    # capital_action.  The round-2 exit transition is AM15(a) round-trip
+    # neutralized — the series reverts to within +/-10% of its pre-jump
+    # baseline — so it is barred from the factor series upstream of the
+    # invalidation-boundary count.  The material invariant is unchanged:
+    # zero factors can appear from the excursion.
+    # Both intra-excursion round-shaped transitions (1 -> 50 and the round-2
+    # exit 50 -> 100) are round-trip neutralized rather than stability-rejected.
+    assert audit["class_counts"][ROUND_SPLIT] == 2
+    assert audit["round_trip_neutralized_count"] == 2
+    assert audit["stability_rejected_count"] == 0
     assert len(data_errors["X"]) == 1
     assert data_errors["X"][0]["erroneous_values"] == [1.0, 50.0]
 
@@ -433,9 +659,10 @@ def test_am11_oscillation_invalidates_bad_prints_and_emits_zero_phantom_factors(
 
 def test_am11_genuine_split_then_normal_drift_still_generates_factor():
     rows = pd.DataFrame({
-        "ticker": ["X"] * 3,
-        "effective_date": pd.to_datetime(["2024-01-01", "2024-02-01", "2024-03-01"]),
-        "shares_outstanding": [100.0, 200.0, 198.0],
+        "ticker": ["X"] * 4,
+        "effective_date": pd.to_datetime(["2024-01-01", "2024-02-01", "2024-03-01", "2024-04-01"]),
+        # AM15(c): two stable post-split prints satisfy the evidence threshold
+        "shares_outstanding": [100.0, 200.0, 198.0, 199.0],
     })
     factors, data_errors, audit = build_share_unit_factors(
         share_events(rows, "shares_outstanding"), pd.DatetimeIndex(["2024-03-15"]),
