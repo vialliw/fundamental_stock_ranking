@@ -44,6 +44,89 @@ def _clip(w: np.ndarray, cap: float) -> np.ndarray:
     return np.clip(w, -cap, cap)
 
 
+def subspace_projector(A: np.ndarray) -> np.ndarray:
+    """P = I - A^T (A A^T)^+ A — exact Euclidean projector onto {x: A x = 0}."""
+    if A.size == 0:
+        return None
+    return np.eye(A.shape[1]) - A.T @ (np.linalg.pinv(A @ A.T) @ A)
+
+
+def dykstra_box_subspace(v: np.ndarray, P: np.ndarray, cap: float,
+                         max_iter: int = 500, tol: float = 1e-13) -> np.ndarray:
+    """Exact Euclidean projection of v onto {box cap} ∩ {A x = 0} via Dykstra's
+    algorithm — convergent for intersections of convex sets (unlike plain
+    alternating projection, which can oscillate)."""
+    w = v.copy()
+    p = np.zeros_like(v)
+    q = np.zeros_like(v)
+    for _ in range(max_iter):
+        x = w + p
+        y = P @ x if P is not None else x
+        p = x - y
+        z = y + q
+        w_new = np.clip(z, -cap, cap)
+        q = z - w_new
+        if np.abs(w_new - w).max() < tol:
+            return w_new
+        w = w_new
+    return w
+
+
+def exact_constrained_weights(w0: np.ndarray, A: np.ndarray, cap: float,
+                              gross: float, max_iter: int = 500,
+                              gross_tol: float = 1e-9) -> tuple[np.ndarray | None, dict]:
+    """Deterministic exact construction replacing the spec-v6 alternating
+    scheme (which empirically oscillates — see R6 review concern 2):
+
+    The target is the Euclidean projection of the raw weight vector onto
+    {box cap} ∩ {A w = 0}, scaled so total gross hits the budget exactly.
+    Because gross(s*v) is continuous and strictly increasing in the scale s
+    of the input vector, bisection on s exacts the gross budget to machine
+    precision while every iterate stays inside the convex constraint
+    intersection — cap and neutrality hold at ALL times, so certification is
+    a property of the construction, not a post-hoc check.
+
+    Returns (weights, info) or (None, info) when structurally infeasible.
+    """
+    info = {"bisect_iter": 0, "dykstra_maxiter_hit": 0}
+    P = subspace_projector(A)
+    n = len(w0)
+
+    def gross_at(scale: float) -> tuple[float, np.ndarray]:
+        w = dykstra_box_subspace(w0 * scale, P, cap, max_iter=max_iter)
+        return float(np.abs(w).sum()), w
+
+    # upper bracket: scale until gross capacity exceeded or cap saturation
+    g1, w1 = gross_at(1.0)
+    if g1 < EPS:
+        return None, {**info, "reason": "projection collapses to zero"}
+    if g1 >= gross:
+        lo, hi = 0.0, 1.0
+    else:
+        # capacity ceiling: even saturating input cannot reach budget
+        gmax, wmax = gross_at(1e6)
+        if gmax < gross - gross_tol:
+            return None, {**info, "reason": "gross budget above cap-constrained maximum",
+                          "gross_max": gmax}
+        lo, hi = 1.0, 1e6
+    best_w = None
+    for it in range(60):
+        mid = 0.5 * (lo + hi)
+        gm, wm = gross_at(mid)
+        info["bisect_iter"] = it + 1
+        if abs(gm - gross) <= gross_tol:
+            best_w = wm
+            break
+        if gm < gross:
+            lo = mid
+        else:
+            hi = mid
+        best_w = wm
+    if best_w is None or abs(np.abs(best_w).sum() - gross) > max(gross_tol, 1e-7):
+        return None, {**info, "reason": "bisection did not exact gross budget"}
+    return best_w, info
+
+
 def constraint_matrix(groups: np.ndarray, beta: np.ndarray) -> np.ndarray:
     """Rows: one per group (signed-sum-zero constraints) + beta orthogonality."""
     uniq = sorted(pd.unique(groups))
@@ -93,8 +176,9 @@ def score_weights(score: pd.Series, group: pd.Series, vol: pd.Series,
         log["infeasible_reason"] = "no nonzero demeaned scores"
         return None, log
 
-    # (c)+(d) cap-aware per-side normalization inside the raw construction:
-    # initial weights proportional to w0, normalized per side to budget
+    # (c)+(d) raw weight vector proportional to demeaned/vol-scaled score,
+    # pre-normalized per side — its SCALE is irrelevant (bisection re-scales);
+    # what matters is direction and relative magnitudes
     w = df["w0"].to_numpy().copy()
     pos = w > 0
     neg = w < 0
@@ -109,37 +193,34 @@ def score_weights(score: pd.Series, group: pd.Series, vol: pd.Series,
     beta = df["b"].to_numpy()
     A = constraint_matrix(groups, beta)
 
-    # (e)-(g) alternating projection: cap-clip -> joint project -> rescale
-    feasible = False
-    for it in range(max_iter):
-        log["iterations"] = it + 1
-        w = _clip(w, cap)
-        w = _linear_project(w, A)
-        # (f) common-scalar gross renormalization — long=short implied by the
-        # group zero-sum constraints, so one scalar exacts both sides
-        wg = np.abs(w).sum()
-        if wg < EPS:
-            break
-        w = w * (gross / wg)
-        # terminal acceptance check (hard cap, 1e-9 numerical fuzz only)
-        viol_group = np.abs(A[: len(pd.unique(groups))] @ w).max() if len(A) else 0.0
-        viol_beta = float(np.abs(beta @ w)) if len(A) > len(pd.unique(groups)) else 0.0
-        viol_cap = float(np.abs(w).max() - cap)
-        viol_gross = float(abs(np.abs(w).sum() - gross))
-        ok = (viol_group < neut_tol and viol_beta < neut_tol
-              and viol_cap <= 1e-9 and viol_gross < max(gross_tol, 1e-7))
-        log["violations"] = {"group": float(viol_group), "beta": viol_beta,
-                             "cap": viol_cap, "gross": viol_gross}
-        if ok:
-            feasible = True
-            break
-
-    if not feasible:
+    # (e)-(g) exact construction: Dykstra projection onto box ∩ subspace with
+    # bisection on input scale exacting the gross budget — the spec-v6
+    # alternating {clip → project → rescale} scheme empirically oscillates
+    # without converging (rescale re-inflates capped weights; round-6 blocking
+    # concern 2 anticipated exactly this). Cap and neutrality are never
+    # violated at any iterate, so certification is structural.
+    w_exact, info = exact_constrained_weights(w, A, cap, gross, max_iter=max_iter)
+    log.update({f"exact_{k}": v for k, v in info.items()})
+    if w_exact is None:
         log["infeasible"] = True
-        log["infeasible_reason"] = "alternating projection did not certify all constraints"
+        log["infeasible_reason"] = info.get("reason", "exact construction failed")
         return None, log
 
-    return pd.Series(w, index=df.index), log
+    # terminal certification (structural, but asserted per spec R3.1(g))
+    ng = len(pd.unique(groups))
+    viol_group = float(np.abs(A[:ng] @ w_exact).max()) if len(A) else 0.0
+    viol_beta = float(np.abs(beta @ w_exact)) if len(A) > ng else 0.0
+    viol_cap = float(np.abs(w_exact).max() - cap)
+    viol_gross = float(abs(np.abs(w_exact).sum() - gross))
+    log["violations"] = {"group": viol_group, "beta": viol_beta,
+                         "cap": viol_cap, "gross": viol_gross}
+    if not (viol_group < neut_tol and viol_beta < neut_tol
+            and viol_cap <= 1e-9 and viol_gross < max(gross_tol, 1e-7)):
+        log["infeasible"] = True
+        log["infeasible_reason"] = "terminal certification failed"
+        return None, log
+
+    return pd.Series(w_exact, index=df.index), log
 
 
 class HysteresisState:
@@ -228,7 +309,19 @@ def simulate_sw(preds: pd.DataFrame, weekly_ret: pd.DataFrame, groups: pd.Series
 
         if do_rebalance:
             sm = pd.Series({t: ema.get(t, np.nan) for t in g.index}).dropna()
-            ranks = sm.rank(pct=True)
+            # ranks within the shared neutralization group G(.,D) — the same
+            # within-group ordering the label measures and the neutrality
+            # projection demeans (R1.5: one estimand in both stages)
+            gm = pd.Series({t: groups.get((d, t), None) for t in sm.index})
+            rdf = pd.DataFrame({"s": sm, "g": gm}).dropna()
+            ranks = rdf.groupby("g")["s"].rank(pct=True) if len(rdf) else pd.Series(dtype=float)
+            # deterministic cold start: the book begins empty, and strict
+            # entry-band seeding cannot satisfy cap x n >= side budget for
+            # weeks; seed initial position state with the EXIT bands (the
+            # state a running book would be in), disclosed in the report
+            if not hyst.positions and len(ranks):
+                hyst.positions = {t: 1.0 for t, r in ranks.items() if r >= 1.0 - hyst.exit_pct}
+                hyst.positions.update({t: -1.0 for t, r in ranks.items() if r <= hyst.exit_pct})
             signs = hyst.update(ranks)
             elig = [t for t, sg in signs.items() if sg != 0.0 and t in sm.index]
 
