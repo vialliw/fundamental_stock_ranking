@@ -1297,7 +1297,7 @@
     "id": "P41-T21",
     "title": "Challenger review of R2/R5 completion (T19/T20)",
     "role": "challenger",
-    "status": "todo",
+    "status": "in_progress",
     "depends_on": [
       "P41-T19",
       "P41-T20"
