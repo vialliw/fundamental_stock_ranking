@@ -127,21 +127,157 @@ def gate_c(tercile_stats: pd.DataFrame, min_weeks: int) -> dict:
     return {"passing_terciles": passing, "gate_pass": len(passing) > 0}
 
 
+
+
+# ---------- R5.5/AC10 — holdout discipline helpers ----------
+
+def holdout_start_date(dates, holdout_years: int) -> pd.Timestamp | None:
+    """First calendar day of the locked holdout: the last holdout_years
+    calendar years present in the data are the locked window."""
+    years = sorted(pd.Series(pd.to_datetime(pd.Series(dates))).dt.year.unique())
+    if len(years) <= holdout_years:
+        return None
+    return pd.Timestamp(year=int(years[-holdout_years]), month=1, day=1)
+
+
+def preholdout_feat_mask(feat_dates: pd.Series, horizon: int,
+                         trading_days: pd.DatetimeIndex,
+                         holdout_start: pd.Timestamp) -> pd.Series:
+    """Validation discipline: a feature date is usable in validation only if
+    its label EXIT (entry + horizon - 1 trading days) precedes the holdout.
+    Any row whose realized label touches the locked window is excluded."""
+    from .harness import label_window
+    wins = label_window(pd.Series(pd.unique(pd.Series(feat_dates))), trading_days, horizon)
+    wins = wins.set_index("feat_date")["exit"]
+    ex = pd.Series(feat_dates).map(wins)
+    return (ex < holdout_start).fillna(False)
+
+
+def validation_sharpe_2x(weekly: pd.DataFrame) -> float:
+    """Net Sharpe at 2x cost from a weekly book frame with ret_gross/cost."""
+    g = weekly["ret_gross"].astype(float)
+    net2 = g - weekly["cost"].astype(float) * 2.0
+    return float(net2.mean() / net2.std() * np.sqrt(52)) if net2.std() > 0 else np.nan
+
+
 def holdout_selection(gate_a_res: dict, gate_b_res: dict, gate_c_res: dict,
                       sharpe_a_2x: float, sharpe_b_2x: float) -> dict:
-    """R5.5 deterministic hierarchy. Pool = {A, B}; C is diagnostic-only.
-    Returns selection decision incl. the never-touch-holdout outcome."""
-    pa, pb = gate_a_res.get("gate_pass", False), gate_b_res.get("gate_pass", False)
+    """R5.5 deterministic hierarchy, exact spec ordering.
+
+    Pool = {A, B}; C is diagnostic-only. Both pass -> validation net Sharpe
+    @2x, tie -> A (lower turnover). C-only pass -> enriched negative write-up,
+    no holdout. None pass -> negative result, no holdout. Non-finite Sharpes
+    are treated as -inf so the comparison is total and deterministic (the
+    previous NaN comparison made `sharpe_a >= sharpe_b` always False).
+    """
+    pa = bool(gate_a_res.get("gate_pass", False))
+    pb = bool(gate_b_res.get("gate_pass", False))
     if pa and pb:
-        sel = "A" if (sharpe_a_2x >= sharpe_b_2x) else "B"   # tie -> A (lower turnover)
-        return {"selected": sel, "reason": "both pass; higher validation net Sharpe @2x",
-                "touch_holdout": True}
+        sa = sharpe_a_2x if np.isfinite(sharpe_a_2x) else -np.inf
+        sb = sharpe_b_2x if np.isfinite(sharpe_b_2x) else -np.inf
+        sel = "A" if sa >= sb else "B"   # tie (incl. both -inf) -> A
+        return {"selected": sel,
+                "reason": f"both pass; validation net Sharpe @2x A={sa:.3f} vs B={sb:.3f}; "
+                          f"{'tie -> A (lower turnover)' if sa == sb else 'higher Sharpe wins'}",
+                "touch_holdout": True,
+                "sharpe_a_2x": sharpe_a_2x, "sharpe_b_2x": sharpe_b_2x}
     if pa:
-        return {"selected": "A", "reason": "only A passes", "touch_holdout": True}
+        return {"selected": "A", "reason": "only A passes", "touch_holdout": True,
+                "sharpe_a_2x": sharpe_a_2x, "sharpe_b_2x": sharpe_b_2x}
     if pb:
-        return {"selected": "B", "reason": "only B passes", "touch_holdout": True}
-    c_only = gate_c_res.get("gate_pass", False)
+        return {"selected": "B", "reason": "only B passes", "touch_holdout": True,
+                "sharpe_a_2x": sharpe_a_2x, "sharpe_b_2x": sharpe_b_2x}
+    c_only = bool(gate_c_res.get("gate_pass", False))
     return {"selected": None, "touch_holdout": False,
             "reason": ("C-only pass — enriched negative result with liquidity findings"
                        if c_only else "no experiment passes — negative result"),
-            "c_enrichment": c_only}
+            "c_enrichment": c_only,
+            "sharpe_a_2x": sharpe_a_2x, "sharpe_b_2x": sharpe_b_2x}
+
+
+def artifact_hashes(cfg: dict) -> dict:
+    """R5.5(g) — artifact hashes recorded BEFORE the single holdout evaluation:
+    config file, feature/label parquet checksums, code git SHA."""
+    import hashlib
+    import subprocess
+    from pathlib import Path
+
+    def sha256_file(p: Path) -> str | None:
+        if not p.exists():
+            return None
+        h = hashlib.sha256()
+        with open(p, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        return h.hexdigest()
+
+    out = {}
+    cfg_path = cfg.get("_config_path")
+    if cfg_path and Path(cfg_path).exists():
+        out["config_sha256"] = sha256_file(Path(cfg_path))
+        out["config_path"] = str(cfg_path)
+    else:
+        out["config_sha256"] = hashlib.sha256(
+            repr(sorted((str(k), str(v)) for k, v in cfg.items())).encode()).hexdigest()
+        out["config_path"] = None
+    outdir = Path(cfg["paths"]["out_dir"])
+    for key, val in cfg["paths"].items():
+        if key in ("out_dir",):
+            continue
+        if str(val).endswith(".parquet") and (key.startswith("labels") or key == "features"):
+            out[f"{key}_sha256"] = sha256_file(outdir / val)
+    try:
+        out["git_sha"] = subprocess.run(
+            ["git", "rev-parse", "HEAD"], capture_output=True, text=True,
+            timeout=20).stdout.strip() or None
+    except Exception:
+        out["git_sha"] = None
+    return out
+
+
+# ---------- R5.4 verdict computation ----------
+
+def compute_verdict(exp: dict) -> dict:
+    """R5.4/R5.5 — verdict COMPUTED from experiment outcomes. Pure function of
+    the experiments payload; used by report41 (no hard-coded verdict)."""
+    sel = exp.get("selection") or {}
+    ga = (exp.get("A") or {}).get("gate") or {}
+    gb = (exp.get("B") or {}).get("gate") or {}
+    gc = (exp.get("C") or {}).get("gate") or {}
+    holdout = exp.get("holdout")
+    selected = sel.get("selected")
+
+    gates_line = (f"validation gates — A: {'PASS' if ga.get('gate_pass') else 'FAIL'} "
+                  f"(IC {ga.get('ic_mean', float('nan')):.4f}, "
+                  f"netSharpe@2x {ga.get('net_sharpe_2x', float('nan')):.2f}, "
+                  f"n={ga.get('n_weeks', 0)}); "
+                  f"B: {'PASS' if gb.get('gate_pass') else 'FAIL'} "
+                  f"(ratio {gb.get('ratio', float('nan')):.2f}, trades {gb.get('n_trades', 0)}); "
+                  f"C: {'PASS' if gc.get('gate_pass') else 'FAIL'} "
+                  f"(passing terciles {gc.get('passing_terciles', [])})")
+
+    if selected in ("A", "B"):
+        verdict = "CONTINUE-PATH"
+        body = (f"Experiment {selected} selected per the R5.5 deterministic hierarchy "
+                f"({sel.get('reason')}). ")
+        if holdout:
+            body += (f"Single holdout evaluation (R5.5(g/h), artifact hashes recorded "
+                     f"pre-evaluation): {holdout.get('summary', 'see machine payload')}. "
+                     f"Holdout result is reported whatever it shows — including "
+                     f"holdout-fails-validation.")
+        else:
+            body += "Holdout evaluation pending pipeline completion."
+    elif sel.get("c_enrichment"):
+        verdict = "NEGATIVE-RESULT-ENRICHED-C"
+        body = ("No deployable experiment (A/B) passes its validation gate; only the "
+                "liquidity/cost study C shows positive net alpha in at least one tercile. "
+                "Per R5.5(b) the holdout is NOT evaluated. Enriched negative-result write-up: "
+                "C's tercile findings document where the edge does/doesn't survive costs.")
+    else:
+        verdict = "NEGATIVE-RESULT"
+        body = ("No experiment clears its pre-registered validation gate. Per R5.4 this is "
+                "a valid completion: the documented negative result — what was measured, "
+                "why it fails, what the measured caps imply — with redirect recommendation. "
+                "The locked holdout was never evaluated.")
+    return {"verdict": verdict, "gates_line": gates_line, "body": body,
+            "selected": selected, "holdout_evaluated": bool(holdout)}

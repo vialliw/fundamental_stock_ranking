@@ -5,8 +5,13 @@ statarb:
     universe: "universe.parquet"
     residuals: "residuals.parquet"
     features: "features.parquet"
+    labels_1d: "labels_1d.parquet"
+    labels_2d: "labels_2d.parquet"
+    labels_3d: "labels_3d.parquet"
     labels_5d: "labels_5d.parquet"
+    labels_10d: "labels_10d.parquet"
     labels_20d: "labels_20d.parquet"
+    labels_60d: "labels_60d.parquet"
 
   flight:
     host: "127.0.0.1"
@@ -46,7 +51,8 @@ statarb:
     annual_duration_bounds: [330, 400]
 
   labels:
-    horizons: [5, 20]              # trading days, entry session = day 1
+    horizons: [5, 20]              # trading days, entry session = day 1 (backtested primary horizons)
+    aux_horizons: [1, 2, 3, 10, 60]  # R2.1 IC-decay + R5.1 60d labels; built, not backtested in the main loop
     median_min_n: 5                # industry-median group min; fallback chain industry->sector->global
     sensitivity_beta_window: 120   # market-only label variant: rolling OLS r_i ~ r_SPY fitted <= D
 
@@ -138,6 +144,10 @@ statarb:
     b_min_trades: 300
     c_min_weeks: 100
     min_ic_weeks: 100              # minimum pooled weekly IC observations (gates)
+
+  diagnostics:
+    ic_decay_horizons: [1, 2, 3, 5, 10, 20]   # R2.1 — same H5 model scores vs each horizon labels
+    oi_horizon: 5                             # R2.2 decomposition horizon
 
   report:
     ic_tstat_min: 3.0

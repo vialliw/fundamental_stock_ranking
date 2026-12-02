@@ -96,7 +96,10 @@ def build_labels(cfg: dict, panel: pd.DataFrame | None = None) -> dict[int, pd.D
     beta_m = _ols_beta(ret.drop(columns=[mkt]), r_m, L["sensitivity_beta_window"])
 
     out = {}
-    for H in L["horizons"]:
+    # R2.1/R5.1: aux horizons (1/2/3/10d IC decay inputs + 60d experiment A) are
+    # built through the identical pipeline but never enter the main backtest loop.
+    all_horizons = sorted(set(L["horizons"]) | set(L.get("aux_horizons", [])))
+    for H in all_horizons:
         fwd = _forward_ret(close, open_, entry_i, H, fridays)
         fwd_fri = fwd.loc[fwd.index.notna()]
 

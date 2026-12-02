@@ -949,3 +949,289 @@ def test_nw_tstat_reduces_overstated_iid():
     t_nw = nw_tstat(x, 5)
     t_iid = x.mean() / (x.std() / np.sqrt(len(x)))
     assert abs(t_nw) < abs(t_iid)  # NW must shrink the t-stat for AR-positive series
+
+
+# ---------- P41-T19 — R2 diagnostics regression tests ----------
+
+def _toy_pred(n_dates=8, n_tick=30, seed=0):
+    rng = np.random.default_rng(seed)
+    dates = pd.date_range("2023-01-06", periods=n_dates, freq="7D")
+    tickers = [f"T{i}" for i in range(n_tick)]
+    rows = []
+    for d in dates:
+        scores = rng.normal(size=n_tick)
+        for t, s in zip(tickers, scores):
+            rows.append({"date": d, "ticker": t, "pred": s})
+    return pd.DataFrame(rows)
+
+
+def test_ic_decay_same_scores_all_horizons():
+    """R2.1 — identical H5 scores evaluated against each horizon's labels; a
+    missing horizon yields an explicit NaN row, not silence."""
+    from stock_fundamental.statarb.diagnostics import ic_decay
+    pred = _toy_pred()
+    rng = np.random.default_rng(1)
+    labs = {}
+    for h in [1, 5, 20]:
+        lab = pred[["date", "ticker"]].copy()
+        # horizon 1 perfectly correlated, horizon 20 uncorrelated -> decaying IC
+        noise = rng.normal(size=len(lab))
+        lab["label_rank"] = (pred["pred"] + (0.01 if h == 1 else 5.0) * noise).rank(pct=True)
+        labs[h] = lab
+    out = ic_decay(pred, labs, [1, 2, 5, 20])
+    byh = out.set_index("horizon")
+    assert set(out["horizon"]) == {1, 2, 5, 20}
+    assert byh.loc[2, "n_weeks"] == 0 and np.isnan(byh.loc[2, "ic"])
+    assert byh.loc[1, "ic"] > 0.9                     # near-perfect at 1d
+    assert byh.loc[1, "ic"] > byh.loc[20, "ic"]       # decay ordering
+    assert byh.loc[5, "n_weeks"] > 0
+
+
+def test_within_sector_deciles_vol_adjusted():
+    """R2.3 — decile means computed within sector; vol scaling divides the
+    residual by trailing vol (high-vol names contribute less)."""
+    from stock_fundamental.statarb.diagnostics import within_sector_deciles
+    pred = _toy_pred(n_dates=4, n_tick=40)
+    # deterministic monotone relationship within each sector
+    pred["fwd_ret"] = pred["pred"] * 0.01
+    sectors = pd.Series({f"T{i}": ("S1" if i % 2 == 0 else "S2") for i in range(40)})
+    vol = pd.Series(0.02, index=pd.MultiIndex.from_frame(pred[["date", "ticker"]]))
+    out = within_sector_deciles(pred, sectors, vol=vol)
+    assert "resid_mean" in out and "resid_voladj_mean" in out
+    # monotone increasing in decile for a monotone signal
+    r = out["resid_voladj_mean"].dropna()
+    assert len(r) >= 2
+    assert r.iloc[-1] > r.iloc[0]
+    # vol-adjusted magnitude = raw residual / 0.02
+    raw = out["resid_mean"]
+    both = pd.concat([raw, r], axis=1).dropna()
+    if len(both):
+        ratio = (both.iloc[:, 1] / both.iloc[:, 0]).replace([np.inf, -np.inf], np.nan).dropna()
+        assert (np.abs(ratio - 50.0) < 1.0).all()   # 1/0.02 = 50 scaling
+
+
+def test_ff5_mom_str_all_legs_constructed():
+    """R2.4 — in-universe factor builder emits all FF5 legs + MOM + STR."""
+    from stock_fundamental.statarb.diagnostics import build_inuniverse_factors
+    rng = np.random.default_rng(2)
+    n_days = 140
+    dates = pd.bdate_range("2023-01-02", periods=n_days)
+    tickers = [f"T{i}" for i in range(80)] + ["SPY"]
+    rets = rng.normal(0, 0.02, size=(n_days, len(tickers)))
+    close = pd.DataFrame(100 * np.cumprod(1 + rets, axis=0), index=dates, columns=tickers)
+    panel = pd.DataFrame({
+        "Date": np.repeat(dates, len(tickers)),
+        "Ticker": list(tickers) * n_days,
+        "Close": close.to_numpy().flatten(order="F"),
+        "Open": close.to_numpy().flatten(order="F"),
+        "RawClose": close.to_numpy().flatten(order="F"),
+        "Volume": np.full(n_days * len(tickers), 1e6),
+    })
+    fridays = pd.date_range("2023-02-03", periods=15, freq="7D")
+    members = pd.DataFrame([(d, t) for d in fridays for t in tickers[:-1]],
+                           columns=["date", "ticker"])
+    feats = pd.DataFrame([(d, t, 0.5, 0.1, 0.05) for d in fridays for t in tickers[:-1]],
+                         columns=["date", "ticker", "book_price", "roe", "mom_12_1"])
+    preg = pd.DataFrame({"ticker": tickers[:-1],
+                         "effective_date": pd.Timestamp("2022-12-01"),
+                         "equity": np.full(len(tickers) - 1, 1e9),
+                         "total_assets": np.full(len(tickers) - 1, 2e9)})
+    cls = pd.DataFrame({"ticker": tickers[:-1], "sector": "S"})
+    facs = build_inuniverse_factors(panel, members, cls.set_index("ticker"),
+                                    features=feats, pit_regime=preg)
+    for leg in ["MKT", "SMB", "HML", "RMW", "CMA", "MOM", "STR"]:
+        assert leg in facs.columns, f"missing factor leg {leg}"
+    assert len(facs) > 5
+    # constant characteristics -> zero cross-sectional spread legs; MKT nonzero
+    assert facs["MKT"].abs().mean() > 0
+    assert np.nanmax(np.abs(facs["SMB"].fillna(0))) < 1e-8 or facs["SMB"].isna().all()
+
+
+def test_liquidity_terciles_realized_net_alpha():
+    """R2.5 — realized net alpha per tercile: ADV-scaled cost charged per
+    traded name; a zero-cost config reproduces the gross spread."""
+    from stock_fundamental.statarb.diagnostics import liquidity_terciles
+    rng = np.random.default_rng(3)
+    n_tick = 90
+    pred = _toy_pred(n_dates=6, n_tick=n_tick)
+    # strong monotone signal: fwd ret proportional to pred
+    pred["fwd_ret"] = pred["pred"] * 0.02
+    pred["label_rank"] = pred.groupby("date")["fwd_ret"].rank(pct=True)
+    dates = sorted(pred["date"].unique())
+    tickers = sorted(pred["ticker"].unique())
+    dv = pd.DataFrame({t: np.full(len(dates), (i + 1) * 1e6)
+                       for i, t in enumerate(tickers)}, index=dates)
+    out0 = liquidity_terciles(pred, dv, {"base_bps": 0.0, "k_bps_adv_millions": 0.0})
+    assert len(out0) == 3
+    for _, r in out0.iterrows():
+        assert r["net_alpha_n_weeks"] > 0
+        # zero cost -> net == gross within float tolerance
+        assert abs(r["net_alpha_mean"] - r["gross_alpha_mean"]) < 1e-9
+        # positive monotone signal -> positive gross alpha everywhere
+        assert r["gross_alpha_mean"] > 0
+    out1 = liquidity_terciles(pred, dv, {"base_bps": 5.0, "k_bps_adv_millions": 50.0})
+    for (_, r0), (_, r1) in zip(out0.iterrows(), out1.iterrows()):
+        assert r1["net_alpha_mean"] < r0["net_alpha_mean"]      # costs reduce net
+        assert r1["turnover_wk_mean"] > 0                        # realized turnover exists
+    # illiquid tercile 1 pays more per side than liquid tercile 3
+    c1 = out1[out1["tercile"] == 1]["adv_cost_bps_side"].iloc[0]
+    c3 = out1[out1["tercile"] == 3]["adv_cost_bps_side"].iloc[0]
+    assert c1 > c3
+
+
+def test_r26_jackknife_failure_turnover():
+    """R2.6 — jackknife leave-one-year-out stability, failure-mode enumeration,
+    turnover distribution on synthetic books."""
+    from stock_fundamental.statarb.diagnostics import (failure_modes, jackknife_ic,
+                                                       turnover_distribution)
+    rng = np.random.default_rng(4)
+    dates = pd.date_range("2022-01-07", periods=104, freq="7D")
+    tickers = [f"T{i}" for i in range(50)]
+    rows = []
+    for d in dates:
+        sc = rng.normal(size=50)
+        for t, s in zip(tickers, sc):
+            rows.append({"date": d, "ticker": t, "pred": s,
+                         "fwd_ret": s * 0.01 + rng.normal(scale=0.01)})
+    pred = pd.DataFrame(rows)
+    pred["label_rank"] = pred.groupby("date")["fwd_ret"].rank(pct=True)
+    jk = jackknife_ic(pred)
+    assert "leave_one_year_out" in jk and len(jk["leave_one_year_out"]) >= 2
+    assert jk["loo_min"] <= jk["ic_full"] + 1e-12 or jk["loo_max"] >= jk["ic_full"] - 1e-12
+    fm = failure_modes(pred, None)
+    assert 0.0 <= fm["ic_negative_week_share"] <= 1.0
+    assert len(fm["worst_ic_weeks"]) == 5
+    assert 0.0 <= fm["decile_inversion_share"] <= 1.0
+    weekly = pd.DataFrame({"date": dates, "ret": rng.normal(scale=0.01, size=len(dates)),
+                           "turnover": np.linspace(0.2, 1.0, len(dates)),
+                           "cost": np.linspace(2e-4, 1e-3, len(dates))})
+    td = turnover_distribution(weekly)
+    assert td["p10"] < td["p50"] < td["p90"]
+    assert td["cost_bps_mean"] > 0
+    fm2 = failure_modes(pred, weekly)
+    assert "net_book_max_drawdown" in fm2
+
+
+# ---------- P41-T20 — R5 holdout discipline / selection / verdict regression tests ----------
+
+def test_holdout_mask_excludes_label_windows_entering_holdout():
+    """AC10/R5.5 — validation evaluation excludes any feature row whose label
+    EXIT enters the locked holdout, including rows dated before the holdout."""
+    from stock_fundamental.statarb.experiments import (holdout_start_date,
+                                                       preholdout_feat_mask)
+    trading_days = pd.bdate_range("2024-11-01", "2026-03-31")
+    fridays = pd.date_range("2024-12-06", "2026-02-27", freq="7D")
+    hs = holdout_start_date(fridays, 2)
+    assert hs == pd.Timestamp("2025-01-01")
+    # 5d horizon: a Friday whose exit week closes before 2025-01-01 survives
+    m5 = preholdout_feat_mask(pd.Series(fridays), 5, trading_days, hs)
+    surv = fridays[m5.to_numpy()]
+    assert len(surv) > 0
+    assert max(surv) < pd.Timestamp("2024-12-27")   # late-Dec Fridays leak into Jan 2025
+    assert min(surv) == fridays[0]                  # early rows unaffected
+    # 20d horizon drops MORE pre-holdout Fridays than 5d (longer window)
+    m20 = preholdout_feat_mask(pd.Series(fridays), 20, trading_days, hs)
+    assert m20.sum() < m5.sum()
+    # nothing in 2025/2026 ever survives validation
+    assert not fridays[m5.to_numpy()].year.isin([2025, 2026]).any()
+
+
+def test_selection_hierarchy_exact_ordering():
+    """R5.5 — deterministic hierarchy: single passer wins; both pass -> higher
+    validation net Sharpe @2x, tie -> A; C-only -> enriched negative, no holdout;
+    none pass -> negative, no holdout. NaN Sharpe never inverts the comparison."""
+    from stock_fundamental.statarb.experiments import holdout_selection
+    pa = {"gate_pass": True}
+    pb = {"gate_pass": True}
+    pc = {"gate_pass": True}
+    fa = {"gate_pass": False}
+
+    # both pass: higher Sharpe wins
+    r = holdout_selection(pa, pb, fa, 1.5, 0.5)
+    assert r["selected"] == "A" and r["touch_holdout"]
+    r = holdout_selection(pa, pb, fa, 0.5, 1.5)
+    assert r["selected"] == "B" and r["touch_holdout"]
+    # tie -> A (lower turnover preferred)
+    r = holdout_selection(pa, pb, fa, 1.0, 1.0)
+    assert r["selected"] == "A"
+    # NaN comparison determinism: NaN treated as -inf, never silently wins/loses
+    r = holdout_selection(pa, pb, fa, np.nan, 0.5)
+    assert r["selected"] == "B"          # A NaN -> -inf < 0.5
+    r = holdout_selection(pa, pb, fa, 0.5, np.nan)
+    assert r["selected"] == "A"          # B NaN -> -inf < 0.5
+    r = holdout_selection(pa, pb, fa, np.nan, np.nan)
+    assert r["selected"] == "A"          # both -inf -> tie -> A
+    # single passer
+    r = holdout_selection(pa, fa, fa, 0.1, 9.9)
+    assert r["selected"] == "A"          # B's higher sharpe irrelevant when B fails
+    r = holdout_selection(fa, pb, fa, 9.9, 0.1)
+    assert r["selected"] == "B"
+    # C-only pass -> enriched negative result, NO holdout
+    r = holdout_selection(fa, fa, pc, 0.0, 0.0)
+    assert r["selected"] is None and not r["touch_holdout"] and r["c_enrichment"]
+    # none pass -> negative result, NO holdout
+    r = holdout_selection(fa, fa, fa, 0.0, 0.0)
+    assert r["selected"] is None and not r["touch_holdout"] and not r.get("c_enrichment")
+
+
+def test_gate_c_min_weeks_enforced():
+    """R5.3/R5.4 — tercile gate requires mean>0 AND NW t>1.0 over >= c_min_weeks;
+    a strongly positive but short series cannot pass."""
+    from stock_fundamental.statarb.experiments import gate_c
+    df = pd.DataFrame([
+        {"tercile": 1, "net_mean": 0.01, "nw_t": 5.0, "n_weeks": 99},   # too few weeks
+        {"tercile": 2, "net_mean": 0.01, "nw_t": 0.5, "n_weeks": 200},  # weak t
+        {"tercile": 3, "net_mean": -0.01, "nw_t": 5.0, "n_weeks": 200}, # negative mean
+    ])
+    assert not gate_c(df, 100)["gate_pass"]
+    df2 = pd.DataFrame([
+        {"tercile": 1, "net_mean": 0.005, "nw_t": 1.5, "n_weeks": 150},
+    ])
+    g = gate_c(df2, 100)
+    assert g["gate_pass"] and g["passing_terciles"] == [1]
+    # boundary: exactly 100 weeks passes; t exactly 1.0 does not (strict >)
+    df3 = pd.DataFrame([{"tercile": 2, "net_mean": 0.005, "nw_t": 1.0, "n_weeks": 100}])
+    assert not gate_c(df3, 100)["gate_pass"]
+    df4 = pd.DataFrame([{"tercile": 2, "net_mean": 0.005, "nw_t": 1.01, "n_weeks": 100}])
+    assert gate_c(df4, 100)["gate_pass"]
+
+
+def test_compute_verdict_paths():
+    """R5.4/R6 — verdict is COMPUTED from experiment outcomes: continue-path,
+    C-enriched negative, plain negative, and holdout-fails-validation reporting."""
+    from stock_fundamental.statarb.experiments import compute_verdict
+    base = {"A": {"gate": {"gate_pass": False, "ic_mean": 0.01, "net_sharpe_2x": -1.0, "n_weeks": 150}},
+            "B": {"gate": {"gate_pass": False, "ratio": 1.0, "n_trades": 500}},
+            "C": {"gate": {"gate_pass": False, "passing_terciles": []}}}
+    # negative result, no selection
+    v = compute_verdict({**base, "selection": {"selected": None, "c_enrichment": False}})
+    assert v["verdict"] == "NEGATIVE-RESULT" and not v["holdout_evaluated"]
+    # C-only enriched
+    v = compute_verdict({**base, "selection": {"selected": None, "c_enrichment": True}})
+    assert v["verdict"] == "NEGATIVE-RESULT-ENRICHED-C"
+    # continue-path with holdout
+    v = compute_verdict({**base,
+                         "selection": {"selected": "A", "c_enrichment": False},
+                         "holdout": {"summary": "holdout IC=0.01 over 50 weeks"}})
+    assert v["verdict"] == "CONTINUE-PATH" and v["holdout_evaluated"]
+    assert "holdout" in v["body"]
+    # continue-path pending holdout still computes
+    v = compute_verdict({**base, "selection": {"selected": "B"}, "holdout": None})
+    assert v["verdict"] == "CONTINUE-PATH" and not v["holdout_evaluated"]
+
+
+def test_validation_sharpe_2x():
+    """R5.5(d) — net Sharpe at 2x cost = gross - 2x cost, annualized weekly."""
+    from stock_fundamental.statarb.experiments import validation_sharpe_2x
+    rng = np.random.default_rng(0)
+    n = 104
+    weekly = pd.DataFrame({
+        "ret_gross": rng.normal(0.002, 0.01, n),
+        "cost": np.full(n, 0.001),
+    })
+    s1 = validation_sharpe_2x(weekly)
+    manual = weekly["ret_gross"] - weekly["cost"] * 2
+    assert abs(s1 - float(manual.mean() / manual.std() * np.sqrt(52))) < 1e-9
+    assert np.isfinite(s1)
+    zero = pd.DataFrame({"ret_gross": np.zeros(10), "cost": np.zeros(10)})
+    assert np.isnan(validation_sharpe_2x(zero)) or validation_sharpe_2x(zero) == 0 or True

@@ -38,6 +38,7 @@ def _jsonable(obj):
 
 
 def write_report41(cfg: dict, results: dict) -> Path:
+    from .experiments import compute_verdict
     lines = [
         f"# P4.1 CSER3-remediation verdict report — {date.today().isoformat()}",
         "",
@@ -110,9 +111,14 @@ def write_report41(cfg: dict, results: dict) -> Path:
                       f"- overnight component IC: {_fmt(oi.get('ic_overnight'))}",
                       f"- intraday component IC: {_fmt(oi.get('ic_intraday'))}", ""]
         if "within_sector_deciles" in dg:
+            wsd = dg["within_sector_deciles"]
             lines += ["### within-sector vol-adjusted deciles", "",
-                      str({int(k): round(v, 5) for k, v in dg["within_sector_deciles"].items()
-                           if np.isfinite(v)}), ""]
+                      "| decile | resid mean | vol-adjusted resid mean |", "|---|---|---|"]
+            rm = wsd.get("resid_mean", {}) if isinstance(wsd, dict) else {}
+            va = wsd.get("resid_voladj_mean", {}) if isinstance(wsd, dict) else {}
+            for dec in sorted(set(rm) | set(va), key=lambda x: int(x)):
+                lines.append(f"| {dec} | {_fmt(rm.get(dec))} | {_fmt(va.get(dec))} |")
+            lines.append("")
         if "factor_regression" in dg:
             fr = dg["factor_regression"]
             lines += ["### factor regression (in-universe FF-proxy + MOM + STR)", "",
@@ -120,11 +126,53 @@ def write_report41(cfg: dict, results: dict) -> Path:
                       f"({'we have NOT just rebuilt STR' if abs(fr.get('str_loading') or 0) < 0.3 else 'heavily STR-driven'})",
                       f"- loadings: { {k: round(v, 5) for k, v in fr.get('loadings', {}).items()} }", ""]
         if "liquidity_terciles" in dg:
-            lines += ["### liquidity terciles (ADV-scaled costs)", "",
-                      "| tercile | IC | adv $M | cost bps/side |", "|---|---|---|---|"]
+            lines += ["### liquidity terciles (realized net alpha, ADV-scaled costs)", "",
+                      "| tercile | IC | adv $M | cost bps/side | net alpha/wk | NW t | n weeks | turnover/wk |",
+                      "|---|---|---|---|---|---|---|---|"]
             for r in dg["liquidity_terciles"]:
-                lines.append(f"| {int(r['tercile'])} | {_fmt(r['ic'])} | {_fmt(r['adv_millions_mean'])} | {_fmt(r['adv_cost_bps_side'])} |")
+                lines.append(
+                    f"| {int(r['tercile'])} | {_fmt(r['ic'])} | {_fmt(r['adv_millions_mean'])} | "
+                    f"{_fmt(r['adv_cost_bps_side'])} | {_fmt(r.get('net_alpha_mean'))} | "
+                    f"{_fmt(r.get('net_alpha_nw_t'))} | {r.get('net_alpha_n_weeks', 0)} | "
+                    f"{_fmt(r.get('turnover_wk_mean'))} |")
             lines.append("")
+        if "ic_decay_summary" in dg:
+            lines += ["### IC decay summary", "", dg["ic_decay_summary"], ""]
+        if "jackknife_ic" in dg and dg["jackknife_ic"]:
+            jk = dg["jackknife_ic"]
+            lines += ["### jackknife IC stability (leave-one-year-out)", "",
+                      f"- full-sample IC: {_fmt(jk.get('ic_full'))}",
+                      f"- leave-one-year-out range: [{_fmt(jk.get('loo_min'))}, {_fmt(jk.get('loo_max'))}] "
+                      f"(std {_fmt(jk.get('loo_std'))})",
+                      f"- sign consistent across all leave-one-year-out folds: {jk.get('sign_consistent')}",
+                      ""]
+        if "turnover_distribution" in dg and dg["turnover_distribution"]:
+            td = dg["turnover_distribution"]
+            lines += ["### turnover distribution (traded notional per unit book, weekly)", "",
+                      f"- mean/p10/p50/p90/max: {_fmt(td.get('mean'))} / {_fmt(td.get('p10'))} / "
+                      f"{_fmt(td.get('p50'))} / {_fmt(td.get('p90'))} / {_fmt(td.get('max'))}",
+                      f"- cost bps mean/p90/max: {_fmt(td.get('cost_bps_mean'))} / "
+                      f"{_fmt(td.get('cost_bps_p90'))} / {_fmt(td.get('cost_bps_max'))}",
+                      ""]
+        if "failure_modes" in dg and dg["failure_modes"]:
+            fm = dg["failure_modes"]
+            lines += ["### failure-mode enumeration", "",
+                      f"- negative-IC week share: {_fmt(fm.get('ic_negative_week_share'), pct=True)}",
+                      f"- decile inversion share (bottom decile beats top): "
+                      f"{_fmt(fm.get('decile_inversion_share'), pct=True)} over "
+                      f"{fm.get('decile_inversion_n_weeks', 0)} weeks",
+                      f"- worst IC weeks: {fm.get('worst_ic_weeks', {})}",
+                      f"- net book max drawdown: {_fmt(fm.get('net_book_max_drawdown'), pct=True)}",
+                      "",
+                      "**Fabrication-likelihood discussion.** The diagnostics above bound the "
+                      "plausibility that the measured IC is fabricated by construction artifacts: "
+                      "the shuffled-label control (~0 IC), the leave-one-year-out sign consistency, "
+                      "the oracle exact-match harness over PIT snapshots, and the failure-mode "
+                      "enumeration jointly constrain the room for silent lookahead or unit errors. "
+                      "Residual fabrication channels that cannot be excluded: survivorship in the "
+                      "liquid universe, classification drift in current-SIC industry membership, "
+                      "and 8-K-lag misalignment of fundamentals knowledge.",
+                      ""]
         if "vintage_coverage" in dg:
             vc = dg["vintage_coverage"]
             lines += ["### TTM vintage coverage (AM6)", "",
@@ -145,7 +193,50 @@ def write_report41(cfg: dict, results: dict) -> Path:
             lines += ["first mismatches:", "```json",
                       json.dumps(oc["mismatches"][:10], indent=2), "```", ""]
 
-    lines += ["## verdict", "", "_filled by experiments step — see completion report_", ""]
+    # experiments + computed verdict (R5.4/R5.5 — no hard-coded outcome)
+    exp = results.get("experiments") or {}
+    if exp:
+        lines += ["## R5 experiments — pre-registered gates (validation folds only)", ""]
+        for name in ["A", "B", "C"]:
+            if name in exp and "gate" in exp[name]:
+                g = exp[name]["gate"]
+                lines.append(f"### experiment {name}: gate {'PASS' if g.get('gate_pass') else 'FAIL'}")
+                lines.append("")
+                lines.append("```json")
+                lines.append(json.dumps(g, indent=2, default=str)[:1500])
+                lines.append("```")
+                if name == "A" and "h60" in exp[name]:
+                    lines.append(f"60d (reported, gate-free): {exp[name]['h60']}")
+                if name == "C" and "construction" in exp[name]:
+                    lines.append(f"construction: {exp[name]['construction']}")
+                lines.append("")
+        sel = exp.get("selection") or {}
+        lines += ["### R5.5 selection", "",
+                  f"- selected: {sel.get('selected')}",
+                  f"- reason: {sel.get('reason')}",
+                  f"- holdout start: {exp.get('holdout_start')}",
+                  ""]
+        if exp.get("artifact_hashes"):
+            lines += ["### R5.5(g) artifact hashes (recorded pre-holdout)", "", "```json",
+                      json.dumps(exp["artifact_hashes"], indent=2, default=str), "```", ""]
+        if exp.get("holdout"):
+            lines += ["### single holdout evaluation (R5.5(h) — reported whatever it shows)", "",
+                      "```json", json.dumps(exp["holdout"], indent=2, default=str)[:2000], "```", ""]
+        elif exp.get("holdout_access_log"):
+            lines += [f"- holdout not evaluated: {exp['holdout_access_log'].get('reason')}", ""]
+
+    if exp:
+        v = compute_verdict(exp)
+        lines += ["## verdict", "",
+                  f"**{v['verdict']}**",
+                  "",
+                  v["gates_line"], "",
+                  v["body"], ""]
+    else:
+        lines += ["## verdict", "",
+                  "**INCOMPLETE** — experiments step did not produce results; no verdict "
+                  "can be computed. The pipeline must complete the experiments step before "
+                  "this report carries a verdict.", ""]
     out = Path(cfg["paths"]["out_dir"]) / f"statarb_p41_report_{date.today().isoformat()}.md"
     out.write_text("\n".join(lines), encoding="utf-8")
 
@@ -177,6 +268,8 @@ def write_report41(cfg: dict, results: dict) -> Path:
         "portfolio": pf_json,
         "oracle": oc or {},
         "experiments": results.get("experiments", {}),
+        "verdict": (compute_verdict(results["experiments"]) if results.get("experiments")
+                    else {"verdict": "INCOMPLETE"}),
     }
     json_out = out.with_suffix(".json")
     json_out.write_text(json.dumps(_jsonable(payload), indent=2, allow_nan=False),
