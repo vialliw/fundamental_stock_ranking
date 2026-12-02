@@ -971,7 +971,7 @@
     "id": "P41-T6",
     "title": "Critic final gate: re-verify every P4.1 AC with concrete evidence",
     "role": "critic",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "P41-T5"
     ],

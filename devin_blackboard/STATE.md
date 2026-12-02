@@ -1,6 +1,82 @@
 # Project State — Canonical Source
-Last Updated: 2026-11-23 (PERF-T14 Critic D — PASS; F1 verified production-ready, final gate closed)
+Last Updated: 2026-12-02 (P41-T6 Critic D — FAIL; certification findings recorded)
 Current Branch: main
+
+
+## P41-T6 — Critic D final independent certification — FAIL (2026-12-02)
+
+**CRITIC-D verdict: FAIL.** B/C self-reports were not trusted. I independently reviewed the implementation and final spec v11 (base plus AM1-AM15), re-ran probes, audited artifacts, commits, and process state. The targeted regression gate `pytest tests/unit/test_statarb_p41.py tests/unit/test_statarb_oracle.py tests/unit/test_statarb_pit.py -q` independently passed **65/65 in 86.71s** under pipeline load. The mandated full-suite command `pytest tests/unit/ -q` was launched independently but had **not completed after more than an hour while the orchestrator pipeline was consuming CPU**; no full-suite pass is claimed. I did not edit implementation files or rebuild production artifacts.
+
+### Blocking certification findings
+
+1. **AC10 / harness fail-closed contract violated: the locked holdout is evaluated repeatedly before final selection.** The spec permits touching the final two holdout years at most once. `labels_5d.parquet` and `labels_20d.parquet` span 2012-01-06 through 2026-12-01 and include 2025/2026 rows. `run_experiments` loads the entire label frames and passes them unfiltered into model evaluation (`experiments.py:306-313`); `time_splits` emits validation folds ending in 2025 and 2026 (`backtest.py:37-44`); Experiment A/B weekly returns therefore include holdout-period trades. `select_experiment` is invoked only after those performance statistics are computed, and there is no separate one-shot final holdout scoring path. This is a direct protocol violation independent of whether gates pass.
+2. **R5.5 selection logic is not implemented as specified.** `select_experiment` is called with `sharpe_a` from validation-period data and `np.nan` for `sharpe_b` (`experiments.py:385`); no genuine holdout metric exists for either experiment. If both pass, `sharpe_a >= sharpe_b` compares against NaN (`experiments.py:135-140`), which is always false and therefore always selects B rather than implementing the deterministic A/B hierarchy. Existing `selection=null` does not excuse the unsound implementation.
+3. **Experiment A cannot satisfy its registered 20d/60d design.** Config declares `experiments.a_horizons: [20, 60]` (`config/statarb.yaml:149`) but labels declares only `horizons: [5,20]` (`config/statarb.yaml:46`), and no `labels_60d.parquet`/`residuals_60d.parquet` exists at the end of this review. The pipeline hard-codes those 60d paths as rerun prerequisites (`pipeline41.py:73-76`), so the configuration is internally inconsistent; the 60d experiment is absent rather than merely pipeline-pending.
+4. **R2 diagnostics are materially incomplete or absent.** IC-decay labels for 1/2/3/10 days are not built (config only 5/20); `ic_decay` is never called. `overnight_intraday_ic` exists (`diagnostics.py:47-95`) but is never called. Within-sector deciles are never invoked. `build_inuniverse_factors` claims FF5+MOM+STR but emits only MKT/MOM/STR (`diagnostics.py:134-180`), omitting size/value/profitability/investment factors required for R2.4. `liquidity_terciles` computes IC and cost estimates but no net alpha by tercile (`diagnostics.py:183-204`), while Experiment C uses a top-minus-bottom raw-return proxy plus a constant turnover estimate (`experiments.py:270-287`), not a certified score-weighted portfolio or realized ADV-scaled net alpha. There is no failure-mode/turnover-distribution/jackknife output and no fabrication-likelihood discussion in the generated report.
+5. **Experiment C minimum-sample/gate contract is not enforced.** `experiments.c_min_weeks: 100` exists, but `exp_c` passes if any tercile spread is positive after the approximate cost adjustment (`experiments.py:280-286`); the value is only recorded in the payload (`experiments.py:289-296`). This violates the pre-registered minimum-sample requirement.
+6. **The markdown completion report cannot produce the required final verdict.** `report41.py:148` hard-codes the verdict cell as `_filled by experiments step — see completion report_`, and no downstream replacement exists. The generated markdown is therefore structurally unable to state PASS/FAIL/negative-result verdict logic even if `experiments_report.json` is present.
+7. **Regression-gate evidence is incomplete.** The P41-focused gate is green (65/65 independently), but the required full `pytest tests/unit/ -q` run did not terminate during the review window because of resource contention with the orchestrator pipeline. This is not proof of a failing test, but certification cannot rely on it.
+
+### Positive verification that survives independent review
+
+- **AM2/AM9 QP:** one cvxpy convex QP (`book.py:37-73`), `A w=0`, caps, gross inequality; target normalized to gross before projection (`book.py:76-103`). Probe: exactly one solve, target L1 2.0, group/beta violation about 1e-17/1e-16, cap/gross violations effectively zero, `gross_ratio=0.9463524832687857`; achieved gross is honestly represented rather than hidden.
+- **AM3/AM8/AM10 staleness:** per-metric asof reconstruction preserves explicit NaNs (`pit.py:393-425`); staleness is wired through features/pipeline/oracle; no hidden production `210` outside config. Late-born already-stale windows emit no finite state. Oracle probe against raw facts matched 5/5 independent recomputations.
+- **AM4:** oracle is structurally independent, has no pit import, and uses relative tolerance 1e-9 (`oracle.py:1-8`, `oracle.py:240-248`); current oracle artifact reports 744 pairs / 7440 checks / 0 mismatches / halt=false. It postdates the last pit/oracle-affecting implementation commit, and T15/T17 touched only mcap/tests, so it is current evidence.
+- **AM5:** strict entry-band cold start and EMA reset verified; no exit-band seeding; fresh re-entry probe retained exact fresh score 100.0.
+- **AM6/AM10:** direct/derived/mixed vintage coverage is real and wired into diagnostics/report payloads.
+- **AM7/AM11/AM13/AM15:** final production `features_audit.json` reports class counts `{round_ratio_split:218,data_error:72,capital_action:216}`, 185 factor events, data-error ticker share **2.8054%** over 1105 active-universe tickers, halt=false, round-trip-neutralized 28, thin-evidence 5, corpus-corroborated 34, mean/max round error 0.953%/2.976%. BKNG uses exact corpus factor 25; EMN is neutralized; CMG genuine 50x validates while its 2022 bad print is invalidated; QXO 77x remains factorless data_error. Residual bounded holes are consistent with T18 approval but do not overcome the R2/R5/harness blockers.
+- **AM12:** every rebalance has manifest rows/reason codes and certified achieved-gross distribution in the machine payload.
+- **R1.4/R1.6/R1.7/R1.8 partial positives:** ridge excludes `*_disp`, alpha has inner time-series CV, Newey-West is implemented, and weekly gross/net/cost decomposition exists (`verify.py:20-39`, `verify.py:91-109`). Turnover accounting (`book.py:376-386`) uses traded notional times cost per side; 1x/2x variants are wired.
+- **Financial-sector exclusions:** implemented for GP/FCF features (`features.py:170-176`).
+- **Within-G primary labels:** median residualization and pct ranks are grouped by `(date,group)` (`labels.py:112-114`), with non-universe members nulled (`labels.py:137-140`). Vol-scaled variant also ranks within group (`labels.py:123-125`).
+
+### Per-acceptance-criterion table
+
+| Criterion | Verdict | Independent evidence |
+|---|---|---|
+| AM1/AM7/AM11/AM13/AM15 mcap | PASS within T18 materiality bound | production audit + targeted probes above; bounded residual holes disclosed |
+| AM2/AM9 exact QP/gross disclosure | PASS | one-solve/certificate/gross-ratio probes; manifest/distribution real |
+| AM3/AM8/AM10 TTM staleness | PASS | late-born/timely probes, config threading, oracle agreement |
+| AM4 oracle independence/tolerance | PASS | AST/no-import, independent raw-fact probe 5/5, 0/7440 artifact current |
+| AM5 cold-start/EMA | PASS | strict eligible set and exact fresh-score re-entry probes |
+| AM6 vintage propagation/coverage | PASS | counts/provenance/coverage wired |
+| AM12 manifest/gross distribution | PASS | reason codes and certified distribution present |
+| R1.1 universe/residual construction | PASS subject to final pipeline regeneration | cached artifacts current for unchanged inputs; no contrary defect found |
+| R1.2/R1.3 mcap/features | PASS within approved mcap bound | audit/features lines above; financial exclusions verified |
+| R1.4 dispersion controls | PASS | `*_disp` excluded from ridge |
+| R1.5 labels | PARTIAL/FAIL | within-G ranks correct, but only 5/20 configured; 1/2/3/10 absent and 60d unavailable |
+| R1.6 ridge CV | PASS | inner time-series CV implemented |
+| R1.7 Newey-West | PASS | overlap-aware Bartlett implementation |
+| R1.8 turnover/cost accounting | PARTIAL PASS | accounting exists; diagnostic distribution absent |
+| R2.1 IC decay | FAIL | required horizons absent/not invoked |
+| R2.2 overnight/intraday | FAIL | helper exists but never wired into pipeline/report |
+| R2.3 within-sector deciles | FAIL | not invoked/produced |
+| R2.4 factor regression | FAIL | only MKT/MOM/STR proxy, not FF5+MOM+STR |
+| R2.5 liquidity terciles | FAIL | no realized ADV-scaled net alpha; approximate raw spread only |
+| R2.6 failure modes/turnover/jackknife/report discussion | FAIL | absent |
+| R3 portfolio construction/hysteresis/EMA | PASS as amended | QP/cold start/reset verified |
+| R4 PIT/oracle/vintages/financial exclusions | PASS | probes/artifact above |
+| R5.1 Experiment A | FAIL/PENDING-PIPELINE | 60d missing; validation/holdout contamination; final artifact not regenerated |
+| R5.2 Experiment B | FAIL | holdout contamination; aggregation/minimum samples partly present but protocol invalid |
+| R5.3 Experiment C | FAIL | not net alpha of specified book; c_min_weeks unenforced |
+| R5.4 minimum samples/bootstrap | PARTIAL/FAIL | B uses aggregate ratio/bootstrap/trade minimum; IC minimum enforced; C minimum not enforced |
+| R5.5 selection/holdout | FAIL | repeated holdout use, NaN comparison, no one-shot final evaluation |
+| R6 report/machine payload | FAIL | markdown verdict placeholder hard-coded; diagnostics sections absent |
+| AC9 oracle halt | PASS | 0/7440 current artifact |
+| AC10 holdout protocol | FAIL | finding 1 |
+| AC11 regression gate | PARTIAL/FAIL | targeted 65/65; full suite did not complete, no pass claimed |
+| AC12 process/scope | PASS with noted retroactive bookkeeping | no implementation edits by C/D; implementation commits scoped; T4 remains todo |
+
+### Process-integrity audit
+
+Task sequence and locks are broadly coherent: T7/T8/T9, T11, T13, T15, T17 each have B claim/done events; T5/T10/T12/T14/T16/T18 have C claim/done events. T1-T3 were retroactively marked done-by-B when the chain was registered, so there are no original claim events for them. T4 remains `todo` and unclaimed. T6 was claimed by D at commit `e26f164`. No implementation edits were made by D. Spot audits showed T11 touched its registered implementation/test/config/report surface, while T15/T17 touched only `mcap.py` and `tests/unit/test_statarb_p41.py`. Challenger commits were blackboard-only. The pre-chain implementation commits before registration were explicitly treated as retroactive T1-T3 work. I found no hidden implementation edits by C or D during the fix loop.
+
+### Pipeline-artifact status at end of review
+
+The orchestrator final pipeline was still running. `p41_final_run.log` had progressed through rebuilt labels/features and printed `H5 lgbm: IC=0.0729 tNW=28.93 sharpe1x=-2.00`, but `experiments_report.json` and `statarb_p41_report_2026-12-02.md` remained stale at 19:57, and 60d artifacts were absent. Pipeline-dependent artifact rows are therefore **PENDING-PIPELINE**, but the FAIL verdict does not depend on pipeline completion: the holdout-protocol, diagnostics, experiment-C, 60d configuration, report-verdict, and full-regression evidence defects are implementation/spec nonconformities independent of the final run outcome.
+
+**Certification outcome: FAIL overall.** The remediation chain substantially improved PIT, mcap, oracle, and portfolio construction, but the project is not yet certifiably compliant with the full P4.1/CSER3 specification.
+
 
 ## P41-T18 — Challenger C adversarial delta review of T17/spec v11 — APPROVED (2026-12-02)
 
