@@ -128,4 +128,104 @@ def test_fixture_ttm_adjacency_rejection():
     f2 = _facts(rows)
     ev2 = ttm_events(f2, "net_income")
     assert not ev2.empty
-    assert ev2.iloc[-1]["value"] == pytest.approx(40.0)
+    finite = ev2[~ev2["staleness_invalidation"]]
+    assert finite.iloc[-1]["value"] == pytest.approx(40.0)
+    # AM3 appends an explicit invalidation state after the active window stales;
+    # the finite value itself remains inspectable in the event tape.
+    assert ev2["staleness_invalidation"].any()
+
+
+# AM3 — valid 2020 TTM plus an isolated later quarter must invalidate after
+# the staleness boundary rather than stale-fill forever.
+def test_fixture_ttm_staleness_invalidates_end_to_end():
+    rows = []
+    for start, end, v, filed in [
+        ("2020-01-01", "2020-03-31", 10.0, "2020-05-01"),
+        ("2020-04-01", "2020-06-30", 10.0, "2020-08-01"),
+        ("2020-07-01", "2020-09-30", 10.0, "2020-11-01"),
+        ("2020-10-01", "2020-12-31", 10.0, "2021-02-01"),
+        ("2021-04-01", "2021-06-30", 99.0, "2021-08-01"),  # isolated, no new TTM
+    ]:
+        rows.append(_flow("X", start, end, v, filed))
+    f = _facts(rows)
+    ev = ttm_events(f, "net_income")
+    finite = ev[~ev["staleness_invalidation"]].iloc[0]
+    assert finite["value"] == pytest.approx(40.0)
+    invalid = ev[ev["staleness_invalidation"]].iloc[0]
+    assert pd.isna(invalid["value"])
+    assert invalid["effective_date"] == pd.Timestamp("2020-12-31") + pd.Timedelta(days=211)
+
+    from stock_fundamental.statarb.pit import metrics_asof, regime_frame
+    from stock_fundamental.statarb.oracle import brute_force_ttm
+    reg = regime_frame(f)
+    valid_day = pd.Timestamp("2020-12-31") + pd.Timedelta(days=210)
+    stale_day = pd.Timestamp("2020-12-31") + pd.Timedelta(days=211)
+    got = metrics_asof(reg, pd.DatetimeIndex([valid_day, stale_day])).set_index("date")
+    assert got.loc[valid_day, "net_income_ttm"] == pytest.approx(40.0)
+    assert pd.isna(got.loc[stale_day, "net_income_ttm"])
+    assert brute_force_ttm(f, "X", "net_income", valid_day) == pytest.approx(40.0)
+    assert pd.isna(brute_force_ttm(f, "X", "net_income", stale_day))
+
+
+# AM6 — per-window provenance in the vintage-aware event tape.
+def test_fixture_ttm_window_provenance_direct_derived_mixed():
+    rows = [
+        _flow("X", "2020-01-01", "2020-03-31", 10.0, "2020-05-01"),   # direct Q1
+        _flow("X", "2020-01-01", "2020-06-30", 25.0, "2020-08-01"),   # H1 YTD
+        _flow("X", "2020-01-01", "2020-09-30", 40.0, "2020-11-01"),   # 9M YTD
+        _flow("X", "2020-01-01", "2020-12-31", 60.0, "2021-03-01"),   # FY
+    ]
+    f = _facts(rows)
+    ev = ttm_events(f, "net_income")
+    finite = ev[~ev["staleness_invalidation"]].iloc[0]
+    assert finite["value"] == pytest.approx(60.0)
+    assert finite["n_direct"] == 1
+    assert finite["n_derived"] == 3
+    assert tuple(finite["component_provenance"]) == ("direct", "derived", "derived", "derived")
+    assert bool(finite["mixed_vintage"]) is True
+    from stock_fundamental.statarb.pit import vintage_coverage
+    cov = vintage_coverage(ev)
+    assert cov["direct_component_share"] == pytest.approx(0.25)
+    assert cov["derived_component_share"] == pytest.approx(0.75)
+    assert cov["mixed_vintage_window_share"] == pytest.approx(1.0)
+
+
+# AM4 — oracle implementation independence and 1e-9 relative tolerance.
+def test_oracle_module_has_no_pit_imports():
+    import ast
+    from pathlib import Path
+    import stock_fundamental.statarb.oracle as oracle_mod
+    tree = ast.parse(Path(oracle_mod.__file__).read_text())
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            assert node.module != "pit"
+            assert not (node.module or "").endswith(".pit")
+        elif isinstance(node, ast.Import):
+            assert all(alias.name != "stock_fundamental.statarb.pit" for alias in node.names)
+
+
+def test_oracle_tolerance_is_relative_1e9():
+    from stock_fundamental.statarb.oracle import _eq
+    base = 1.0e8
+    assert _eq(base, base * (1.0 + 5e-10))
+    assert not _eq(base, base * (1.0 + 2e-9))
+
+
+def test_oracle_check_agrees_on_staleness_boundary_states():
+    rows = []
+    for start, end, v, filed in [
+        ("2020-01-01", "2020-03-31", 10.0, "2020-05-01"),
+        ("2020-04-01", "2020-06-30", 10.0, "2020-08-01"),
+        ("2020-07-01", "2020-09-30", 10.0, "2020-11-01"),
+        ("2020-10-01", "2020-12-31", 10.0, "2021-02-01"),
+        ("2021-04-01", "2021-06-30", 99.0, "2021-08-01"),
+    ]:
+        rows.append(_flow("X", start, end, v, filed))
+    f = _facts(rows)
+    from stock_fundamental.statarb.pit import regime_frame
+    from stock_fundamental.statarb.oracle import oracle_check
+    reg = regime_frame(f)
+    dates = pd.DatetimeIndex([pd.Timestamp("2020-12-31") + pd.Timedelta(days=210),
+                              pd.Timestamp("2020-12-31") + pd.Timedelta(days=211)])
+    out = oracle_check(f, reg, dates, n_random=1, n_targeted=0, seed=0)
+    assert out["n_mismatches"] == 0, out["mismatches"]

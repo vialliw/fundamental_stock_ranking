@@ -163,105 +163,188 @@ def discrete_quarters(facts: pd.DataFrame, metric: str) -> pd.DataFrame:
             .last().drop(columns=["src"]))
 
 
-def _quarters_from_winners(winners: dict) -> dict:
-    """discrete quarter-end -> value, from a per-period winner map
-    {(start, end, bucket): value}. Direct preferred; YTD differencing fills
-    gaps. Pure-python — input is one ticker-metric at one scan date."""
-    qs = {ed: v for (sd, ed, b), v in winners.items() if b == "q"}
+def _entry_value(x):
+    return x["value"] if isinstance(x, dict) else x
+
+
+def _entry_filed(x):
+    return x.get("filed") if isinstance(x, dict) else None
+
+
+def _quarter_details_from_winners(winners: dict) -> dict:
+    """Quarter-end -> value plus provenance, from the vintage-aware winner map.
+
+    winners maps (start, end, bucket) to either a bare value (legacy callers)
+    or {"value", "filed"}.  Derived quarters record the filing vintages of the
+    exact winning component facts used in the subtraction; mixed_vintage means
+    those component vintages differ.
+    """
+    direct = {ed: {"value": _entry_value(v), "filed": _entry_filed(v)}
+              for (sd, ed, b), v in winners.items() if b == "q"}
     y6 = {(sd, ed): v for (sd, ed, b), v in winners.items() if b == "ytd6"}
     y9 = {(sd, ed): v for (sd, ed, b), v in winners.items() if b == "ytd9"}
     fy = {(sd, ed): v for (sd, ed, b), v in winners.items() if b == "fy"}
-    out = dict(qs)
+
+    out = {}
+    for ed, rec in direct.items():
+        out[ed] = {"value": rec["value"], "provenance": "direct",
+                   "mixed_vintage": False, "component_filing_vintages": (rec["filed"],)}
+
+    def add_derived(end, upper, lower):
+        if end in out:
+            return
+        fu, fl = _entry_filed(upper), _entry_filed(lower)
+        out[end] = {"value": _entry_value(upper) - _entry_value(lower),
+                    "provenance": "derived",
+                    "mixed_vintage": bool(fu is not None and fl is not None and fu != fl),
+                    "component_filing_vintages": (fu, fl)}
+
     for (sd, ed), v9 in y9.items():
         v6 = next((v for (s2, e2), v in y6.items() if s2 == sd), None)
-        if v6 is not None and ed not in out:
-            out[ed] = v9 - v6
+        if v6 is not None:
+            add_derived(ed, v9, v6)
     for (sd, ed), vf in fy.items():
         v9 = next((v for (s2, e2), v in y9.items() if s2 == sd), None)
-        if v9 is not None and ed not in out:
-            out[ed] = vf - v9
+        if v9 is not None:
+            add_derived(ed, vf, v9)
     for (sd, ed), v6 in y6.items():
-        cand = sorted(e for (s2, e, b), v in winners.items() if b == "q" and s2 == sd)
+        cand = sorted(e for (s2, e, b) in winners if b == "q" and s2 == sd)
         if cand:
             q1e = cand[0]
-            if 60 <= (ed - q1e) / _DAY <= 120 and ed not in out:
-                out[ed] = v6 - winners[(sd, q1e, "q")]
+            if 60 <= (ed - q1e) / _DAY <= 120:
+                add_derived(ed, v6, winners[(sd, q1e, "q")])
     return out
 
 
-def ttm_events(facts: pd.DataFrame, metric: str) -> pd.DataFrame:
-    """(ticker, effective_date, value) — TTM = sum of last 4 adjacent discrete
-    quarters, VINTAGE-AWARE (P4.1 R4.1 oracle-halt fix).
+def _quarters_from_winners(winners: dict) -> dict:
+    """Legacy value-only view of `_quarter_details_from_winners`."""
+    return {e: r["value"] for e, r in _quarter_details_from_winners(winners).items()}
 
-    The pre-fix implementation collapsed each fiscal period to its final
-    restated value before computing TTM — the original values ceased to exist
-    in the regime, so at dates between original filing and restatement the
-    engine produced either NaN or the future (restated) value: both a coverage
-    hole and a lookahead inversion. Correct contract: at date D the winning
-    value per period = latest-filed among facts filed <= D, so superseded
-    values must remain live until their restatement date.
 
-    Construction: scan each ticker's filing dates in order with an
-    incrementally-updated per-period winner map (latest-filed-wins is just
-    overwrite in filed order); at each scan date recompute discrete quarters
-    and the latest adjacent-4 TTM window; emit an event when the value
-    changes. Correct-by-construction: the last event <= D is exactly the TTM
-    computable from facts filed <= D (the oracle's independent derivation).
+def _append_staleness_invalidations(rows: list[dict], staleness_days: int) -> list[dict]:
+    """Insert explicit NaN events at each active TTM window's staleness boundary.
+
+    A boundary is suppressed only when an event carrying a newer window end is
+    knowable no later than that boundary.  Restatements of the same window do
+    not extend staleness — the window end is the object whose age matters.
     """
+    by_ticker: dict[str, list[dict]] = {}
+    for r in rows:
+        by_ticker.setdefault(str(r["ticker"]), []).append(r)
+    out = []
+    for ticker, evs in by_ticker.items():
+        evs = sorted(evs, key=lambda r: (pd.Timestamp(r["effective_date"]), str(r.get("window_end"))))
+        active_end = None
+        for r in evs:
+            D = pd.Timestamp(r["effective_date"])
+            if active_end is not None:
+                boundary = pd.Timestamp(active_end) + pd.Timedelta(days=staleness_days + 1)
+                if boundary < D:
+                    out.append({"ticker": ticker, "effective_date": boundary,
+                                "value": np.nan, "window_end": active_end,
+                                "staleness_invalidation": True,
+                                "n_direct": 0, "n_derived": 0,
+                                "component_provenance": (), "mixed_vintage": False})
+                    active_end = None
+            out.append(r)
+            if np.isfinite(r.get("value", np.nan)):
+                active_end = pd.Timestamp(r["window_end"])
+        if active_end is not None:
+            boundary = pd.Timestamp(active_end) + pd.Timedelta(days=staleness_days + 1)
+            out.append({"ticker": ticker, "effective_date": boundary,
+                        "value": np.nan, "window_end": active_end,
+                        "staleness_invalidation": True,
+                        "n_direct": 0, "n_derived": 0,
+                        "component_provenance": (), "mixed_vintage": False})
+    return sorted(out, key=lambda r: (str(r["ticker"]), pd.Timestamp(r["effective_date"])))
+
+
+def ttm_events(facts: pd.DataFrame, metric: str,
+               staleness_days: int = 210) -> pd.DataFrame:
+    """(ticker, effective_date, value, provenance...) — vintage-aware TTM events.
+
+    At each filing instant the winning value per fiscal period is the latest
+    filed fact, so superseded values remain live until their restatement date.
+    TTM is the sum of the most recent adjacent four-quarter window.  AM3: the
+    value becomes NULL once that window end is more than `staleness_days` before
+    the valuation date; explicit NaN events are emitted at the boundary so NULL
+    is a state rather than missing data that ffill can skip over.  AM6: every
+    finite event carries per-window direct/derived counts, component filing
+    provenance, and a mixed-vintage flag.
+    """
+    cols = ["ticker", "effective_date", "value", "window_end",
+            "n_direct", "n_derived", "component_provenance", "mixed_vintage",
+            "staleness_invalidation"]
     f = facts[(facts["metric"] == metric) & facts["start_date"].notna()
               & facts["end_date"].notna()].copy()
     if f.empty:
-        return pd.DataFrame(columns=["ticker", "effective_date", "value"])
+        return pd.DataFrame(columns=cols)
     f["bucket"] = f["dur"].map(_bucket)
     f = f[f["bucket"].notna()]
-    # exact-duplicate rows are common in the store (same fact ingested via
-    # multiple filings contexts) — drop before scanning
     f = f.drop_duplicates(["ticker", "start_date", "end_date", "filed", "value"])
     rows = []
     for ticker, g in f.groupby("ticker"):
         g = g.sort_values("filed")
-        # single pass over numpy columns — pandas per-scan slicing dominates
-        # the cost otherwise (~10ms/scan -> ~0.1ms/scan)
         sd_a = g["start_date"].values
         ed_a = g["end_date"].values
         fl_a = g["filed"].values
         va_a = g["value"].values
         bk_a = g["bucket"].values
         winners: dict = {}
-        prev_ttm = object()
+        prev_state = object()
         i = 0
         n = len(g)
         while i < n:
             D = fl_a[i]
             while i < n and fl_a[i] == D:
-                winners[(sd_a[i], ed_a[i], bk_a[i])] = va_a[i]
+                winners[(sd_a[i], ed_a[i], bk_a[i])] = {
+                    "value": va_a[i], "filed": pd.Timestamp(fl_a[i])}
                 i += 1
-            qs = _quarters_from_winners(winners)
+            qs = _quarter_details_from_winners(winners)
             if len(qs) < 4:
                 continue
             ends = sorted(qs)
-            ttm = np.nan
+            best_window = None
             for k in range(len(ends) - 1, 2, -1):
                 window = ends[k - 3:k + 1]
                 gaps = [(window[j + 1] - window[j]) / _DAY for j in range(3)]
                 if all(60 <= gp <= 130 for gp in gaps):
-                    ttm = sum(qs[e] for e in window)
+                    best_window = window
                     break
-            if np.isfinite(ttm) and ttm != prev_ttm:
-                rows.append({"ticker": ticker, "effective_date": D, "value": ttm})
-                prev_ttm = ttm
+            if best_window is None:
+                continue
+            comps = [qs[e] for e in best_window]
+            ttm = sum(c["value"] for c in comps)
+            provenance = tuple(c["provenance"] for c in comps)
+            n_direct = sum(p == "direct" for p in provenance)
+            mixed = any(bool(c["mixed_vintage"]) for c in comps)
+            state = (ttm, best_window[-1], provenance, mixed)
+            if np.isfinite(ttm) and state != prev_state:
+                rows.append({"ticker": ticker, "effective_date": pd.Timestamp(D),
+                             "value": ttm, "window_end": pd.Timestamp(best_window[-1]),
+                             "n_direct": int(n_direct),
+                             "n_derived": int(4 - n_direct),
+                             "component_provenance": provenance,
+                             "mixed_vintage": bool(mixed),
+                             "staleness_invalidation": False})
+                prev_state = state
+    rows = _append_staleness_invalidations(rows, int(staleness_days))
     if not rows:
-        return pd.DataFrame(columns=["ticker", "effective_date", "value"])
+        return pd.DataFrame(columns=cols)
     ev = pd.DataFrame(rows)
-    return ev.drop_duplicates(["ticker", "effective_date"], keep="last")
+    return ev.drop_duplicates(["ticker", "effective_date", "value"], keep="last")
 
 
 def instant_events(facts: pd.DataFrame, metric: str) -> pd.DataFrame:
     """(ticker, effective_date, value) — balance-sheet state = value at the
     latest end/instant date among facts filed <= effective_date."""
     f = facts[facts["metric"] == metric].copy()
-    f["asof_date"] = f["instant_date"].fillna(f["end_date"])
+    if f.empty:
+        return pd.DataFrame(columns=["ticker", "effective_date", "value"])
+    f["asof_date"] = pd.to_datetime(f["instant_date"].fillna(f["end_date"]))
     f = f.dropna(subset=["asof_date"]).sort_values(["ticker", "filed"])
+    if f.empty:
+        return pd.DataFrame(columns=["ticker", "effective_date", "value"])
     # keep rows whose asof_date advances the running max per ticker (filed order)
     prev_max = f.groupby("ticker")["asof_date"].transform(lambda s: s.cummax().shift())
     f = f[prev_max.isna() | (f["asof_date"] >= prev_max)]
@@ -269,36 +352,83 @@ def instant_events(facts: pd.DataFrame, metric: str) -> pd.DataFrame:
     return ev.drop_duplicates(["ticker", "effective_date"], keep="last")
 
 
-def regime_frame(facts: pd.DataFrame) -> pd.DataFrame:
+
+
+def vintage_coverage(ttm_event_frames: dict[str, pd.DataFrame] | pd.DataFrame) -> dict:
+    """AM6 coverage summary for vintage-aware TTM event tapes.
+
+    Accepts either one event frame or {metric: event frame}.  Returns component
+    coverage shares (direct vs YTD-derived quarter) plus the share of finite
+    TTM windows containing any mixed-vintage derived component.  This helper is
+    the data source for diagnostics/report coverage tables; invalidation rows
+    are excluded from coverage denominators.
+    """
+    if isinstance(ttm_event_frames, pd.DataFrame):
+        frames = [ttm_event_frames]
+    else:
+        frames = list(ttm_event_frames.values())
+    finite = []
+    for ev in frames:
+        if ev is not None and not ev.empty and "staleness_invalidation" in ev.columns:
+            finite.append(ev[~ev["staleness_invalidation"].fillna(False)])
+    if not finite:
+        return {"n_windows": 0, "direct_component_share": np.nan,
+                "derived_component_share": np.nan, "mixed_vintage_window_share": np.nan}
+    all_ev = pd.concat(finite, ignore_index=True, sort=False)
+    total_components = float((all_ev["n_direct"] + all_ev["n_derived"]).sum())
+    if total_components <= 0:
+        return {"n_windows": 0, "direct_component_share": np.nan,
+                "derived_component_share": np.nan, "mixed_vintage_window_share": np.nan}
+    return {
+        "n_windows": int(len(all_ev)),
+        "direct_component_share": float(all_ev["n_direct"].sum() / total_components),
+        "derived_component_share": float(all_ev["n_derived"].sum() / total_components),
+        "mixed_vintage_window_share": float(all_ev["mixed_vintage"].fillna(False).mean()),
+    }
+
+
+def regime_frame(facts: pd.DataFrame, staleness_days: int = 210) -> pd.DataFrame:
     """Wide (ticker, effective_date) -> metric values regime timeline.
 
-    Each row = the metric state that becomes knowable at effective_date.
+    Each row is the metric state knowable at effective_date.  States are
+    reconstructed by per-metric asof joins rather than a wide pivot + ffill:
+    explicit NaN invalidation events (AM3) are real states, whereas ffill would
+    silently skip over them and carry the stale value forward.
     """
     flows = ["net_income", "gross_profit", "ocf", "capex", "revenue"]
     instants = ["equity", "total_assets", "total_debt", "diluted_shares",
                 "shares_outstanding"]
     events = []
     for m in flows:
-        ev = ttm_events(facts, m)
+        ev = ttm_events(facts, m, staleness_days=staleness_days)
         ev["metric"] = f"{m}_ttm"
         events.append(ev)
     for m in instants:
         ev = instant_events(facts, m)
         ev["metric"] = m
         events.append(ev)
-    all_ev = pd.concat(events, ignore_index=True)
-    wide = all_ev.pivot_table(index=["ticker", "effective_date"],
-                              columns="metric", values="value",
-                              aggfunc="last").reset_index()
-    wide = wide.sort_values(["ticker", "effective_date"])
-    # forward-fill metric columns within each ticker: the pivot row at a given
-    # effective_date only carries the metric(s) whose event falls exactly on
-    # that date — without ffill the state of every slower-moving metric reads
-    # as NaN whenever any other metric updates more recently (oracle-caught
-    # defect: e.g. LH total_debt NaN after 2020 despite a valid last event)
-    metric_cols = [c for c in wide.columns if c not in ("ticker", "effective_date")]
-    wide[metric_cols] = wide.groupby("ticker")[metric_cols].ffill()
-    return wide
+    all_ev = pd.concat(events, ignore_index=True, sort=False)
+    all_ev["effective_date"] = pd.to_datetime(all_ev["effective_date"])
+
+    frames = []
+    for ticker, g in all_ev.groupby("ticker"):
+        grid = pd.DataFrame({"effective_date": sorted(g["effective_date"].unique())})
+        out = grid.copy()
+        for metric, gm in g.groupby("metric"):
+            gm = gm.sort_values("effective_date")
+            gm = gm.drop_duplicates("effective_date", keep="last")
+            left = grid.sort_values("effective_date")
+            merged = pd.merge_asof(left, gm[["effective_date", "value"]],
+                                   on="effective_date")
+            out[metric] = merged["value"].to_numpy()
+        out["ticker"] = ticker
+        frames.append(out)
+    if not frames:
+        return pd.DataFrame(columns=["ticker", "effective_date"])
+    wide = pd.concat(frames, ignore_index=True, sort=False)
+    cols = ["ticker", "effective_date"] + [c for c in wide.columns
+                                           if c not in ("ticker", "effective_date")]
+    return wide[cols].sort_values(["ticker", "effective_date"]).reset_index(drop=True)
 
 
 def metrics_asof(regime: pd.DataFrame, dates: pd.DatetimeIndex) -> pd.DataFrame:
