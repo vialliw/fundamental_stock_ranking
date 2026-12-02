@@ -59,15 +59,17 @@ def brute_force_ttm(facts: pd.DataFrame, ticker: str, metric: str,
     # discrete quarters: direct, else YTD differencing
     quarters = dict(qs)
     for (sd, ed), b in list(ytd9.items()):
-        a = ytd6.get((sd, None)) or next((v for (s2, e2), v in ytd6.items() if s2 == sd), None)
-        if a is not None and (sd, ed) not in quarters:
+        a = next((v for (s2, e2), v in ytd6.items() if s2 == sd), None)
+        if a is not None and ed not in quarters:
             quarters[ed] = {"value": b["value"] - a["value"],
-                            "known": max(b["known"], a["known"]), "start": sd}
+                            "known": max(b["known"], a["known"]), "start": sd,
+                            "derived": True}
     for (sd, ed), b in list(fy.items()):
         a = next((v for (s2, e2), v in ytd9.items() if s2 == sd), None)
-        if a is not None:
+        if a is not None and ed not in quarters:
             quarters[ed] = {"value": b["value"] - a["value"],
-                            "known": max(b["known"], a["known"]), "start": sd}
+                            "known": max(b["known"], a["known"]), "start": sd,
+                            "derived": True}
     for (sd, ed), b in list(ytd6.items()):
         q1c = [r for e, r in qs.items() if r["start"] == sd]
         if q1c:
@@ -80,7 +82,7 @@ def brute_force_ttm(facts: pd.DataFrame, ticker: str, metric: str,
                 a = qs[q1e]
                 quarters.setdefault(ed, {"value": b["value"] - a["value"],
                                          "known": max(b["known"], a["known"]),
-                                         "start": sd})
+                                         "start": sd, "derived": True})
 
     # drop quarters not knowable at D
     quarters = {e: r for e, r in quarters.items() if r["known"] <= D}

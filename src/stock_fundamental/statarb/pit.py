@@ -162,25 +162,84 @@ def discrete_quarters(facts: pd.DataFrame, metric: str) -> pd.DataFrame:
             .last().drop(columns=["src"]))
 
 
+def _quarters_from_winners(winners: dict) -> dict:
+    """discrete quarter-end -> value, from a per-period winner map
+    {(start, end, bucket): value}. Direct preferred; YTD differencing fills
+    gaps. Pure-python — input is one ticker-metric at one scan date."""
+    qs = {ed: v for (sd, ed, b), v in winners.items() if b == "q"}
+    y6 = {(sd, ed): v for (sd, ed, b), v in winners.items() if b == "ytd6"}
+    y9 = {(sd, ed): v for (sd, ed, b), v in winners.items() if b == "ytd9"}
+    fy = {(sd, ed): v for (sd, ed, b), v in winners.items() if b == "fy"}
+    out = dict(qs)
+    for (sd, ed), v9 in y9.items():
+        v6 = next((v for (s2, e2), v in y6.items() if s2 == sd), None)
+        if v6 is not None and ed not in out:
+            out[ed] = v9 - v6
+    for (sd, ed), vf in fy.items():
+        v9 = next((v for (s2, e2), v in y9.items() if s2 == sd), None)
+        if v9 is not None and ed not in out:
+            out[ed] = vf - v9
+    for (sd, ed), v6 in y6.items():
+        cand = sorted(e for (s2, e, b), v in winners.items() if b == "q" and s2 == sd)
+        if cand:
+            q1e = cand[0]
+            if 60 <= (ed - q1e).days <= 120 and ed not in out:
+                out[ed] = v6 - winners[(sd, q1e, "q")]
+    return out
+
+
 def ttm_events(facts: pd.DataFrame, metric: str) -> pd.DataFrame:
-    """(ticker, effective_date, value) — TTM = sum of last 4 discrete quarters,
-    each known by its own filing date (known_at = max of the 4)."""
-    dq = discrete_quarters(facts, metric)
-    if dq.empty:
+    """(ticker, effective_date, value) — TTM = sum of last 4 adjacent discrete
+    quarters, VINTAGE-AWARE (P4.1 R4.1 oracle-halt fix).
+
+    The pre-fix implementation collapsed each fiscal period to its final
+    restated value before computing TTM — the original values ceased to exist
+    in the regime, so at dates between original filing and restatement the
+    engine produced either NaN or the future (restated) value: both a coverage
+    hole and a lookahead inversion. Correct contract: at date D the winning
+    value per period = latest-filed among facts filed <= D, so superseded
+    values must remain live until their restatement date.
+
+    Construction: scan each ticker's filing dates in order with an
+    incrementally-updated per-period winner map (latest-filed-wins is just
+    overwrite in filed order); at each scan date recompute discrete quarters
+    and the latest adjacent-4 TTM window; emit an event when the value
+    changes. Correct-by-construction: the last event <= D is exactly the TTM
+    computable from facts filed <= D (the oracle's independent derivation).
+    """
+    f = facts[(facts["metric"] == metric) & facts["start_date"].notna()
+              & facts["end_date"].notna()].copy()
+    if f.empty:
         return pd.DataFrame(columns=["ticker", "effective_date", "value"])
+    f["bucket"] = f["dur"].map(_bucket)
+    f = f[f["bucket"].notna()]
+    # exact-duplicate rows are common in the store (same fact ingested via
+    # multiple filings contexts) — drop before scanning
+    f = f.drop_duplicates(["ticker", "start_date", "end_date", "filed", "value"])
     rows = []
-    for ticker, g in dq.groupby("ticker"):
-        g = g.sort_values("quarter_end")
-        qe = g["quarter_end"].values.astype("datetime64[D]")
-        vals = g["value"].values
-        kd = g["known_date"].values
-        for i in range(3, len(g)):
-            gaps = (qe[i - 3:i + 1][1:] - qe[i - 3:i + 1][:-1]).astype(int)
-            if not np.all((gaps >= 60) & (gaps <= 130)):
+    for ticker, g in f.groupby("ticker"):
+        g = g.sort_values("filed")
+        winners: dict = {}
+        prev_ttm = object()
+        for D, day in g.groupby("filed"):
+            for r in day.itertuples():
+                winners[(r.start_date, r.end_date, r.bucket)] = r.value
+            qs = _quarters_from_winners(winners)
+            if len(qs) < 4:
                 continue
-            rows.append({"ticker": ticker,
-                         "effective_date": kd[i - 3:i + 1].max(),
-                         "value": np.sum(vals[i - 3:i + 1])})
+            ends = sorted(qs)
+            ttm = np.nan
+            for i in range(len(ends) - 1, 2, -1):
+                window = ends[i - 3:i + 1]
+                gaps = [(window[j + 1] - window[j]).days for j in range(3)]
+                if all(60 <= gp <= 130 for gp in gaps):
+                    ttm = sum(qs[e] for e in window)
+                    break
+            if np.isfinite(ttm) and ttm != prev_ttm:
+                rows.append({"ticker": ticker, "effective_date": D, "value": ttm})
+                prev_ttm = ttm
+    if not rows:
+        return pd.DataFrame(columns=["ticker", "effective_date", "value"])
     ev = pd.DataFrame(rows)
     return ev.drop_duplicates(["ticker", "effective_date"], keep="last")
 

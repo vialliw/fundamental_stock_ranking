@@ -140,7 +140,9 @@ def run_diagnostics(cfg: dict, panel: pd.DataFrame, results: dict) -> dict:
     res = results.get((5, "lgbm"))
     if res is None:
         res = run_backtest(cfg, 5, model="lgbm")
-    pred = res["pred"]
+    # scores only — the backtest pred frame carries label columns that would
+    # collide (suffix _x/_y) in every downstream merge with labels
+    pred = res["pred"][["date", "ticker", "pred"]].copy()
 
     # R2.1 IC decay — reuse existing 5d/20d labels; other horizons n/a unless built
     labs = {}
