@@ -51,18 +51,26 @@ def overnight_intraday_ic(pred: pd.DataFrame, panel: pd.DataFrame,
         xi = ei + horizon - 1
         if xi >= len(dates) or ei == 0:
             continue
-        entry_open = open_.iloc[ei]
-        prev_close = close.iloc[ei - 1]
-        exit_close = close.iloc[xi]
         valid = [t for t in g["ticker"] if t in close.columns]
         if len(valid) < 20:
             continue
         v = pd.Index(valid)
+        # cumulative decomposition over the holding window: each trading day
+        # contributes an overnight leg (open/prev_close) and an intraday leg
+        # (close/open); compounding each leg separately across the window
+        on_cum = pd.Series(1.0, index=close.columns)
+        in_cum = pd.Series(1.0, index=close.columns)
+        for day in range(ei, xi + 1):
+            o = open_.iloc[day]
+            pc = close.iloc[day - 1] if day > 0 else open_.iloc[day]
+            c = close.iloc[day]
+            on_cum = on_cum * (o / pc).fillna(1.0)
+            in_cum = in_cum * (c / o).fillna(1.0)
         rows2.append(pd.DataFrame({
             "date": d, "ticker": valid,
             "pred": g.set_index("ticker").loc[valid, "pred"].values,
-            "overnight": ((entry_open[v] / prev_close[v]) - 1.0).values,
-            "intraday": ((exit_close[v] / entry_open[v]) - 1.0).values,
+            "overnight": (on_cum[v] - 1.0).values,
+            "intraday": (in_cum[v] - 1.0).values,
         }))
     if not rows2:
         return {}

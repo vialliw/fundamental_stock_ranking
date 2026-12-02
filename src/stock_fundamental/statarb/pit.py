@@ -278,7 +278,15 @@ def regime_frame(facts: pd.DataFrame) -> pd.DataFrame:
     wide = all_ev.pivot_table(index=["ticker", "effective_date"],
                               columns="metric", values="value",
                               aggfunc="last").reset_index()
-    return wide.sort_values(["ticker", "effective_date"])
+    wide = wide.sort_values(["ticker", "effective_date"])
+    # forward-fill metric columns within each ticker: the pivot row at a given
+    # effective_date only carries the metric(s) whose event falls exactly on
+    # that date — without ffill the state of every slower-moving metric reads
+    # as NaN whenever any other metric updates more recently (oracle-caught
+    # defect: e.g. LH total_debt NaN after 2020 despite a valid last event)
+    metric_cols = [c for c in wide.columns if c not in ("ticker", "effective_date")]
+    wide[metric_cols] = wide.groupby("ticker")[metric_cols].ffill()
+    return wide
 
 
 def metrics_asof(regime: pd.DataFrame, dates: pd.DatetimeIndex) -> pd.DataFrame:
