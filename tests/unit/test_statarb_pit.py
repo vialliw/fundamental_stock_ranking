@@ -97,7 +97,7 @@ class TestTtmEvents:
             e = s + pd.Timedelta(days=90)
             filed = e + pd.Timedelta(days=40)
             rows.append(_fact("X", s, e, float(i + 1), filed))
-        ev = ttm_events(pd.DataFrame(rows), "net_income")
+        ev = ttm_events(pd.DataFrame(rows), "net_income", 210)
         # first TTM after 4 quarters: 1+2+3+4=10
         assert ev.iloc[0]["value"] == 10.0
         # effective = filed of the 4th quarter
@@ -109,7 +109,7 @@ class TestTtmEvents:
             s = pd.Timestamp("2019-01-01") + pd.Timedelta(days=91 * i)
             e = s + pd.Timedelta(days=90)
             rows.append(_fact("X", s, e, 1.0, e + pd.Timedelta(days=40)))
-        ev = ttm_events(pd.DataFrame(rows), "net_income")
+        ev = ttm_events(pd.DataFrame(rows), "net_income", 210)
         # no window of 4 consecutive quarters exists
         assert ev.empty
 

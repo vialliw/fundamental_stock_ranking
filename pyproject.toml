@@ -30,6 +30,7 @@ dependencies = [
     "exchange_calendars==4.11",
     "lightgbm>=4.5.0",
     "scikit-learn>=1.5,<1.8",
+    "cvxpy>=1.6.0,<1.7",
 ]
 
 [project.optional-dependencies]

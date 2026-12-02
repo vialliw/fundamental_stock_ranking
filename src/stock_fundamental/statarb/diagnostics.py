@@ -12,6 +12,18 @@ import pandas as pd
 from .verify import weekly_ic, nw_tstat
 
 
+FLOW_METRICS = ["net_income", "gross_profit", "ocf", "capex", "revenue"]
+
+
+def ttm_vintage_coverage(facts: pd.DataFrame, staleness_days: int,
+                         flow_metrics: list[str] | None = None) -> dict:
+    """AM6/AM10 diagnostics coverage for direct/derived/mixed-vintage TTM windows."""
+    from .pit import ttm_events, vintage_coverage
+    metrics = flow_metrics or FLOW_METRICS
+    frames = {m: ttm_events(facts, m, staleness_days=staleness_days) for m in metrics}
+    return vintage_coverage(frames)
+
+
 def ic_decay(pred: pd.DataFrame, labels_by_h: dict[int, pd.DataFrame],
              horizons: list[int]) -> pd.DataFrame:
     """R2.1 — IC of one model's scores against labels at each horizon.

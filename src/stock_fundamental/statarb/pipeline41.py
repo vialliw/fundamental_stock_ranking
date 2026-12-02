@@ -130,9 +130,10 @@ def run_portfolio_comparison(cfg: dict, panel: pd.DataFrame) -> dict:
 def run_diagnostics(cfg: dict, panel: pd.DataFrame, results: dict) -> dict:
     """R2 diagnostics battery."""
     from .backtest import run_backtest, _load_matrix
-    from .diagnostics import (build_inuniverse_factors, factor_regression,
+    from .diagnostics import (FLOW_METRICS, build_inuniverse_factors, factor_regression,
                               ic_decay, liquidity_terciles,
-                              overnight_intraday_ic, within_sector_deciles)
+                              overnight_intraday_ic, ttm_vintage_coverage,
+                              within_sector_deciles)
     from .residuals import load_sic_classification
 
     out = {}
@@ -196,6 +197,19 @@ def run_diagnostics(cfg: dict, panel: pd.DataFrame, results: dict) -> dict:
         lt = liquidity_terciles(p3, dv, cfg.get("cost_model", {}))
         out["liquidity_terciles"] = lt.to_dict("records")
         print(f"  liquidity terciles: {out['liquidity_terciles']}")
+
+    # AM6/AM10 — direct/derived/mixed-vintage TTM component coverage is part
+    # of the diagnostics battery and is consumed by report41's JSON artifact.
+    from .pit import load_facts
+    ph = cfg.get("pit_hardening", {})
+    uni_tickers = sorted(pd.read_parquet(_out(cfg, cfg["paths"]["universe"]))["ticker"].unique())
+    flow_fact_map = {m: cfg["features"]["fact_map"][m] for m in FLOW_METRICS
+                     if m in cfg["features"]["fact_map"]}
+    facts = load_facts(flow_fact_map, uni_tickers,
+                       knowledge_lag_days=ph.get("knowledge_lag_days", 0))
+    out["vintage_coverage"] = ttm_vintage_coverage(
+        facts, staleness_days=ph["ttm_staleness_days"])
+    print(f"  vintage coverage: {out['vintage_coverage']}")
     return out
 
 
@@ -217,7 +231,8 @@ def run_oracle(cfg: dict) -> dict:
     dates = dates[::max(1, len(dates) // 40)]
     out = oracle_check(facts, regime, dates,
                        oc.get("oracle_n_random", 100),
-                       oc.get("oracle_n_targeted", 100))
+                       oc.get("oracle_n_targeted", 100),
+                       staleness_days=oc["ttm_staleness_days"])
     print(f"  oracle: {out['n_checks']} checks, {out['n_mismatches']} mismatches "
           f"(halt={out['halt']})")
     (_out(cfg, "oracle_report.json")).write_text(json.dumps(out, indent=2, default=str))

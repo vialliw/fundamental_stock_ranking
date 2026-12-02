@@ -14,7 +14,6 @@ import pandas as pd
 FLOWS = ["net_income", "gross_profit", "ocf", "capex", "revenue"]
 INSTANTS = ["equity", "total_assets", "total_debt", "diluted_shares",
             "shares_outstanding"]
-TTM_STALENESS_DAYS = 210
 
 
 def _duration_class(days: float) -> str | None:
@@ -98,13 +97,14 @@ def _derive_quarter_values(winners: dict) -> dict:
 
 
 def brute_force_ttm(facts: pd.DataFrame, ticker: str, metric: str,
-                    D: pd.Timestamp) -> float:
+                    D: pd.Timestamp, staleness_days: int) -> float:
     """Reference TTM implementation independently re-derived from raw facts.
 
     Contract: latest-filed visible fact wins per fiscal period; direct quarters
     are preferred, missing quarters are derived by YTD differencing; the most
-    recent four quarter-ends must be adjacent; and AM3 invalidates the value
-    when that window end is more than 210 days before D.
+    recent four quarter-ends must be adjacent; and AM3/AM8 invalidates the value
+    when that window end is more than `staleness_days` before D.  The horizon is
+    an explicit parameter supplied from configuration by production callers.
     """
     D = pd.Timestamp(D)
     scope = facts[(facts["ticker"] == ticker) & (facts["metric"] == metric)
@@ -127,7 +127,7 @@ def brute_force_ttm(facts: pd.DataFrame, ticker: str, metric: str,
                 break
         if adjacent:
             window_end = pd.Timestamp(window[-1])
-            if (D - window_end).days > TTM_STALENESS_DAYS:
+            if (D - window_end).days > int(staleness_days):
                 return np.nan
             return float(sum(quarters[e] for e in window))
     return np.nan
@@ -172,8 +172,12 @@ def _regime_lookup(group: pd.DataFrame, column: str, D: pd.Timestamp):
 
 def oracle_check(facts: pd.DataFrame, regime: pd.DataFrame,
                  dates: pd.DatetimeIndex, n_random: int, n_targeted: int,
-                 seed: int = 0) -> dict:
-    """Run the real-data oracle. Any mismatch halts the milestone."""
+                 staleness_days: int, seed: int = 0) -> dict:
+    """Run the real-data oracle. Any mismatch halts the milestone.
+
+    `staleness_days` is explicit configuration input; the oracle has no hidden
+    production default that can diverge from the engine.
+    """
     rng = np.random.default_rng(seed)
     regime = regime.copy()
     regime["effective_date"] = pd.to_datetime(regime["effective_date"])
@@ -203,7 +207,7 @@ def oracle_check(facts: pd.DataFrame, regime: pd.DataFrame,
         group = regime_groups.get(t)
         for m in FLOWS:
             col = f"{m}_ttm"
-            ref = brute_force_ttm(ft, t, m, D)
+            ref = brute_force_ttm(ft, t, m, D, staleness_days)
             got = _regime_lookup(group, col, D)
             n_checks += 1
             if not _eq(ref, got):

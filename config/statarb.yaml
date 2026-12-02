@@ -92,14 +92,13 @@ statarb:
 
   # P4.1 R1.2/R1.3 — market-cap construction
   mcap:
-    split_jump_threshold: 1.4      # adj/raw ratio jump beyond this = split candidate
+    split_jump_threshold: 1.4      # share-count jump beyond this enters AM7 classification
     shares_preference: ["shares_outstanding", "diluted_shares"]
     fallback_mad_reject: 0.10      # overlap-sample MAD above this rejects fallback
     fallback_bias_reject: 0.05     # |median ratio - 1| above this rejects fallback
     concordance_window_days: 120   # split validation: share-count jump within +-120d
     concordance_tol: 0.10          # ratio tolerance +-10%
-    round_ratio_error_halt_frac: 0.05  # AM1 systematic round-ratio adjustment-error halt
-    data_error_ticker_halt_frac: 0.05  # AM1 data-error share of active tickers halt
+    data_error_ticker_halt_frac: 0.05  # AM7 data-error share of active tickers halt (round-error halt voided)
 
   # P4.1 R1.6 ridge inner CV + R1.7 Newey-West
   model_cv:

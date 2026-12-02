@@ -104,7 +104,9 @@ def build_features(cfg: dict, panel: pd.DataFrame | None = None,
         regime = pd.read_parquet(rpath)
     else:
         facts = load_facts(F["fact_map"], [c for c in close.columns if c != cfg["flight"]["market_ticker"]])
-        regime = regime_frame(facts)
+        regime = regime_frame(
+            facts,
+            staleness_days=cfg.get("pit_hardening", {})["ttm_staleness_days"])
         regime.to_parquet(rpath, index=False)
     pit = metrics_asof(regime, fridays).set_index(["date", "ticker"])
     px = raw.reindex(fridays).stack().rename("px")
@@ -115,9 +117,11 @@ def build_features(cfg: dict, panel: pd.DataFrame | None = None,
     # to current units (verified on AAPL 2020 4:1), so the spec's price-ratio
     # jump detection is impossible; splits are detected from dei share-count
     # jumps instead. Since prices are in current units:
-    #   mcap(D) = shares(F) x panel_price(D) x Pi_splits((F,D] knowable at D)
-    # — AM1: conversion events are keyed by knowledge date and events after the
-    # valuation date D are invisible.
+    #   mcap(D) = shares_pit(D) x panel_price(D) x u(D)
+    # where u(D) is the AM7 ex-post cumulative ratio of round-ratio split
+    # events ordered after D.  This uses split-unit information technically
+    # unavailable at D, with zero predictive content, solely to avoid
+    # artifactual split-unit discontinuities in the size feature.
     from .mcap import (build_share_unit_factors, invalidation_mask,
                        pit_share_series, preferred_share_events, quantify_fallback,
                        unit_factor_matrix)
@@ -131,9 +135,10 @@ def build_features(cfg: dict, panel: pd.DataFrame | None = None,
     raw_f = raw.reindex(fridays)[common]
     sh_c = sh[common]
     fd_c = fdates[common]
-    # AM1 strict knowledge-date construction: at each valuation date D only
-    # split events knowable <= D may enter the conversion factor.
-    conv = unit_factor_matrix(factors, fd_c, fridays)
+    # AM7 ex-post units reconciliation: u(D) depends only on split events
+    # ordered after the valuation date, not on the filing vintage of the share
+    # count.  fd_c remains required for erroneous-value invalidation below.
+    conv = unit_factor_matrix(factors, fridays, common)
     mcap_mat = sh_c * raw_f * conv
     inv = invalidation_mask(unval, fd_c, fridays).reindex(columns=common, fill_value=False)
     mcap_mat = mcap_mat.where(~inv)

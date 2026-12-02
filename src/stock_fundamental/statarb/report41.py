@@ -15,6 +15,28 @@ def _fmt(v, pct=False):
     return f"{v*100:.2f}%" if pct else (f"{v:.4f}" if isinstance(v, float) else str(v))
 
 
+def _jsonable(obj):
+    """Recursively convert report payloads to strict-JSON-safe values."""
+    if obj is None or isinstance(obj, (str, int, bool)):
+        return obj
+    if isinstance(obj, float):
+        return obj if np.isfinite(obj) else None
+    if isinstance(obj, np.generic):
+        return _jsonable(obj.item())
+    if isinstance(obj, np.ndarray):
+        return [_jsonable(x) for x in obj.tolist()]
+    if isinstance(obj, dict):
+        return {str(k): _jsonable(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_jsonable(x) for x in obj]
+    if hasattr(obj, "isoformat"):
+        try:
+            return obj.isoformat()
+        except Exception:
+            pass
+    return str(obj)
+
+
 def write_report41(cfg: dict, results: dict) -> Path:
     lines = [
         f"# P4.1 CSER3-remediation verdict report — {date.today().isoformat()}",
@@ -23,7 +45,10 @@ def write_report41(cfg: dict, results: dict) -> Path:
         "industry membership approximated by current SIC (drift unbounded); "
         "no borrow data; 8-K earnings releases precede 10-Q/10-K filings — "
         "filed-date knowledge is delayed by days-to-weeks (under-measures "
-        "fundamentals, misaligns event windows); flight-missing tickers absent.",
+        "fundamentals, misaligns event windows); flight-missing tickers absent. "
+        "AM7 methodological caveat: mcap uses split-unit information technically "
+        "unavailable at D, with zero predictive content, in exchange for eliminating "
+        "artifactual k× size-feature discontinuities.",
         "",
     ]
 
@@ -62,6 +87,12 @@ def write_report41(cfg: dict, results: dict) -> Path:
                     f"| {h}d | {book} | {_fmt(s['net_sharpe'])} | {_fmt(s['gross_sharpe'])} | "
                     f"{_fmt(s['turnover_wk'])} | {_fmt(s['breakeven_bps_side'])} |")
             lines.append(f"| {h}d | infeasible rebalances | {cmp_['new_book_diag']['n_infeasible_rebalances']} / {cmp_['new_book_diag']['n_rebalances']} | | | |")
+            if "gross_ratio_mean" in cmp_["new_book_diag"]:
+                lines.append(
+                    f"| {h}d | gross ratio mean/min/max | "
+                    f"{_fmt(cmp_['new_book_diag'].get('gross_ratio_mean'))} / "
+                    f"{_fmt(cmp_['new_book_diag'].get('gross_ratio_min'))} / "
+                    f"{_fmt(cmp_['new_book_diag'].get('gross_ratio_max'))} | | | |")
         lines.append("")
 
     # diagnostics
@@ -94,6 +125,14 @@ def write_report41(cfg: dict, results: dict) -> Path:
             for r in dg["liquidity_terciles"]:
                 lines.append(f"| {int(r['tercile'])} | {_fmt(r['ic'])} | {_fmt(r['adv_millions_mean'])} | {_fmt(r['adv_cost_bps_side'])} |")
             lines.append("")
+        if "vintage_coverage" in dg:
+            vc = dg["vintage_coverage"]
+            lines += ["### TTM vintage coverage (AM6)", "",
+                      f"- windows: {vc.get('n_windows')}",
+                      f"- direct component share: {_fmt(vc.get('direct_component_share'), pct=True)}",
+                      f"- derived component share: {_fmt(vc.get('derived_component_share'), pct=True)}",
+                      f"- mixed-vintage window share: {_fmt(vc.get('mixed_vintage_window_share'), pct=True)}",
+                      ""]
 
     # oracle
     oc = results.get("oracle")
@@ -109,4 +148,33 @@ def write_report41(cfg: dict, results: dict) -> Path:
     lines += ["## verdict", "", "_filled by experiments step — see completion report_", ""]
     out = Path(cfg["paths"]["out_dir"]) / f"statarb_p41_report_{date.today().isoformat()}.md"
     out.write_text("\n".join(lines), encoding="utf-8")
+
+    # AM10 machine-readable report JSON.  This is the manifest-level artifact
+    # carrying vintage coverage and per-rebalance gross_ratio entries; the
+    # markdown above remains the human verdict document.
+    pf_json = {}
+    for h, cmp_ in (pf or {}).items():
+        if isinstance(cmp_, dict):
+            pf_json[str(h)] = {
+                "old_book": cmp_.get("old_book"),
+                "new_book": cmp_.get("new_book"),
+                "new_book_diag": cmp_.get("new_book_diag"),
+            }
+    payload = {
+        "report_date": date.today().isoformat(),
+        "methodological_caveats": {
+            "mcap_am7_units_reconciliation":
+                "mcap uses split-unit information technically unavailable at D, "
+                "with zero predictive content, in exchange for eliminating "
+                "artifactual k× size-feature discontinuities",
+        },
+        "vintage_coverage": (dg or {}).get("vintage_coverage"),
+        "diagnostics": dg or {},
+        "portfolio": pf_json,
+        "oracle": oc or {},
+        "experiments": results.get("experiments", {}),
+    }
+    json_out = out.with_suffix(".json")
+    json_out.write_text(json.dumps(_jsonable(payload), indent=2, allow_nan=False),
+                        encoding="utf-8")
     return out

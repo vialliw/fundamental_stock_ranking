@@ -260,17 +260,18 @@ def _append_staleness_invalidations(rows: list[dict], staleness_days: int) -> li
 
 
 def ttm_events(facts: pd.DataFrame, metric: str,
-               staleness_days: int = 210) -> pd.DataFrame:
+               staleness_days: int) -> pd.DataFrame:
     """(ticker, effective_date, value, provenance...) — vintage-aware TTM events.
 
     At each filing instant the winning value per fiscal period is the latest
     filed fact, so superseded values remain live until their restatement date.
-    TTM is the sum of the most recent adjacent four-quarter window.  AM3: the
-    value becomes NULL once that window end is more than `staleness_days` before
-    the valuation date; explicit NaN events are emitted at the boundary so NULL
-    is a state rather than missing data that ffill can skip over.  AM6: every
-    finite event carries per-window direct/derived counts, component filing
-    provenance, and a mixed-vintage flag.
+    TTM is the sum of the most recent adjacent four-quarter window.  AM3/AM8:
+    the value becomes NULL once that window end is more than `staleness_days`
+    before the valuation date; explicit NaN events are emitted at the boundary
+    so NULL is a state rather than missing data that ffill can skip over.  A
+    window whose end is already beyond that age on the emission date contributes
+    no finite event at all.  AM6: every finite event carries per-window
+    direct/derived counts, component filing provenance, and a mixed-vintage flag.
     """
     cols = ["ticker", "effective_date", "value", "window_end",
             "n_direct", "n_derived", "component_provenance", "mixed_vintage",
@@ -319,7 +320,9 @@ def ttm_events(facts: pd.DataFrame, metric: str,
             n_direct = sum(p == "direct" for p in provenance)
             mixed = any(bool(c["mixed_vintage"]) for c in comps)
             state = (ttm, best_window[-1], provenance, mixed)
-            if np.isfinite(ttm) and state != prev_state:
+            emission_age_days = (pd.Timestamp(D) - pd.Timestamp(best_window[-1])).days
+            if (np.isfinite(ttm) and emission_age_days <= int(staleness_days)
+                    and state != prev_state):
                 rows.append({"ticker": ticker, "effective_date": pd.Timestamp(D),
                              "value": ttm, "window_end": pd.Timestamp(best_window[-1]),
                              "n_direct": int(n_direct),
@@ -387,7 +390,7 @@ def vintage_coverage(ttm_event_frames: dict[str, pd.DataFrame] | pd.DataFrame) -
     }
 
 
-def regime_frame(facts: pd.DataFrame, staleness_days: int = 210) -> pd.DataFrame:
+def regime_frame(facts: pd.DataFrame, staleness_days: int) -> pd.DataFrame:
     """Wide (ticker, effective_date) -> metric values regime timeline.
 
     Each row is the metric state knowable at effective_date.  States are
@@ -443,4 +446,6 @@ def metrics_asof(regime: pd.DataFrame, dates: pd.DatetimeIndex) -> pd.DataFrame:
                           left_on="date", right_on="effective_date")
         m["ticker"] = ticker
         parts.append(m)
+    if not parts:
+        return pd.DataFrame(columns=["date", "ticker"])
     return pd.concat(parts, ignore_index=True)

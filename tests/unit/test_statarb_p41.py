@@ -75,54 +75,46 @@ def test_validate_candidates_concordance():
     assert not out2[d]["validated"]
 
 
-def test_pit_safety_mcap_before_filing():
-    """AM1 end-to-end PIT: introducing a synthetic share filing at F must not
-    change mcap at valuation dates D in [E,F), where E is the economic split
-    date.  This exercises the production share-series -> event -> conversion
-    -> mcap chain, not merely the jump detector."""
+def test_am7_expost_units_reconciliation_pre_split():
+    """AM7 end-to-end units reconciliation: once a 2:1 split is present in the
+    event ordering, pre-split share counts are converted by u(D)=2 so mcap is
+    continuous across the filing/event boundary.  Unlike voided AM1 strict-PIT
+    keying, the pre-split conversion cell is intentionally non-1.0."""
     F0 = pd.Timestamp("2024-01-05")
-    E = pd.Timestamp("2024-02-01")
     D = pd.Timestamp("2024-02-15")
     F = pd.Timestamp("2024-03-01")
-    dates = pd.DatetimeIndex([F0, E, D, F, pd.Timestamp("2024-03-15")])
+    dates = pd.DatetimeIndex([F0, D, F, pd.Timestamp("2024-03-15")])
     cfg_m = {"split_jump_threshold": 1.4,
              "shares_preference": ["shares_outstanding"]}
+    regime = pd.DataFrame([
+        {"ticker": "X", "effective_date": F0, "shares_outstanding": 100.0},
+        {"ticker": "X", "effective_date": F, "shares_outstanding": 200.0},
+    ])
 
-    def regime_with_future_filing(include_filing: bool) -> pd.DataFrame:
-        rows = [{"ticker": "X", "effective_date": F0, "shares_outstanding": 100.0}]
-        if include_filing:
-            rows.append({"ticker": "X", "effective_date": F, "shares_outstanding": 200.0})
-        return pd.DataFrame(rows)
+    so_events = share_events(regime, "shares_outstanding")
+    factors, data_errors, audit = build_share_unit_factors(so_events, dates, cfg_m)
+    assert audit["class_counts"][ROUND_SPLIT] == 1
+    sh, tier, fd = pit_share_series(regime, dates, cfg_m, fallback_ok=False)
+    conv = unit_factor_matrix(factors, dates, sh.columns)
+    px = pd.DataFrame(10.0, index=dates, columns=sh.columns)
+    inv = invalidation_mask(data_errors, fd, dates).reindex(columns=sh.columns, fill_value=False)
+    mcap = sh * px * conv.where(~inv, other=np.nan)
 
-    def construct_mcap(regime: pd.DataFrame) -> pd.DataFrame:
-        so_events = share_events(regime, "shares_outstanding")
-        factors, data_errors, audit = build_share_unit_factors(so_events, dates, cfg_m)
-        assert audit["class_counts"][ROUND_SPLIT] == (1 if len(regime) == 2 else 0)
-        sh, tier, fd = pit_share_series(regime, dates, cfg_m, fallback_ok=False)
-        conv = unit_factor_matrix(factors, fd, dates)
-        px = pd.DataFrame(10.0, index=dates, columns=sh.columns)
-        inv = invalidation_mask(data_errors, fd, dates).reindex(columns=sh.columns, fill_value=False)
-        return sh * px * conv.where(~inv, other=np.nan)
-
-    without_future = construct_mcap(regime_with_future_filing(False))
-    with_future = construct_mcap(regime_with_future_filing(True))
-    pre_filing_dates = dates[(dates >= E) & (dates < F)]
-    assert D in pre_filing_dates
-    pd.testing.assert_frame_equal(with_future.loc[pre_filing_dates],
-                                  without_future.loc[pre_filing_dates])
-    # Direct factor property: the same future event is invisible before F.
     evs = [(F, 2.0)]
-    assert factor_after(evs, F0, D) == pytest.approx(1.0)
-    assert factor_after(evs, F0, F) == pytest.approx(2.0)
-    # The future filing becomes visible only at F itself.
-    assert with_future.loc[D, "X"] == pytest.approx(1000.0)
-    assert with_future.loc[F, "X"] == pytest.approx(2000.0)
+    assert factor_after(evs, D) == pytest.approx(2.0)
+    assert factor_after(evs, F) == pytest.approx(1.0)
+    assert conv.loc[D, "X"] == pytest.approx(2.0)
+    assert conv.loc[F, "X"] == pytest.approx(1.0)
+    # 100 old-unit shares x price 10 x u=2 equals 200 current-unit shares x 10.
+    assert mcap.loc[D, "X"] == pytest.approx(2000.0)
+    assert mcap.loc[F, "X"] == pytest.approx(2000.0)
+    assert audit["disclosure"].startswith("mcap uses split-unit information technically unavailable")
 
 
 def test_am1_share_jump_three_class_classification():
     sh = pd.DataFrame({
         "effective_date": pd.to_datetime(["2024-01-01", "2024-02-01", "2024-03-01", "2024-04-01"]),
-        "value": [100.0, 196.0, 431.2, 21.56],  # 1.96x round-2; 2.2x capital; 0.05x data error
+        "value": [100.0, 196.0, 431.2, 10.0],  # 1.96x round-2; 2.2x capital; 0.023x data error
     })
     ev = detect_share_jumps(sh, 1.4)
     classes = [e["classification"] for e in ev.values()]
@@ -131,6 +123,21 @@ def test_am1_share_jump_three_class_classification():
     assert first["validated"] is True
     assert first["factor"] == pytest.approx(2.0)
     assert first["round_error"] == pytest.approx(0.02)
+
+
+def test_am7_real_large_splits_classify_round_not_data_error():
+    """AM7(b) production-boundary regression: the genuine GOOGL/AMZN/AVGO
+    ratios that motivated the 20x/10x round classes must not be data errors."""
+    from stock_fundamental.statarb.mcap import classify_share_jump
+    for observed, nearest in [(19.852, 20.0), (20.026, 20.0), (10.0337, 10.0)]:
+        cls, factor = classify_share_jump(observed)
+        assert cls == ROUND_SPLIT
+        assert factor == pytest.approx(nearest)
+    # The extreme-error boundary still exists outside round-ratio tolerance.
+    assert classify_share_jump(26.0)[0] == DATA_ERROR
+    assert classify_share_jump(1.0 / 26.0)[0] == DATA_ERROR
+    # 23x is extreme but inside the fixed capital-action band below 25x.
+    assert classify_share_jump(23.0)[0] == CAPITAL_ACTION
 
 
 def test_am1_split_detection_uses_diluted_only_when_primary_absent():
@@ -168,7 +175,7 @@ def test_am1_halts_on_data_error_share_over_five_percent_active_tickers():
         t = f"T{i}"
         if i == 0:
             series[t] = pd.DataFrame({"effective_date": pd.to_datetime(["2024-01-01", "2024-02-01"]),
-                                      "value": [100.0, 1200.0]})
+                                      "value": [100.0, 3000.0]})
         else:
             series[t] = pd.DataFrame({"effective_date": pd.to_datetime(["2024-01-01"]),
                                       "value": [100.0]})
@@ -176,33 +183,49 @@ def test_am1_halts_on_data_error_share_over_five_percent_active_tickers():
         build_share_unit_factors(series, pd.DatetimeIndex(["2024-02-01"]), cfg)
 
 
-def test_am1_halts_on_systematic_round_ratio_error_over_five_percent_aggregate():
+def test_am7_systematic_round_error_halt_is_voided():
     cfg = {"split_jump_threshold": 1.4}
-    # Three independent +2.5% round-class observations compound to >5% aggregate
-    # same-direction error even though each is inside the 3% class tolerance.
+    # Three independent same-direction round-class observations would have
+    # compounded beyond 5% under the voided AM1 cross-ticker statistic.  AM7(c)
+    # explicitly removes that invalid halt; classification/audit still complete.
     series = {}
     for i in range(3):
         series[f"T{i}"] = pd.DataFrame({
             "effective_date": pd.to_datetime(["2024-01-01", "2024-02-01"]),
             "value": [100.0, 205.0],  # implied 2.05 vs round 2.0 = +2.5%
         })
-    with pytest.raises(RuntimeError, match="systematic adjustment error"):
-        build_share_unit_factors(series, pd.DatetimeIndex(["2024-02-01"]), cfg)
+    factors, data_errors, audit = build_share_unit_factors(
+        series, pd.DatetimeIndex(["2024-02-01"]), cfg)
+    assert audit["class_counts"][ROUND_SPLIT] == 3
+    assert "systematic_round_error" not in audit
+    assert len(factors) == 3
 
 
-def test_invalidation_mask_span():
-    idx = pd.date_range("2024-01-01", periods=10, freq="B")
-    u = idx[5]
-    filed = pd.DataFrame({"A": pd.to_datetime([idx[0]] * 10)}, index=idx)
-    mask = invalidation_mask({"A": [u]}, filed, idx)
-    # filed before U, dates >= U invalid; dates before U valid
-    assert not mask["A"].iloc[4]
-    assert mask["A"].iloc[5]
-    # a fresh filing after U re-validates later cells
-    filed2 = filed.copy()
-    filed2.loc[idx[6]:, "A"] = idx[6]
-    mask2 = invalidation_mask({"A": [u]}, filed2, idx)
-    assert mask2["A"].iloc[5] and not mask2["A"].iloc[6]
+def test_am7_cmg_pattern_correction_vintage_stays_valid():
+    """AM7(d) CMG-pattern regression: 28,031,948 -> 27,962 bad print ->
+    27,764,647 correction.  Only the contiguous bad-print vintage invalidates;
+    the correction governs from its own knowledge date even though the inverse
+    transition is itself an extreme data-error-class ratio."""
+    rows = pd.DataFrame({
+        "ticker": ["CMG"] * 3,
+        "effective_date": pd.to_datetime(["2022-01-28", "2022-04-28", "2022-07-27"]),
+        "shares_outstanding": [28_031_948.0, 27_962.0, 27_764_647.0],
+    })
+    grid = pd.DatetimeIndex(pd.to_datetime(
+        ["2022-04-01", "2022-04-29", "2022-07-22", "2022-07-29", "2022-10-21"]))
+    cfg_m = {"split_jump_threshold": 1.4,
+             "shares_preference": ["shares_outstanding"],
+             "data_error_ticker_halt_frac": 1.0}
+    sh, tier, fd = pit_share_series(rows, grid, cfg_m, fallback_ok=False)
+    events = share_events(rows, "shares_outstanding")
+    factors, data_errors, audit = build_share_unit_factors(events, grid, cfg_m)
+    assert audit["class_counts"][DATA_ERROR] == 2  # error entry + inverse correction
+    mask = invalidation_mask(data_errors, fd, grid)
+    assert not mask.loc[pd.Timestamp("2022-04-01"), "CMG"]   # pre-error vintage
+    assert mask.loc[pd.Timestamp("2022-04-29"), "CMG"]       # bad-print vintage
+    assert mask.loc[pd.Timestamp("2022-07-22"), "CMG"]       # same contiguous bad value
+    assert not mask.loc[pd.Timestamp("2022-07-29"), "CMG"]   # corrected vintage valid
+    assert not mask.loc[pd.Timestamp("2022-10-21"), "CMG"]   # remains valid for its lifetime
 
 
 # ---------- R1.5 group resolution ----------
@@ -243,15 +266,25 @@ def test_score_weights_certifies_constraints_feasible():
     gv = np.abs(A @ w.to_numpy()).max()
     assert gv < 1e-6, f"group/beta violation {gv}"
     assert np.abs(w).max() <= 0.02 + 1e-9
-    assert abs(np.abs(w).sum() - 2.0) < 1e-6
+    assert np.abs(w).sum() <= 2.0 + 1e-8
+    assert log["gross_ratio"] == pytest.approx(np.abs(w).sum() / 2.0, abs=1e-10)
 
 
-def test_score_weights_infeasible_structural():
-    # 10 names, cap 1% -> max gross 0.2 < 2.0: structurally empty feasible set
+def test_score_weights_cap_limited_underfill_is_accepted_not_infeasible():
+    """AM9: cap/neutrality-limited under-fill is a valid projection outcome,
+    reported through gross_ratio, never false-infeasible merely because the
+    gross inequality is slack."""
     score, groups, vol, beta = _synthetic_cross_section(n=20)
     w, log = score_weights(score.iloc[:10], groups.iloc[:10], vol.iloc[:10],
                            beta.iloc[:10], cap=0.01, gross=2.0)
-    assert w is None and log["infeasible"]
+    assert w is not None, f"under-filled but nonempty feasible set rejected: {log}"
+    assert not log["infeasible"]
+    assert log["exact_qp_solves"] == 1
+    assert log["exact_target_l1"] == pytest.approx(2.0, abs=1e-10)
+    assert log["gross_ratio"] < 0.999
+    assert np.abs(w).sum() == pytest.approx(log["achieved_gross"], abs=1e-10)
+    assert np.abs(w).sum() <= 2.0 + 1e-9
+    assert np.abs(w).max() <= 0.01 + 1e-9
 
 
 def test_linear_projection_exact():
@@ -262,9 +295,11 @@ def test_linear_projection_exact():
     assert np.abs(A @ wp).max() < 1e-10
 
 
-def test_score_weights_exact_qp_seed123_certifies_budget_and_constraints():
-    """AM2 regression: the seed-123 style feasible case must not be certified
-    infeasible; QP output binds gross with all violations <= 1e-8."""
+def test_score_weights_exact_qp_seed123_certifies_constraints_single_solve():
+    """AM2/AM9 regression: the seed-123 style feasible case must not be
+    certified infeasible; the single budget-normalized QP is certified with all
+    constraint violations <= 1e-8.  AM9 accepts the resulting slight under-fill
+    and reports it through gross_ratio."""
     rng = np.random.default_rng(123)
     n = 80
     tickers = [f"C{i}" for i in range(n)]
@@ -278,7 +313,11 @@ def test_score_weights_exact_qp_seed123_certifies_budget_and_constraints():
     assert log["violations"]["beta"] <= 1e-8
     assert log["violations"]["cap"] <= 1e-9
     assert log["violations"]["gross"] <= 1e-8
-    assert np.abs(w).sum() == pytest.approx(2.0, abs=1e-8)
+    assert log["exact_qp_solves"] == 1
+    assert log["exact_target_l1"] == pytest.approx(2.0, abs=1e-10)
+    assert 0.0 < log["gross_ratio"] <= 1.0 + 1e-8
+    assert log["gross_ratio"] == pytest.approx(np.abs(w).sum() / 2.0, abs=1e-10)
+    assert np.abs(w).sum() <= 2.0 + 1e-8
 
 
 def _weekly_sw_fixture(n=40, weeks=1):
@@ -355,6 +394,42 @@ def test_hysteresis_state_machine():
     # exit: rank crosses exit band
     out = h.update(pd.Series({"A": 0.5, "C": 0.6}))
     assert out["A"] == 0.0 and out["C"] == 0.0
+
+
+# ---------- AM10 wiring artifacts ----------
+
+def test_pyproject_declares_cvxpy_dependency():
+    from pathlib import Path
+    text = (Path(__file__).resolve().parents[2] / "pyproject.toml").read_text()
+    assert "cvxpy>=1.6.0,<1.7" in text
+
+
+def test_report41_json_contains_vintage_coverage_and_gross_ratio(tmp_path):
+    import json
+    from stock_fundamental.statarb.report41 import write_report41
+    cfg = {"paths": {"out_dir": str(tmp_path)}}
+    book_stats = {"net_sharpe": 0.0, "gross_sharpe": 0.0,
+                  "turnover_wk": 0.0, "breakeven_bps_side": 0.0}
+    results = {
+        "diagnostics": {"vintage_coverage": {
+            "n_windows": 1, "direct_component_share": 0.25,
+            "derived_component_share": 0.75, "mixed_vintage_window_share": 1.0}},
+        "portfolio": {5: {
+            "old_book": book_stats, "new_book": book_stats,
+            "new_book_diag": {"n_infeasible_rebalances": 0, "n_rebalances": 1,
+                              "gross_ratio_mean": 0.9, "gross_ratio_min": 0.9,
+                              "gross_ratio_max": 0.9,
+                              "rebalance_manifest": [
+                                  {"date": pd.Timestamp("2024-01-05"), "gross_ratio": 0.9}]}}},
+        "oracle": {"n_pairs": 0, "n_checks": 0, "n_mismatches": 0,
+                   "mismatch_rate": 0.0, "mismatches": []},
+    }
+    out = write_report41(cfg, results)
+    payload = json.loads(out.with_suffix(".json").read_text())
+    assert payload["vintage_coverage"]["n_windows"] == 1
+    assert payload["portfolio"]["5"]["new_book_diag"]["rebalance_manifest"][0]["gross_ratio"] == pytest.approx(0.9)
+    assert "split-unit information technically unavailable at D" in (
+        payload["methodological_caveats"]["mcap_am7_units_reconciliation"])
 
 
 # ---------- R1.7 Newey-West ----------
