@@ -59,6 +59,7 @@ def dykstra_box_subspace(v: np.ndarray, P: np.ndarray, cap: float,
     w = v.copy()
     p = np.zeros_like(v)
     q = np.zeros_like(v)
+    scale = max(1.0, float(np.abs(v).max()))
     for _ in range(max_iter):
         x = w + p
         y = P @ x if P is not None else x
@@ -66,14 +67,14 @@ def dykstra_box_subspace(v: np.ndarray, P: np.ndarray, cap: float,
         z = y + q
         w_new = np.clip(z, -cap, cap)
         q = z - w_new
-        if np.abs(w_new - w).max() < tol:
+        if np.abs(w_new - w).max() < tol * scale:
             return w_new
         w = w_new
     return w
 
 
 def exact_constrained_weights(w0: np.ndarray, A: np.ndarray, cap: float,
-                              gross: float, max_iter: int = 500,
+                              gross: float, max_iter: int = 2000,
                               gross_tol: float = 1e-9) -> tuple[np.ndarray | None, dict]:
     """Deterministic exact construction replacing the spec-v6 alternating
     scheme (which empirically oscillates — see R6 review concern 2):
@@ -88,9 +89,15 @@ def exact_constrained_weights(w0: np.ndarray, A: np.ndarray, cap: float,
 
     Returns (weights, info) or (None, info) when structurally infeasible.
     """
-    info = {"bisect_iter": 0, "dykstra_maxiter_hit": 0}
+    info = {"bisect_iter": 0}
     P = subspace_projector(A)
     n = len(w0)
+    # normalize input to unit gross — keeps bisection scale factors O(1) so
+    # Dykstra iterates stay numerically well-conditioned
+    g0 = float(np.abs(w0).sum())
+    if g0 < EPS:
+        return None, {**info, "reason": "zero input vector"}
+    w0 = w0 / g0
 
     def gross_at(scale: float) -> tuple[float, np.ndarray]:
         w = dykstra_box_subspace(w0 * scale, P, cap, max_iter=max_iter)
@@ -199,7 +206,7 @@ def score_weights(score: pd.Series, group: pd.Series, vol: pd.Series,
     # without converging (rescale re-inflates capped weights; round-6 blocking
     # concern 2 anticipated exactly this). Cap and neutrality are never
     # violated at any iterate, so certification is structural.
-    w_exact, info = exact_constrained_weights(w, A, cap, gross, max_iter=max_iter)
+    w_exact, info = exact_constrained_weights(w, A, cap, gross)
     log.update({f"exact_{k}": v for k, v in info.items()})
     if w_exact is None:
         log["infeasible"] = True

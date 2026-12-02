@@ -233,7 +233,7 @@ def run_experiments(cfg: dict, panel: pd.DataFrame) -> dict:
                               pca_residuals, per_trade_expectancy)
     from .groups import resolve_groups
     from .residuals import load_sic_classification
-    from .verify import weekly_ic
+    from .verify import nw_tstat, weekly_ic
 
     out = {}
     uni = pd.read_parquet(_out(cfg, cfg["paths"]["universe"]))
