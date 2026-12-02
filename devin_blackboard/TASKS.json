@@ -1273,7 +1273,7 @@
     "id": "P41-T20",
     "title": "P4.1 R5 experiments completion per critic D: holdout discipline (no 2025-2026 rows pre-selection), R5.5 selection NaN fix, 60d labels+experiment A, experiment C gate enforcement (100wk+NW t>1.0), report41 verdict computation replacing hard-coded placeholder",
     "role": "executor",
-    "status": "todo",
+    "status": "in_progress",
     "depends_on": [
       "P41-T19"
     ],
