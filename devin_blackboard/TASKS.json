@@ -991,7 +991,7 @@
     "id": "P41-T7",
     "title": "P4.1 AM2+AM5 portfolio fixes: exact convex-QP weight construction replacing bisection/Dykstra; sign-filter removal; strict cold-start; EMA re-entry reset",
     "role": "executor",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "P41-T2"
     ],

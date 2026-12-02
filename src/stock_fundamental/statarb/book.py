@@ -1,27 +1,14 @@
 """P4.1 R3 — score-proportional portfolio construction.
 
-Construction order per spec R3.1:
+Construction order per spec amendment AM2:
   (a) demean continuous score within each G(.,D) group (shared resolution, R1.5)
   (b) scale inversely by trailing vol
-  (c) per-name cap with iterative redistribution inside the group
-  (d) normalize per side to gross budget
-  (e) TERMINAL joint neutrality projection: weights onto
-      {zero-sum per G group} ∩ {beta-orthogonal} — exact linear projection
-  (f) ONE common positive scalar exacting total gross budget
-  (g) hard cap enforcement by alternating projection (cap-clip → project →
-      rescale), 25-iteration bound; non-convergence = INFEASIBLE rebalance —
-      book held, violation logged, never an accepted approximate solution.
-
-Round-6 adjudication implemented here beyond the v6 text:
-- projection metric/operators stated exactly: Euclidean projection onto the
-  linear constraint subspace via the normal equations (A w = 0 constraints,
-  w_proj = w - A^T (A A^T)^+ A w); cap-clip is the exact Euclidean projection
-  onto the box; alternating projection onto convex sets. The gross-budget
-  equality is NOT part of the alternating loop — it is exacted afterwards by
-  the common scalar (linear constraints through origin are scale-invariant),
-  and the loop is only needed because the common rescale can re-violate caps.
-- deterministic pre-check for empty feasible set: n_names x cap must cover the
-  per-side budget; if structurally impossible, infeasible immediately.
+  (c) solve one exact convex QP minimizing distance to that score vector subject
+      simultaneously to zero-sum-per-G, beta orthogonality, hard per-name caps,
+      and the gross budget
+  (d) certify constraint violations <= 1e-8 per rebalance; if the gross budget
+      is unreachable under the hard constraints the rebalance is infeasible and
+      the prior book is held.
 """
 from __future__ import annotations
 
@@ -44,128 +31,96 @@ def _clip(w: np.ndarray, cap: float) -> np.ndarray:
     return np.clip(w, -cap, cap)
 
 
-def subspace_projector(A: np.ndarray) -> np.ndarray:
-    """P = I - A^T (A A^T)^+ A — exact Euclidean projector onto {x: A x = 0}."""
-    if A.size == 0:
-        return None
-    return np.eye(A.shape[1]) - A.T @ (np.linalg.pinv(A @ A.T) @ A)
+def _solve_constrained_qp(target: np.ndarray, A: np.ndarray, cap: float,
+                          gross: float) -> tuple[np.ndarray | None, dict]:
+    """Solve the amended R3.1 convex QP for one target vector.
 
+    minimize_w ||w - target||^2 subject to A w = 0, |w_i| <= cap, and
+    sum_i |w_i| <= gross.  cvxpy/Clarabel is deterministic for a fixed input;
+    OSQP (polished) is the fallback.  No projection iteration, projection-search, or
+    approximate constraint acceptance is involved in the construction path.
+    """
+    import cvxpy as cp
 
-def dykstra_box_subspace(v: np.ndarray, P: np.ndarray, cap: float,
-                         max_iter: int = 500, tol: float = 1e-12,
-                         state: dict | None = None) -> np.ndarray:
-    """Exact Euclidean projection of v onto {box cap} ∩ {A x = 0} via Dykstra's
-    algorithm — convergent for intersections of convex sets (unlike plain
-    alternating projection, which can oscillate).
-
-    state: optional dict carrying (w, p, q) from a previous nearby projection —
-    warm-starting across bisection evaluations cuts iterations ~5-10x since
-    the projection of s·v is piecewise-linear continuous in s."""
-    if state is not None and "w" in state:
-        w = state["w"].copy()
-        p = state["p"].copy()
-        q = state["q"].copy()
-    else:
-        w = v.copy()
-        p = np.zeros_like(v)
-        q = np.zeros_like(v)
-    scale = max(1.0, float(np.abs(v).max()))
-    for _ in range(max_iter):
-        x = w + p
-        y = P @ x if P is not None else x
-        p = x - y
-        z = y + q
-        w_new = np.clip(z, -cap, cap)
-        q = z - w_new
-        if np.abs(w_new - w).max() < tol * scale:
-            if state is not None:
-                state["w"], state["p"], state["q"] = w_new, p, q
-            return w_new
-        w = w_new
-    if state is not None:
-        state["w"], state["p"], state["q"] = w, p, q
-    return w
+    n = len(target)
+    w = cp.Variable(n)
+    constraints = [w <= cap, w >= -cap, cp.norm1(w) <= gross]
+    if A.size:
+        constraints.insert(0, A @ w == 0)
+    prob = cp.Problem(cp.Minimize(cp.sum_squares(w - target)), constraints)
+    attempts = [
+        (cp.CLARABEL, {"tol_gap_abs": 1e-10, "tol_gap_rel": 1e-10,
+                       "tol_feas": 1e-10, "max_iter": 200}),
+        (cp.OSQP, {"eps_abs": 1e-9, "eps_rel": 1e-9, "max_iter": 100000,
+                   "polish": True, "verbose": False}),
+    ]
+    last_error = None
+    for solver, opts in attempts:
+        try:
+            prob.solve(solver=solver, **opts)
+        except Exception as exc:  # solver unavailable/numerical failure -> fallback
+            last_error = str(exc)
+            continue
+        if w.value is not None and prob.status in (cp.OPTIMAL, cp.OPTIMAL_INACCURATE):
+            out = np.asarray(w.value, dtype=float).reshape(-1)
+            out[np.abs(out) < 1e-13] = 0.0
+            return out, {"solver": str(solver), "solver_status": prob.status,
+                         "objective": float(prob.value)}
+        last_error = f"{solver}: status {prob.status}"
+    return None, {"solver": None, "solver_status": "failed", "solver_error": last_error}
 
 
 def exact_constrained_weights(w0: np.ndarray, A: np.ndarray, cap: float,
                               gross: float, max_iter: int = 2000,
                               gross_tol: float = 1e-9) -> tuple[np.ndarray | None, dict]:
-    """Deterministic exact construction replacing the spec-v6 alternating
-    scheme (which empirically oscillates — see R6 review concern 2):
+    """Exact convex-QP construction required by spec amendment AM2.
 
-    The target is the Euclidean projection of the raw weight vector onto
-    {box cap} ∩ {A w = 0}, scaled so total gross hits the budget exactly.
-    Because gross(s*v) is continuous and strictly increasing in the scale s
-    of the input vector, bisection on s exacts the gross budget to machine
-    precision while every iterate stays inside the convex constraint
-    intersection — cap and neutrality hold at ALL times, so certification is
-    a property of the construction, not a post-hoc check.
-
-    Returns (weights, info) or (None, info) when structurally infeasible.
+    The target direction is the inverse-vol score vector normalized to unit
+    gross.  Its unit scale is arbitrary (the pre-normalization only encodes
+    direction), so the target magnitude is continued upward until the gross
+    inequality binds.  This is not the rejected project-then-scale construction:
+    every candidate solve is the same convex QP with the cap, neutrality, and
+    gross constraints imposed simultaneously, and only the certified QP optimum
+    is returned.  If even the limiting direction cannot reach the gross budget
+    under the hard caps, the rebalance is certified infeasible rather than
+    silently accepting an under-gross book.
     """
-    info = {"bisect_iter": 0}
-    P = subspace_projector(A)
+    info = {"qp_solves": 0}
     n = len(w0)
-    # normalize input to unit gross — keeps bisection scale factors O(1) so
-    # Dykstra iterates stay numerically well-conditioned
     g0 = float(np.abs(w0).sum())
     if g0 < EPS:
         return None, {**info, "reason": "zero input vector"}
-    w0 = w0 / g0
+    direction = np.asarray(w0, dtype=float) / g0
 
-    def gross_at(scale: float) -> tuple[float, np.ndarray]:
-        w = dykstra_box_subspace(w0 * scale, P, cap, max_iter=max_iter,
-                                 tol=1e-9)
-        return float(np.abs(w).sum()), w
-
-    # bracket by geometric expansion — the capacity ceiling never needs an
-    # explicit probe: if gross(hi) fails to reach budget even at saturation
-    # scales, expansion stalls against the cap-saturated plateau and the
-    # regula-falsi loop below cannot converge (infeasible, correctly)
-    g1, w1 = gross_at(1.0)
-    if g1 < EPS:
-        return None, {**info, "reason": "projection collapses to zero"}
-    if g1 >= gross:
-        lo, hi = 0.0, 1.0
-    else:
-        lo = 1.0
-        hi = 2.0
-        for _ in range(20):
-            gh, _wh = gross_at(hi)
-            if gh >= gross:
-                break
-            if gh > n * cap * 0.999:
-                # saturated at the cap ceiling — cannot reach budget
-                return None, {**info, "reason": "gross budget above cap-constrained maximum",
-                              "gross_max": gh}
-            lo = hi
-            hi *= 2.0
-        else:
-            return None, {**info, "reason": "bracket expansion failed"}
-    best_w = None
-    glo = ghi = None
-    for it in range(60):
-        # regula-falsi: secant update inside the bracket when both endpoints
-        # are evaluated — gross(scale) is monotonic piecewise-smooth, so this
-        # converges in ~10 iterations instead of bisection's ~45
-        if glo is not None and ghi is not None and ghi > glo:
-            mid = lo + (gross - glo) / (ghi - glo) * (hi - lo)
-            mid = min(max(mid, lo + (hi - lo) * 0.02), hi - (hi - lo) * 0.02)
-        else:
-            mid = 0.5 * (lo + hi)
-        gm, wm = gross_at(mid)
-        info["bisect_iter"] = it + 1
-        if abs(gm - gross) <= gross_tol:
-            best_w = wm
+    # Unit-direction target scaled to the order of the gross budget.  The first
+    # continuation is deliberately modest (closest to score proportionality);
+    # later continuation is only used when caps absorb so much weight that the
+    # gross inequality is slack.  64x is far beyond the cap-saturated limit for
+    # ordinary books and therefore also diagnoses insufficient capacity.
+    best = None
+    best_info = {}
+    for mult in (1.25, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0):
+        wq, qinfo = _solve_constrained_qp(direction * (gross * mult), A, cap, gross)
+        info["qp_solves"] += 1
+        if wq is None:
+            return None, {**info, **qinfo, "reason": "convex QP solver failed"}
+        best, best_info = wq, qinfo
+        achieved = float(np.abs(wq).sum())
+        if achieved >= gross - gross_tol:
             break
-        if gm < gross:
-            lo, glo = mid, gm
-        else:
-            hi, ghi = mid, gm
-        best_w = wm
-    if best_w is None or abs(np.abs(best_w).sum() - gross) > max(gross_tol, 1e-7):
-        return None, {**info, "reason": "bisection did not exact gross budget"}
-    return best_w, info
+    else:
+        achieved = float(np.abs(best).sum()) if best is not None else 0.0
+
+    achieved = float(np.abs(best).sum()) if best is not None else 0.0
+    info.update(best_info)
+    info["achieved_gross"] = achieved
+    if best is None:
+        return None, {**info, "reason": "convex QP solver failed"}
+    if achieved < gross - max(gross_tol, 1e-8):
+        return None, {**info,
+                      "reason": "gross budget unreachable under cap/neutrality constraints",
+                      "gross_max": achieved}
+    return best, info
 
 
 def constraint_matrix(groups: np.ndarray, beta: np.ndarray) -> np.ndarray:
@@ -217,9 +172,9 @@ def score_weights(score: pd.Series, group: pd.Series, vol: pd.Series,
         log["infeasible_reason"] = "no nonzero demeaned scores"
         return None, log
 
-    # (c)+(d) raw weight vector proportional to demeaned/vol-scaled score,
-    # pre-normalized per side — its SCALE is irrelevant (bisection re-scales);
-    # what matters is direction and relative magnitudes
+    # Raw weight vector proportional to demeaned/vol-scaled score.  Its scale
+    # only sets the QP target magnitude; direction and relative magnitudes are
+    # the economically meaningful inputs.
     w = df["w0"].to_numpy().copy()
     pos = w > 0
     neg = w < 0
@@ -234,12 +189,7 @@ def score_weights(score: pd.Series, group: pd.Series, vol: pd.Series,
     beta = df["b"].to_numpy()
     A = constraint_matrix(groups, beta)
 
-    # (e)-(g) exact construction: Dykstra projection onto box ∩ subspace with
-    # bisection on input scale exacting the gross budget — the spec-v6
-    # alternating {clip → project → rescale} scheme empirically oscillates
-    # without converging (rescale re-inflates capped weights; round-6 blocking
-    # concern 2 anticipated exactly this). Cap and neutrality are never
-    # violated at any iterate, so certification is structural.
+    # AM2 exact convex QP: all constraints imposed simultaneously.
     w_exact, info = exact_constrained_weights(w, A, cap, gross)
     log.update({f"exact_{k}": v for k, v in info.items()})
     if w_exact is None:
@@ -255,8 +205,9 @@ def score_weights(score: pd.Series, group: pd.Series, vol: pd.Series,
     viol_gross = float(abs(np.abs(w_exact).sum() - gross))
     log["violations"] = {"group": viol_group, "beta": viol_beta,
                          "cap": viol_cap, "gross": viol_gross}
-    if not (viol_group < neut_tol and viol_beta < neut_tol
-            and viol_cap <= 1e-9 and viol_gross < max(gross_tol, 1e-7)):
+    cert_tol = min(float(neut_tol), 1e-8)
+    if not (viol_group <= cert_tol and viol_beta <= cert_tol
+            and viol_cap <= 1e-9 and viol_gross <= max(gross_tol, 1e-8)):
         log["infeasible"] = True
         log["infeasible_reason"] = "terminal certification failed"
         return None, log
@@ -327,6 +278,7 @@ def simulate_sw(preds: pd.DataFrame, weekly_ret: pd.DataFrame, groups: pd.Series
     gross = P["gross"]
     lam = P.get("lambda_adjust", 1.0)
     hl = P.get("ema_half_life_weeks", 0.0)
+    ema_reset_gap_weeks = P.get("ema_reset_gap_weeks", 4)
     alpha = 1.0 - 0.5 ** (1.0 / hl) if hl and hl > 0 else 1.0
     rate = P["cost_bps_per_side"] / 1e4
     hyst = HysteresisState(P.get("entry_pct", 0.10), P.get("exit_pct", 0.35))
@@ -334,6 +286,7 @@ def simulate_sw(preds: pd.DataFrame, weekly_ret: pd.DataFrame, groups: pd.Series
     lab = weekly_ret.set_index(["date", "ticker"])["fwd_ret"]
     positions: dict[str, float] = {}
     ema: dict[str, float] = {}
+    last_seen: dict[str, pd.Timestamp] = {}
     weekly = []
     n_infeasible = 0
     iter_logs = []
@@ -341,11 +294,19 @@ def simulate_sw(preds: pd.DataFrame, weekly_ret: pd.DataFrame, groups: pd.Series
     dates = sorted(preds["date"].unique())
     for i, d in enumerate(dates):
         g = preds[preds["date"] == d].set_index("ticker")["pred"]
-        # EMA score smoothing (state carried per ticker across rebalances)
+        # EMA score smoothing (state carried per ticker across rebalances).
+        # AM5: state resets to the fresh score when a ticker re-enters after an
+        # absence longer than ema_reset_gap_weeks.
         for t, s in g.items():
             if not np.isfinite(s):
                 continue
-            ema[t] = s if t not in ema else ema[t] + alpha * (s - ema[t])
+            gap_weeks = ((pd.Timestamp(d) - pd.Timestamp(last_seen[t])).days / 7.0
+                         if t in last_seen else np.inf)
+            if t not in ema or (t in last_seen and gap_weeks > ema_reset_gap_weeks):
+                ema[t] = s
+            else:
+                ema[t] = ema[t] + alpha * (s - ema[t])
+            last_seen[t] = pd.Timestamp(d)
         do_rebalance = (i % rebalance_every == 0)
 
         if do_rebalance:
@@ -356,13 +317,8 @@ def simulate_sw(preds: pd.DataFrame, weekly_ret: pd.DataFrame, groups: pd.Series
             gm = pd.Series({t: groups.get((d, t), None) for t in sm.index})
             rdf = pd.DataFrame({"s": sm, "g": gm}).dropna()
             ranks = rdf.groupby("g")["s"].rank(pct=True) if len(rdf) else pd.Series(dtype=float)
-            # deterministic cold start: the book begins empty, and strict
-            # entry-band seeding cannot satisfy cap x n >= side budget for
-            # weeks; seed initial position state with the EXIT bands (the
-            # state a running book would be in), disclosed in the report
-            if not hyst.positions and len(ranks):
-                hyst.positions = {t: 1.0 for t, r in ranks.items() if r >= 1.0 - hyst.exit_pct}
-                hyst.positions.update({t: -1.0 for t, r in ranks.items() if r <= hyst.exit_pct})
+            # AM5 cold start: strict entry bands only.  No exit-band seeding;
+            # initial infeasibility is reported honestly in diagnostics.
             signs = hyst.update(ranks)
             elig = [t for t, sg in signs.items() if sg != 0.0 and t in sm.index]
 
@@ -374,13 +330,6 @@ def simulate_sw(preds: pd.DataFrame, weekly_ret: pd.DataFrame, groups: pd.Series
                     "v": [vol.get((d, t), np.nan) for t in elig],
                     "b": [beta.get((d, t), np.nan) for t in elig],
                 }, index=elig).dropna()
-                # sign consistency: hysteresis sign must agree with score sign
-                # after group demeaning — enforced by dropping disagreements
-                if len(sub) >= 10:
-                    dm = sub["s"] - sub.groupby("g")["s"].transform("mean")
-                    agree = ((dm > 0) & (pd.Series(signs).reindex(sub.index) > 0)) | \
-                            ((dm < 0) & (pd.Series(signs).reindex(sub.index) < 0))
-                    sub = sub[agree.fillna(False)]
                 if len(sub) >= 10:
                     target, log = score_weights(
                         sub["s"], sub["g"], sub["v"], sub["b"], cap, gross,

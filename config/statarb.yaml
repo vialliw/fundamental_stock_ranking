@@ -86,6 +86,7 @@ statarb:
     exit_pct: 0.35                 # exit only when rank crosses 35%
     # P4.1 R3.3 EMA score smoothing (half-life in weeks; 0 = off)
     ema_half_life_weeks: 1.0
+    ema_reset_gap_weeks: 4          # reset EMA state after absence beyond this many weeks (AM5)
     # P4.1 R3.4 partial adjustment toward target per rebalance (1 = full)
     lambda_adjust: 0.5
 
@@ -120,6 +121,7 @@ statarb:
   # P4.1 R4 — PIT hardening
   pit_hardening:
     knowledge_lag_days: 0          # +1 for sensitivity run (R4.2)
+    ttm_staleness_days: 210        # TTM window-end staleness invalidation (AM3)
     oracle_n_random: 100
     oracle_n_targeted: 100
     financial_sector_exclusions:   # R4.4: sectors excluded from GP/FCF features
