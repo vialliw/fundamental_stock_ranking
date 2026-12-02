@@ -43,8 +43,16 @@ def detect_split_candidates(ratio: pd.Series, threshold: float) -> pd.Series:
     return jumps
 
 
-_ROUND_RATIOS = [1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 7.0, 10.0, 20.0]
-_SIMPLE_RATIOS = _ROUND_RATIOS + [1.0 / r for r in _ROUND_RATIOS]
+# AM11(a): open-ended round-ratio support.  Positive integers are dense
+# enough above ~10x that the literal 5% near-integer rule admits most ratios
+# in that region; that is the adjudicated trade-off which permits genuine
+# large splits (for example CMG's 50:1) while still excluding 999x-style
+# unit errors outside the integer ceiling.
+_ROUND_BASE_RATIOS = sorted(set(
+    [float(k) for k in range(2, 101)]
+    + [n / 2.0 for n in range(3, 16, 2)]
+))
+_SIMPLE_RATIOS = _ROUND_BASE_RATIOS + [1.0 / r for r in _ROUND_BASE_RATIOS]
 
 ROUND_SPLIT = "round_ratio_split"
 DATA_ERROR = "data_error"
@@ -52,19 +60,19 @@ CAPITAL_ACTION = "capital_action"
 
 
 def classify_share_jump(ratio: float, roundness_tol: float = 0.05) -> tuple[str, float]:
-    """AM7 three-class jump classification.
+    """AM11(a) three-class jump classification.
 
-    (i) within 5% of a round split ratio {1.5,2,2.5,3,4,5,7,10,20} or inverse
-        -> round_ratio_split (adjust by the exact round ratio);
-    (ii) ratio > 25x or < 1/25x AND not within tolerance of any round ratio
-        -> data_error;
+    (i) r (or 1/r) within 5% of a positive integer in [2,100], or within 5%
+        of a half-integer n/2 for odd n in [3,15], -> round_ratio_split
+        (adjust by the exact round ratio in the observed direction);
+    (ii) ratio > 25x or < 1/25x AND not round under (i) -> data_error;
     (iii) everything else -> capital_action (not adjusted).  The ordering is
-        deliberate: a genuinely round extreme split such as a 20:1 split is a
-        split even though it approaches the data-error magnitude boundary.
+        deliberate: a genuinely round extreme split such as CMG's 50:1 is a
+        split even though it exceeds the data-error magnitude boundary.
     """
     r = float(ratio)
     nearest = min(_SIMPLE_RATIOS, key=lambda q: abs(np.log(r / q)))
-    if abs(r / nearest - 1.0) <= roundness_tol:
+    if abs(r / nearest - 1.0) <= roundness_tol + 1e-12:
         return ROUND_SPLIT, float(nearest)
     if r > 25.0 or r < 1.0 / 25.0:
         return DATA_ERROR, r
@@ -102,50 +110,114 @@ def detect_share_jumps(shares: pd.DataFrame, threshold: float,
     return out
 
 
-def _data_error_value_runs(shares: pd.DataFrame, jumps: dict) -> list[dict]:
-    """Contiguous runs of the erroneous share value introduced by data-error jumps.
+def _data_error_value_runs(shares: pd.DataFrame, jumps: dict | None = None,
+                           jump_threshold: float = 1.4,
+                           reversion_scale: float = 5.0,
+                           lookahead_filings: int = 3) -> list[dict]:
+    """AM11(b) reversion-only erroneous-run attribution.
 
-    A data-error jump invalidates only the vintage it introduces.  The run ends
-    at the first later filing carrying a different value; that correction (even
-    when the corrective transition is itself an extreme ratio) governs from its
-    own knowledge date and is not invalidated.  Repeated filings of the same
-    erroneous value keep the same contiguous run open.
+    An extreme jump is not, by itself, proof that either side is erroneous.
+    The post-jump excursion is invalidated only when the series returns to the
+    pre-jump magnitude scale (within ``reversion_scale`` x of the pre-jump
+    value) within the next ``lookahead_filings`` filings.  Without that
+    reversion the jump is accepted as real and no run is invalidated.
+
+    Interpretive detail: mere entry into the 5x magnitude band is not treated
+    as the terminal correction if the very next filing is another jump-class
+    transition.  In an oscillation such as 100 -> 1 -> 50 -> 100, the 50 print
+    is still part of the excursion; the excursion ends at the stable 100
+    resumption, so both transient prints are invalidated.  A correction that
+    is the last observed filing, repeats, or drifts normally (sub-threshold)
+    is terminal — the CMG 2022 correction therefore remains valid.
     """
+    del jumps  # classification is intentionally irrelevant to reversion evidence
     s = shares.sort_values("effective_date")
     vals = s["value"].to_numpy(dtype=float)
     dates = s["effective_date"].to_numpy()
-    runs = []
-    active_i = None
-    active_value = None
-    for i in range(1, len(vals)):
-        d = pd.Timestamp(dates[i])
-        if active_i is not None and vals[i] != active_value:
-            runs.append({"start": pd.Timestamp(dates[active_i]), "end": d,
-                         "erroneous_value": float(active_value)})
-            active_i = None
-            active_value = None
-            # This row is the correction/new governing vintage.  Do not treat
-            # the inverse extreme transition as introducing a fresh bad run.
+    n = len(vals)
+    if n < 3:
+        return []
+
+    invalid_rows = np.zeros(n, dtype=bool)
+    for i in range(1, n):
+        if vals[i - 1] <= 0 or vals[i] <= 0:
             continue
-        ev = jumps.get(d)
-        if ev is not None and ev["classification"] == DATA_ERROR:
-            active_i = i
-            active_value = vals[i]
-    if active_i is not None:
-        runs.append({"start": pd.Timestamp(dates[active_i]), "end": None,
-                     "erroneous_value": float(active_value)})
+        r = float(vals[i] / vals[i - 1])
+        # Reversion evidence is examined for every extreme transition, even
+        # when the one-sided ratio is near a round integer (100 -> 1 is a
+        # round 1/100 ratio but is an erroneous oscillation if it reverts).
+        if not (r > 25.0 or r < 1.0 / 25.0):
+            continue
+        pre = float(vals[i - 1])
+        lo, hi = pre / reversion_scale, pre * reversion_scale
+        scan_end = min(n, i + 1 + lookahead_filings)
+        within = []
+        terminal = None
+        for k in range(i + 1, scan_end):
+            if vals[k] <= 0 or not (lo <= vals[k] <= hi):
+                continue
+            within.append(k)
+            if k == n - 1:
+                terminal = k
+                break
+            step = float(vals[k + 1] / vals[k]) if vals[k] > 0 else np.inf
+            stable_next = (1.0 / jump_threshold) < step < jump_threshold
+            if stable_next:
+                terminal = k
+                break
+            # Otherwise the within-scale print is itself jumping away again;
+            # keep scanning for the stable resumption of the natural scale.
+        if terminal is None and within:
+            # The literal magnitude reversion occurred but the scan ended
+            # before a stable boundary could be proven.  Use the last within-
+            # scale filing in the statutory three-filing window as the boundary
+            # rather than inventing an open-ended invalidation.
+            terminal = within[-1]
+        if terminal is not None:
+            invalid_rows[i:terminal] = True
+
+    runs = []
+    i = 0
+    while i < n:
+        if not invalid_rows[i]:
+            i += 1
+            continue
+        j = i + 1
+        while j < n and invalid_rows[j]:
+            j += 1
+        vals_run = [float(x) for x in vals[i:j]]
+        uniq = sorted(set(vals_run))
+        end = pd.Timestamp(dates[j]) if j < n else None
+        runs.append({
+            "start": pd.Timestamp(dates[i]),
+            "end": end,
+            "erroneous_value": float(uniq[0]) if len(uniq) == 1 else np.nan,
+            "erroneous_values": uniq,
+            "n_filings": int(j - i),
+            # Every transition at an invalid-row filing is into an erroneous
+            # print; the end date is the transition out of the excursion.
+            "suppressed_transition_dates": (
+                [pd.Timestamp(x) for x in dates[i:j]]
+                + ([end] if end is not None else [])
+            ),
+        })
+        i = j
     return runs
 
 
 def build_share_unit_factors(shares_so: dict[str, pd.DataFrame],
-                             index: pd.DatetimeIndex, cfg_mcap: dict) -> tuple[dict, dict, dict]:
-    """Per-ticker round-split event ordering plus AM7 audit.
+                             index: pd.DatetimeIndex, cfg_mcap: dict,
+                             active_universe_tickers=None) -> tuple[dict, dict, dict]:
+    """Per-ticker round-split event ordering plus AM11 audit.
 
-    Only round-ratio split events are unit-conversion events.  Data errors are
-    excluded from adjustment, invalidate only their own contiguous erroneous
-    value run, and their ticker share is halt-checked; capital actions are
-    correct non-splits and neither adjusted nor invalidated.  AM7 voids the
-    former systematic-round-error halt entirely.
+    Only round-ratio split events are unit-conversion events, and transitions
+    into or out of an AM11(b) invalidated erroneous excursion never generate
+    conversion factors.  Data-error classification remains ratio-based; the
+    erroneous-vintage invalidation itself is strictly reversion-proven.
+    ``active_universe_tickers`` may be an iterable of distinct active universe
+    tickers or an integer count; AM11(c) makes that active-universe count the
+    data-error-share denominator.  If omitted, the backwards-compatible
+    share-series count is used (unit tests and small direct probes only).
     """
     thr = cfg_mcap["split_jump_threshold"]
     data_halt = cfg_mcap.get("data_error_ticker_halt_frac", 0.05)
@@ -154,36 +226,55 @@ def build_share_unit_factors(shares_so: dict[str, pd.DataFrame],
     counts = {ROUND_SPLIT: 0, DATA_ERROR: 0, CAPITAL_ACTION: 0}
     data_error_tickers = set()
     round_errors = []
+    suppressed_round_events = 0
 
     for t, sh in shares_so.items():
         ev = detect_share_jumps(sh, thr)
         if not ev:
             continue
-        runs = _data_error_value_runs(sh, ev)
+        runs = _data_error_value_runs(sh, ev, jump_threshold=thr)
         if runs:
             data_error_events[t] = runs
+        suppressed_dates = {
+            pd.Timestamp(x) for run in runs
+            for x in run.get("suppressed_transition_dates", [])
+        }
         events = sorted(ev.items())
         ratios = []
         for d, e in events:
             cls = e["classification"]
             counts[cls] += 1
+            invalidation_boundary = pd.Timestamp(d) in suppressed_dates
             event_rows.append({"ticker": t, "effective_date": d,
                                "classification": cls, "ratio": e["ratio"],
                                "nearest_simple": e["nearest_simple"],
-                               "round_error": e["round_error"]})
+                               "round_error": e["round_error"],
+                               "invalidation_boundary": bool(invalidation_boundary),
+                               "factor_suppressed": bool(cls == ROUND_SPLIT and invalidation_boundary)})
             if cls == ROUND_SPLIT:
-                ratios.append((d, e["factor"]))
                 round_errors.append(float(e["round_error"]))
+                if invalidation_boundary:
+                    suppressed_round_events += 1
+                else:
+                    ratios.append((d, e["factor"]))
             elif cls == DATA_ERROR:
                 data_error_tickers.add(t)
         if ratios:
             factors[t] = ratios
 
-    active_tickers = max(len(shares_so), 1)
+    if active_universe_tickers is None:
+        active_tickers = max(len(shares_so), 1)
+        denominator_source = "share_series_count_fallback"
+    elif isinstance(active_universe_tickers, (int, np.integer)):
+        active_tickers = max(int(active_universe_tickers), 1)
+        denominator_source = "active_universe_ticker_count"
+    else:
+        active_tickers = max(len(set(active_universe_tickers)), 1)
+        denominator_source = "active_universe_ticker_count"
     data_error_share = len(data_error_tickers) / active_tickers
     mean_round_error = float(np.mean(round_errors)) if round_errors else 0.0
     audit = {
-        "method": "AM7 ex-post units reconciliation from classified share-count jumps",
+        "method": "AM11 ex-post units reconciliation from classified share-count jumps with reversion-only error invalidation",
         "disclosure": ("mcap uses split-unit information technically unavailable at D, "
                        "with zero predictive content, in exchange for eliminating "
                        "artifactual k× size-feature discontinuities"),
@@ -196,6 +287,10 @@ def build_share_unit_factors(shares_so: dict[str, pd.DataFrame],
         "capital_action_events": counts[CAPITAL_ACTION],
         "data_error_tickers": sorted(data_error_tickers),
         "data_error_ticker_share": data_error_share,
+        "data_error_ticker_share_denominator": int(active_tickers),
+        "data_error_ticker_share_denominator_source": denominator_source,
+        "share_series_ticker_count": int(len(shares_so)),
+        "suppressed_round_transition_events": int(suppressed_round_events),
         "data_error_value_runs": data_error_events,
         "mean_round_error": mean_round_error,
         "max_round_error": float(np.max(round_errors)) if round_errors else 0.0,
@@ -354,7 +449,10 @@ def quantify_fallback(regime: pd.DataFrame, cfg_mcap: dict) -> dict:
         m = pd.merge_asof(a, b, on="effective_date", direction="nearest",
                           tolerance=pd.Timedelta(days=10), suffixes=("_so", "_ds"))
         m = m.dropna()
-        ratios.extend((m["value_ds"] / m["value_so"]).dropna().tolist())
+        vds = pd.to_numeric(m["value_ds"], errors="coerce")
+        vso = pd.to_numeric(m["value_so"], errors="coerce")
+        valid = np.isfinite(vds) & np.isfinite(vso) & (vso > 0)
+        ratios.extend((vds[valid] / vso[valid]).dropna().tolist())
     if not ratios:
         return {"n_overlap": 0, "fallback_rejected": True, "reason": "no overlap"}
     r = pd.Series(ratios)

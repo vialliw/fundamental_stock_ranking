@@ -8,8 +8,10 @@ Construction order per spec amendments AM2/AM9:
       per-G, beta orthogonality, hard per-name caps, and the gross budget
   (d) certify constraint violations <= 1e-8 per rebalance.  Projection may
       under-fill gross when caps/neutrality bind; under-fill is accepted and
-      reported as gross_ratio, not treated as infeasible.  Infeasible means an
-      empty feasible set or solver failure only.
+      reported as gross_ratio, not treated as infeasible.  AM12 adjudicates
+      gross as a risk cap, not a deployment target; the certified achieved-
+      gross distribution is disclosed rather than iteratively rescaled.
+      Infeasible means an empty feasible set or solver failure only.
 """
 from __future__ import annotations
 
@@ -304,33 +306,60 @@ def simulate_sw(preds: pd.DataFrame, weekly_ret: pd.DataFrame, groups: pd.Series
             elig = [t for t, sg in signs.items() if sg != 0.0 and t in sm.index]
 
             target = None
-            if elig:
+            manifest_row = {
+                "date": d,
+                "n_eligible": int(len(elig)),
+                "n_names": 0,
+                "infeasible": True,
+                "infeasible_reason": None,
+                "reason_code": "no_entries",
+                "target_gross": float(gross),
+                "achieved_gross": np.nan,
+                "gross_ratio": np.nan,
+                "solver": None,
+                "solver_status": None,
+            }
+            if not elig:
+                manifest_row["infeasible_reason"] = "no eligible entry-band names"
+            else:
                 sub = pd.DataFrame({
                     "s": sm.reindex(elig),
                     "g": [groups.get((d, t), None) for t in elig],
                     "v": [vol.get((d, t), np.nan) for t in elig],
                     "b": [beta.get((d, t), np.nan) for t in elig],
                 }, index=elig).dropna()
-                if len(sub) >= 10:
+                manifest_row["n_names"] = int(len(sub))
+                if len(sub) < 10:
+                    manifest_row["reason_code"] = "insufficient_names"
+                    manifest_row["infeasible_reason"] = "fewer than 10 eligible names with complete inputs"
+                else:
                     target, log = score_weights(
                         sub["s"], sub["g"], sub["v"], sub["b"], cap, gross,
                         max_iter=P.get("sw_cap_iterations", 25),
                         neut_tol=P.get("sw_neutrality_tol", 1e-6),
                         gross_tol=P.get("sw_gross_tol", 1e-9))
                     iter_logs.append({"date": d, **{k: v for k, v in log.items() if k != "violations"}})
-                    rebalance_manifest.append({
-                        "date": d,
+                    manifest_row.update({
                         "n_names": int(log.get("n_names", len(sub))),
                         "infeasible": bool(log.get("infeasible", False)),
                         "infeasible_reason": log.get("infeasible_reason"),
-                        "target_gross": float(gross),
                         "achieved_gross": float(log.get("achieved_gross", np.nan)),
                         "gross_ratio": float(log.get("gross_ratio", np.nan)),
                         "solver": log.get("exact_solver"),
                         "solver_status": log.get("exact_solver_status"),
                     })
                     if target is None:
-                        n_infeasible += 1
+                        manifest_row["infeasible"] = True
+                        manifest_row["reason_code"] = "qp_infeasible"
+                        if manifest_row["infeasible_reason"] is None:
+                            manifest_row["infeasible_reason"] = "score-weighted construction returned no target"
+                    else:
+                        manifest_row["infeasible"] = False
+                        manifest_row["infeasible_reason"] = None
+                        manifest_row["reason_code"] = "ok"
+            rebalance_manifest.append(manifest_row)
+            if manifest_row["infeasible"]:
+                n_infeasible += 1
             # partial adjustment toward target; infeasible/absent target = hold
             if target is not None:
                 new_pos = dict(positions)
@@ -358,12 +387,26 @@ def simulate_sw(preds: pd.DataFrame, weekly_ret: pd.DataFrame, groups: pd.Series
                        "n_positions": len(positions)})
 
     wdf = pd.DataFrame(weekly)
-    ratios = pd.Series([r["gross_ratio"] for r in rebalance_manifest], dtype=float).dropna()
+    # AM12(a): gross is a risk cap, not a deployment target.  Disclose the
+    # achieved-gross distribution across certified (reason_code=ok) rebalances;
+    # no-entry/insufficient/QP-infeasible rows remain in the manifest but do
+    # not enter the certified deployment distribution.
+    ratios = pd.Series([r["gross_ratio"] for r in rebalance_manifest
+                        if r.get("reason_code") == "ok"], dtype=float).dropna()
+    gross_dist = {
+        "n_certified": int(len(ratios)),
+        "mean": float(ratios.mean()) if len(ratios) else np.nan,
+        "min": float(ratios.min()) if len(ratios) else np.nan,
+        "p10": float(ratios.quantile(0.10)) if len(ratios) else np.nan,
+        "max": float(ratios.max()) if len(ratios) else np.nan,
+    }
     diag = {"n_infeasible_rebalances": n_infeasible,
             "n_rebalances": int(np.ceil(len(dates) / rebalance_every)),
             "iter_logs_tail": iter_logs[-5:],
             "rebalance_manifest": rebalance_manifest,
-            "gross_ratio_mean": float(ratios.mean()) if len(ratios) else np.nan,
-            "gross_ratio_min": float(ratios.min()) if len(ratios) else np.nan,
-            "gross_ratio_max": float(ratios.max()) if len(ratios) else np.nan}
+            "achieved_gross_distribution": gross_dist,
+            "gross_ratio_mean": gross_dist["mean"],
+            "gross_ratio_min": gross_dist["min"],
+            "gross_ratio_p10": gross_dist["p10"],
+            "gross_ratio_max": gross_dist["max"]}
     return wdf, diag

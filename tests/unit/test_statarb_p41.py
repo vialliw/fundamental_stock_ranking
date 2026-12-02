@@ -114,7 +114,7 @@ def test_am7_expost_units_reconciliation_pre_split():
 def test_am1_share_jump_three_class_classification():
     sh = pd.DataFrame({
         "effective_date": pd.to_datetime(["2024-01-01", "2024-02-01", "2024-03-01", "2024-04-01"]),
-        "value": [100.0, 196.0, 431.2, 10.0],  # 1.96x round-2; 2.2x capital; 0.023x data error
+        "value": [100.0, 196.0, 431.2, 0.4],  # 1.96x round-2; 2.2x capital; 0.000927x data error
     })
     ev = detect_share_jumps(sh, 1.4)
     classes = [e["classification"] for e in ev.values()]
@@ -125,19 +125,28 @@ def test_am1_share_jump_three_class_classification():
     assert first["round_error"] == pytest.approx(0.02)
 
 
-def test_am7_real_large_splits_classify_round_not_data_error():
-    """AM7(b) production-boundary regression: the genuine GOOGL/AMZN/AVGO
-    ratios that motivated the 20x/10x round classes must not be data errors."""
+def test_am11_openended_round_classification_cmg_and_real_large_splits():
+    """AM11(a) production-boundary regression: round support is open-ended to
+    100x, so CMG's genuine 49.859x jump is a 50-for-1 split while 999x-style
+    unit errors remain outside the round ceiling and are data errors."""
     from stock_fundamental.statarb.mcap import classify_share_jump
-    for observed, nearest in [(19.852, 20.0), (20.026, 20.0), (10.0337, 10.0)]:
+    for observed, nearest in [
+        (49.859, 50.0),      # CMG 2024 genuine split
+        (19.852, 20.0),      # GOOGL
+        (20.026, 20.0),      # AMZN
+        (10.0337, 10.0),     # AVGO
+        (4.0, 4.0),          # AAPL
+        (1.0 / 49.859, 1.0 / 50.0),
+    ]:
         cls, factor = classify_share_jump(observed)
         assert cls == ROUND_SPLIT
         assert factor == pytest.approx(nearest)
-    # The extreme-error boundary still exists outside round-ratio tolerance.
-    assert classify_share_jump(26.0)[0] == DATA_ERROR
-    assert classify_share_jump(1.0 / 26.0)[0] == DATA_ERROR
-    # 23x is extreme but inside the fixed capital-action band below 25x.
-    assert classify_share_jump(23.0)[0] == CAPITAL_ACTION
+    assert classify_share_jump(999.0)[0] == DATA_ERROR
+    assert classify_share_jump(1.0 / 999.0)[0] == DATA_ERROR
+    # Literal AM11 dense-integer consequence: exact integers inside [2,100]
+    # are round even when they exceed the old closed 20x list.
+    assert classify_share_jump(23.0)[0] == ROUND_SPLIT
+    assert classify_share_jump(26.0)[0] == ROUND_SPLIT
 
 
 def test_am1_split_detection_uses_diluted_only_when_primary_absent():
@@ -175,7 +184,7 @@ def test_am1_halts_on_data_error_share_over_five_percent_active_tickers():
         t = f"T{i}"
         if i == 0:
             series[t] = pd.DataFrame({"effective_date": pd.to_datetime(["2024-01-01", "2024-02-01"]),
-                                      "value": [100.0, 3000.0]})
+                                      "value": [100.0, 99_900.0]})  # 999x, outside AM11 round ceiling
         else:
             series[t] = pd.DataFrame({"effective_date": pd.to_datetime(["2024-01-01"]),
                                       "value": [100.0]})
@@ -226,6 +235,86 @@ def test_am7_cmg_pattern_correction_vintage_stays_valid():
     assert mask.loc[pd.Timestamp("2022-07-22"), "CMG"]       # same contiguous bad value
     assert not mask.loc[pd.Timestamp("2022-07-29"), "CMG"]   # corrected vintage valid
     assert not mask.loc[pd.Timestamp("2022-10-21"), "CMG"]   # remains valid for its lifetime
+
+
+def test_am11_bkr_no_reversion_invalidates_nothing():
+    """AM11(b) BKR regression using the real pattern Challenger isolated:
+    100 -> 1,011,217,705 -> 1,012,362,186.  The extreme jump never reverts
+    toward the 100-share magnitude, so it is accepted as real and no vintage
+    is invalidated (even though the one-sided ratio remains data-error class).
+    """
+    rows = pd.DataFrame({
+        "ticker": ["BKR"] * 3,
+        "effective_date": pd.to_datetime(["2022-11-11", "2023-02-14", "2023-04-21"]),
+        "shares_outstanding": [100.0, 1_011_217_705.0, 1_012_362_186.0],
+    })
+    cfg_m = {"split_jump_threshold": 1.4,
+             "shares_preference": ["shares_outstanding"],
+             "data_error_ticker_halt_frac": 1.0}
+    factors, data_errors, audit = build_share_unit_factors(
+        share_events(rows, "shares_outstanding"), pd.DatetimeIndex(["2023-05-01"]), cfg_m)
+    assert audit["class_counts"][DATA_ERROR] == 1
+    assert data_errors == {}
+    assert factors == {}
+
+
+def test_am11_oscillation_invalidates_bad_prints_and_emits_zero_phantom_factors():
+    """100 -> 1 -> 50 -> 100 (millions): the 1 and 50 prints are one
+    reversion-proven excursion.  Every transition into, within, or out of that
+    excursion is barred from the factor series, so no phantom 100x/50x/2x
+    split factors can appear."""
+    rows = pd.DataFrame({
+        "ticker": ["X"] * 4,
+        "effective_date": pd.to_datetime(["2024-01-01", "2024-02-01", "2024-03-01", "2024-04-01"]),
+        "shares_outstanding": [100.0, 1.0, 50.0, 100.0],
+    })
+    grid = pd.DatetimeIndex(pd.to_datetime(["2024-01-15", "2024-02-15", "2024-03-15", "2024-04-15"]))
+    cfg_m = {"split_jump_threshold": 1.4,
+             "shares_preference": ["shares_outstanding"],
+             "data_error_ticker_halt_frac": 1.0}
+    factors, data_errors, audit = build_share_unit_factors(
+        share_events(rows, "shares_outstanding"), grid, cfg_m)
+    assert factors == {}
+    assert audit["suppressed_round_transition_events"] == 3
+    assert len(data_errors["X"]) == 1
+    assert data_errors["X"][0]["erroneous_values"] == [1.0, 50.0]
+
+    sh, tier, fd = pit_share_series(rows, grid, cfg_m, fallback_ok=False)
+    mask = invalidation_mask(data_errors, fd, grid)
+    assert not mask.loc[pd.Timestamp("2024-01-15"), "X"]
+    assert mask.loc[pd.Timestamp("2024-02-15"), "X"]
+    assert mask.loc[pd.Timestamp("2024-03-15"), "X"]
+    assert not mask.loc[pd.Timestamp("2024-04-15"), "X"]
+
+
+def test_am11_genuine_split_then_normal_drift_still_generates_factor():
+    rows = pd.DataFrame({
+        "ticker": ["X"] * 3,
+        "effective_date": pd.to_datetime(["2024-01-01", "2024-02-01", "2024-03-01"]),
+        "shares_outstanding": [100.0, 200.0, 198.0],
+    })
+    factors, data_errors, audit = build_share_unit_factors(
+        share_events(rows, "shares_outstanding"), pd.DatetimeIndex(["2024-03-15"]),
+        {"split_jump_threshold": 1.4, "data_error_ticker_halt_frac": 1.0})
+    assert data_errors == {}
+    assert len(factors["X"]) == 1
+    assert factors["X"][0][1] == pytest.approx(2.0)
+
+
+def test_am11_data_error_denominator_is_active_universe_tickers():
+    series = {"ERR": pd.DataFrame({
+        "effective_date": pd.to_datetime(["2024-01-01", "2024-02-01"]),
+        "value": [100.0, 99_900.0],  # 999x data-error class, no reversion observed
+    })}
+    active = [f"U{i}" for i in range(20)]
+    factors, data_errors, audit = build_share_unit_factors(
+        series, pd.DatetimeIndex(["2024-02-15"]),
+        {"split_jump_threshold": 1.4, "data_error_ticker_halt_frac": 0.05},
+        active_universe_tickers=active)
+    assert audit["data_error_ticker_share_denominator"] == 20
+    assert audit["data_error_ticker_share_denominator_source"] == "active_universe_ticker_count"
+    assert audit["share_series_ticker_count"] == 1
+    assert audit["data_error_ticker_share"] == pytest.approx(0.05)
 
 
 # ---------- R1.5 group resolution ----------
@@ -350,8 +439,10 @@ def test_cold_start_uses_strict_entry_bands_only(monkeypatch):
         seen.append(set(s.index))
         return None, {"n_names": len(s), "infeasible": True, "infeasible_reason": "probe", "violations": {}}
     monkeypatch.setattr(book_mod, "score_weights", fake_weights)
-    book_mod.simulate_sw(preds, rets, groups, vol, beta, cfg)
+    _, diag = book_mod.simulate_sw(preds, rets, groups, vol, beta, cfg)
     assert len(seen) == 1
+    assert diag["rebalance_manifest"][0]["reason_code"] == "qp_infeasible"
+    assert diag["n_infeasible_rebalances"] == 1
     first_day = preds[preds["date"] == preds["date"].min()].set_index("ticker")["pred"]
     strict_ranks = first_day.rank(pct=True)
     expected = set(strict_ranks[(strict_ranks >= 1.0 - cfg["portfolio"]["entry_pct"]) |
@@ -381,6 +472,44 @@ def test_ema_state_resets_after_reentry_gap(monkeypatch):
     book_mod.simulate_sw(preds, rets, groups, vol, beta, cfg)
     assert captured, "re-entering ticker was never presented to portfolio construction"
     assert captured[-1] == pytest.approx(100.0, abs=1e-12)
+
+
+def test_am12_manifest_records_every_no_entry_and_insufficient_name_rebalance():
+    """AM12(b): scheduled rebalances are never silently absent.  No-eligibility
+    rows carry no_entries; nonzero but below-minimum entry sets carry
+    insufficient_names, and both count honestly as infeasible rebalances."""
+    from stock_fundamental.statarb import book as book_mod
+
+    preds, rets, groups, vol, beta, cfg = _weekly_sw_fixture(n=20, weeks=2)
+    groups_missing = pd.Series(np.nan, index=groups.index)
+    _, diag_no = book_mod.simulate_sw(preds, rets, groups_missing, vol, beta, cfg)
+    assert len(diag_no["rebalance_manifest"]) == 2
+    assert [r["reason_code"] for r in diag_no["rebalance_manifest"]] == ["no_entries", "no_entries"]
+    assert all(r["n_eligible"] == 0 for r in diag_no["rebalance_manifest"])
+    assert diag_no["n_infeasible_rebalances"] == 2
+
+    _, diag_few = book_mod.simulate_sw(preds, rets, groups, vol, beta, cfg)
+    assert len(diag_few["rebalance_manifest"]) == 2
+    assert [r["reason_code"] for r in diag_few["rebalance_manifest"]] == [
+        "insufficient_names", "insufficient_names"]
+    assert all(0 < r["n_names"] < 10 for r in diag_few["rebalance_manifest"])
+    assert diag_few["n_infeasible_rebalances"] == 2
+
+
+def test_am12_certified_gross_distribution_mean_min_p10():
+    """AM12(a): gross remains a cap, while achieved deployment is disclosed
+    across certified ok rebalances only."""
+    from stock_fundamental.statarb import book as book_mod
+    preds, rets, groups, vol, beta, cfg = _weekly_sw_fixture(n=40, weeks=1)
+    _, diag = book_mod.simulate_sw(preds, rets, groups, vol, beta, cfg)
+    row = diag["rebalance_manifest"][0]
+    assert row["reason_code"] == "ok"
+    dist = diag["achieved_gross_distribution"]
+    assert dist["n_certified"] == 1
+    assert dist["mean"] == pytest.approx(row["gross_ratio"])
+    assert dist["min"] == pytest.approx(row["gross_ratio"])
+    assert dist["p10"] == pytest.approx(row["gross_ratio"])
+    assert diag["gross_ratio_p10"] == pytest.approx(row["gross_ratio"])
 
 
 def test_hysteresis_state_machine():
@@ -418,9 +547,13 @@ def test_report41_json_contains_vintage_coverage_and_gross_ratio(tmp_path):
             "old_book": book_stats, "new_book": book_stats,
             "new_book_diag": {"n_infeasible_rebalances": 0, "n_rebalances": 1,
                               "gross_ratio_mean": 0.9, "gross_ratio_min": 0.9,
-                              "gross_ratio_max": 0.9,
+                              "gross_ratio_p10": 0.9, "gross_ratio_max": 0.9,
+                              "achieved_gross_distribution": {
+                                  "n_certified": 1, "mean": 0.9, "min": 0.9,
+                                  "p10": 0.9, "max": 0.9},
                               "rebalance_manifest": [
-                                  {"date": pd.Timestamp("2024-01-05"), "gross_ratio": 0.9}]}}},
+                                  {"date": pd.Timestamp("2024-01-05"), "gross_ratio": 0.9,
+                                   "reason_code": "ok"}]}}},
         "oracle": {"n_pairs": 0, "n_checks": 0, "n_mismatches": 0,
                    "mismatch_rate": 0.0, "mismatches": []},
     }
@@ -428,6 +561,9 @@ def test_report41_json_contains_vintage_coverage_and_gross_ratio(tmp_path):
     payload = json.loads(out.with_suffix(".json").read_text())
     assert payload["vintage_coverage"]["n_windows"] == 1
     assert payload["portfolio"]["5"]["new_book_diag"]["rebalance_manifest"][0]["gross_ratio"] == pytest.approx(0.9)
+    assert payload["portfolio"]["5"]["achieved_gross_distribution"]["p10"] == pytest.approx(0.9)
+    assert payload["portfolio"]["5"]["new_book_diag"]["rebalance_manifest"][0]["reason_code"] == "ok"
+    assert "certified gross ratio mean/min/p10" in out.read_text(encoding="utf-8")
     assert "split-unit information technically unavailable at D" in (
         payload["methodological_caveats"]["mcap_am7_units_reconciliation"])
 

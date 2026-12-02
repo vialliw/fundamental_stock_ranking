@@ -130,7 +130,16 @@ def build_features(cfg: dict, panel: pd.DataFrame | None = None,
     fallback_ok = not fb["fallback_rejected"]
     sh, tier, fdates = pit_share_series(regime, fridays, cfg_m, fallback_ok)
     so_events = preferred_share_events(regime, cfg_m, fallback_ok)
-    factors, unval, audit = build_share_unit_factors(so_events, fridays, cfg_m)
+    # AM11(c): the data-error-share denominator is the distinct active
+    # universe ticker count, not merely tickers with a usable share series.
+    active_universe_tickers = None
+    upath = Path(cfg["paths"]["out_dir"]) / cfg["paths"]["universe"]
+    if upath.exists():
+        active_universe_tickers = sorted(pd.read_parquet(upath)["ticker"].unique())
+    else:
+        active_universe_tickers = [c for c in close.columns if c != cfg["flight"]["market_ticker"]]
+    factors, unval, audit = build_share_unit_factors(
+        so_events, fridays, cfg_m, active_universe_tickers=active_universe_tickers)
     common = [t for t in sh.columns if t in raw.columns]
     raw_f = raw.reindex(fridays)[common]
     sh_c = sh[common]

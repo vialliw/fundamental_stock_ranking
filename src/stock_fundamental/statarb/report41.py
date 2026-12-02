@@ -89,10 +89,10 @@ def write_report41(cfg: dict, results: dict) -> Path:
             lines.append(f"| {h}d | infeasible rebalances | {cmp_['new_book_diag']['n_infeasible_rebalances']} / {cmp_['new_book_diag']['n_rebalances']} | | | |")
             if "gross_ratio_mean" in cmp_["new_book_diag"]:
                 lines.append(
-                    f"| {h}d | gross ratio mean/min/max | "
+                    f"| {h}d | certified gross ratio mean/min/p10 | "
                     f"{_fmt(cmp_['new_book_diag'].get('gross_ratio_mean'))} / "
                     f"{_fmt(cmp_['new_book_diag'].get('gross_ratio_min'))} / "
-                    f"{_fmt(cmp_['new_book_diag'].get('gross_ratio_max'))} | | | |")
+                    f"{_fmt(cmp_['new_book_diag'].get('gross_ratio_p10'))} | | | |")
         lines.append("")
 
     # diagnostics
@@ -159,6 +159,10 @@ def write_report41(cfg: dict, results: dict) -> Path:
                 "old_book": cmp_.get("old_book"),
                 "new_book": cmp_.get("new_book"),
                 "new_book_diag": cmp_.get("new_book_diag"),
+                # AM12(a) explicit machine-readable deployment disclosure.
+                "achieved_gross_distribution": (
+                    cmp_.get("new_book_diag", {}).get("achieved_gross_distribution")
+                ),
             }
     payload = {
         "report_date": date.today().isoformat(),
