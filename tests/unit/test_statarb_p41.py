@@ -112,9 +112,18 @@ def test_am7_expost_units_reconciliation_pre_split():
 
 
 def test_am1_share_jump_three_class_classification():
+    # AM13(a): a round candidate validates only when the share count stays
+    # within +/-25% cumulative drift of the immediate post-jump value over the
+    # up-to-3 following filings.  The events below are spaced so the 1.96x
+    # round-2 candidate has three stable post-split filings before the later
+    # capital action and data error occur.
     sh = pd.DataFrame({
-        "effective_date": pd.to_datetime(["2024-01-01", "2024-02-01", "2024-03-01", "2024-04-01"]),
-        "value": [100.0, 196.0, 431.2, 0.4],  # 1.96x round-2; 2.2x capital; 0.000927x data error
+        "effective_date": pd.to_datetime(["2024-01-01", "2024-02-01", "2024-03-01",
+                                          "2024-04-01", "2024-05-01", "2024-06-01",
+                                          "2024-07-01", "2024-08-01"]),
+        "value": [100.0, 196.0, 197.0, 195.0, 198.0, 431.2, 430.0, 0.4],
+        # 1.96x round-2 (validated, drift ~1%); then 2.177x capital action;
+        # then 0.00093x data error.
     })
     ev = detect_share_jumps(sh, 1.4)
     classes = [e["classification"] for e in ev.values()]
@@ -123,6 +132,129 @@ def test_am1_share_jump_three_class_classification():
     assert first["validated"] is True
     assert first["factor"] == pytest.approx(2.0)
     assert first["round_error"] == pytest.approx(0.02)
+    assert first["stability"]["passed"] is True
+    assert first["stability"]["n_filings"] == 3
+
+
+def test_am13a_qxo_pattern_serial_dilution_fails_stability_validation():
+    """AM13(a) QXO-pattern regression at ratio 30 (inside the [2,50] integer
+    cap): a jump to 30x followed by continued compounding dilution is serial
+    dilution masquerading as a split.  Post-jump drift beyond +/-25% of the
+    immediate post-jump value fails validation -> capital_action, no factor.
+    The real QXO 77.02x is additionally excluded at candidacy by the <=50
+    integer cap."""
+    rows = pd.DataFrame({
+        "ticker": ["QXO"] * 5,
+        "effective_date": pd.to_datetime(["2024-01-01", "2024-04-01", "2024-07-01",
+                                          "2024-10-01", "2025-01-01"]),
+        "shares_outstanding": [100.0, 3000.0, 3600.0, 4300.0, 5100.0],
+        # 30x jump candidate; post-jump drift 20%, then 43% (>25%) -> rejected.
+    })
+    factors, data_errors, audit = build_share_unit_factors(
+        share_events(rows, "shares_outstanding"), pd.DatetimeIndex(["2025-01-15"]),
+        {"split_jump_threshold": 1.4, "data_error_ticker_halt_frac": 1.0})
+    assert factors == {}
+    assert audit["class_counts"][ROUND_SPLIT] == 0
+    assert audit["class_counts"][CAPITAL_ACTION] == 1
+    rejected = audit["stability_rejected_candidates"]
+    assert len(rejected) == 1
+    assert rejected[0]["stability"]["passed"] is False
+    assert rejected[0]["stability"]["max_cumulative_drift"] > 0.25
+    # Real-scale QXO ratio 77.02 is not even a candidate (integer cap 50).
+    from stock_fundamental.statarb.mcap import classify_share_jump
+    assert classify_share_jump(77.02)[0] == DATA_ERROR  # extreme, non-round
+    assert classify_share_jump(77.02)[0] != ROUND_SPLIT
+
+
+def test_am13a_cifr_pattern_ratio_1147_rejected():
+    """AM13(a) CIFR-pattern regression: 11.47x is 4.3% off integer 11 — outside
+    the tightened 3% candidacy band — so it is never a split candidate.  Even
+    with a perfectly stable post-jump series it remains capital_action."""
+    rows = pd.DataFrame({
+        "ticker": ["CIFR"] * 4,
+        "effective_date": pd.to_datetime(["2024-01-01", "2024-04-01", "2024-07-01", "2024-10-01"]),
+        "shares_outstanding": [100.0, 1147.0, 1150.0, 1145.0],
+    })
+    factors, data_errors, audit = build_share_unit_factors(
+        share_events(rows, "shares_outstanding"), pd.DatetimeIndex(["2024-10-15"]),
+        {"split_jump_threshold": 1.4, "data_error_ticker_halt_frac": 1.0})
+    assert factors == {}
+    assert audit["class_counts"][ROUND_SPLIT] == 0
+    assert audit["class_counts"][CAPITAL_ACTION] == 1
+    # And a within-3% 11x jump with compounding dilution is rejected at the
+    # validation stage even though candidacy passes.
+    rows2 = rows.copy()
+    rows2["shares_outstanding"] = [100.0, 1103.0, 1250.0, 1420.0]  # 11.03x then +13.3%, +13.6% compounding
+    rows2["ticker"] = "CIFR2"
+    factors2, _, audit2 = build_share_unit_factors(
+        share_events(rows2, "shares_outstanding"), pd.DatetimeIndex(["2024-10-15"]),
+        {"split_jump_threshold": 1.4, "data_error_ticker_halt_frac": 1.0})
+    assert factors2 == {}
+    assert audit2["class_counts"][ROUND_SPLIT] == 0
+    assert audit2["stability_rejected_count"] == 1
+
+
+def test_am13a_genuine_large_splits_validate_with_small_drift():
+    """CMG/GOOGL/AMZN/AAPL-ratio patterns with post-split drift <5% must still
+    validate under the tightened 3% candidacy band (their real ratios are
+    0.1-0.7% off-integer)."""
+    from stock_fundamental.statarb.mcap import classify_share_jump
+    for observed, nearest in [(49.859, 50.0), (19.852, 20.0), (20.026, 20.0), (3.976, 4.0)]:
+        cls, factor = classify_share_jump(observed)
+        assert cls == ROUND_SPLIT
+        assert factor == pytest.approx(nearest)
+    rows = pd.DataFrame({
+        "ticker": ["CMG"] * 5,
+        "effective_date": pd.to_datetime(["2024-01-01", "2024-04-01", "2024-07-01",
+                                          "2024-10-01", "2025-01-01"]),
+        "shares_outstanding": [100.0, 4985.9, 4990.0, 4980.0, 4995.0],  # 49.859x, drift <0.2%
+    })
+    factors, data_errors, audit = build_share_unit_factors(
+        share_events(rows, "shares_outstanding"), pd.DatetimeIndex(["2025-01-15"]),
+        {"split_jump_threshold": 1.4, "data_error_ticker_halt_frac": 1.0})
+    assert len(factors["CMG"]) == 1
+    assert factors["CMG"][0][1] == pytest.approx(50.0)
+    dist = audit["validated_split_integer_distribution"]
+    assert dist.get("50") == 1
+    assert audit["stability_rejected_count"] == 0
+
+
+def test_am14_split_then_erroneous_old_scale_print_preserves_validated_factor():
+    """AM14 regression probe, verbatim: 100 -> 5000 (50:1 split) -> 5005
+    (stable) -> 100 (erroneous old-scale print) -> 5000 -> 5001.  The
+    erroneous print invalidates alone; the validated 50x factor AND the
+    correct post-split vintages survive."""
+    rows = pd.DataFrame({
+        "ticker": ["X"] * 6,
+        "effective_date": pd.to_datetime(["2024-01-01", "2024-02-01", "2024-03-01",
+                                          "2024-04-01", "2024-05-01", "2024-06-01"]),
+        "shares_outstanding": [100.0, 5000.0, 5005.0, 100.0, 5000.0, 5001.0],
+    })
+    grid = pd.DatetimeIndex(pd.to_datetime(
+        ["2024-01-15", "2024-02-15", "2024-03-15", "2024-04-15", "2024-05-15", "2024-06-15"]))
+    cfg_m = {"split_jump_threshold": 1.4,
+             "shares_preference": ["shares_outstanding"],
+             "data_error_ticker_halt_frac": 1.0}
+    factors, data_errors, audit = build_share_unit_factors(
+        share_events(rows, "shares_outstanding"), grid, cfg_m)
+    # The validated 50x factor survives.
+    assert len(factors["X"]) == 1
+    assert factors["X"][0][1] == pytest.approx(50.0)
+    assert factors["X"][0][0] == pd.Timestamp("2024-02-01")
+    # Only the erroneous old-scale print's vintage invalidates.
+    sh, tier, fd = pit_share_series(rows, grid, cfg_m, fallback_ok=False)
+    mask = invalidation_mask(data_errors, fd, grid)
+    assert not mask.loc[pd.Timestamp("2024-01-15"), "X"]   # pre-split vintage
+    assert not mask.loc[pd.Timestamp("2024-02-15"), "X"]   # correct post-split vintage survives
+    assert not mask.loc[pd.Timestamp("2024-03-15"), "X"]   # stable post-split vintage survives
+    assert mask.loc[pd.Timestamp("2024-04-15"), "X"]       # erroneous old-scale print
+    assert not mask.loc[pd.Timestamp("2024-05-15"), "X"]   # corrected vintage valid
+    assert not mask.loc[pd.Timestamp("2024-06-15"), "X"]
+    # Exactly one contiguous erroneous run covering only the bad print.
+    assert len(data_errors["X"]) == 1
+    run = data_errors["X"][0]
+    assert run["start"] == pd.Timestamp("2024-04-01")
+    assert run["end"] == pd.Timestamp("2024-05-01")
 
 
 def test_am11_openended_round_classification_cmg_and_real_large_splits():
@@ -143,10 +275,15 @@ def test_am11_openended_round_classification_cmg_and_real_large_splits():
         assert factor == pytest.approx(nearest)
     assert classify_share_jump(999.0)[0] == DATA_ERROR
     assert classify_share_jump(1.0 / 999.0)[0] == DATA_ERROR
-    # Literal AM11 dense-integer consequence: exact integers inside [2,100]
-    # are round even when they exceed the old closed 20x list.
+    # AM13(a): integers in [2,50] remain round candidates; integers above 50
+    # are excluded entirely (QXO 77.02x can no longer masquerade as a 77:1
+    # split) and near-integers outside the tightened 3% band (CIFR 11.47x is
+    # 4.3% off 11) are not candidates either.
     assert classify_share_jump(23.0)[0] == ROUND_SPLIT
     assert classify_share_jump(26.0)[0] == ROUND_SPLIT
+    assert classify_share_jump(52.0)[0] != ROUND_SPLIT  # 4% off 50 — outside the integer-ceiling band
+    assert classify_share_jump(77.02)[0] != ROUND_SPLIT
+    assert classify_share_jump(11.47)[0] != ROUND_SPLIT
 
 
 def test_am1_split_detection_uses_diluted_only_when_primary_absent():
@@ -275,7 +412,14 @@ def test_am11_oscillation_invalidates_bad_prints_and_emits_zero_phantom_factors(
     factors, data_errors, audit = build_share_unit_factors(
         share_events(rows, "shares_outstanding"), grid, cfg_m)
     assert factors == {}
-    assert audit["suppressed_round_transition_events"] == 3
+    # AM13(a) accounting note: the entry transition 100 -> 1 is a 1/100 ratio,
+    # outside the <=50 integer cap, so it is data_error rather than round; the
+    # intra-excursion 1 -> 50 jump fails post-event stability validation (the
+    # excursion-end print looks like compounding) and is capital_action.  Only
+    # the round-2 exit transition is a suppressed round event.  The material
+    # invariant is unchanged: zero factors can appear from the excursion.
+    assert audit["suppressed_round_transition_events"] == 1
+    assert audit["class_counts"][ROUND_SPLIT] == 1  # round-2 exit, suppressed
     assert len(data_errors["X"]) == 1
     assert data_errors["X"][0]["erroneous_values"] == [1.0, 50.0]
 

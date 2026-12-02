@@ -43,13 +43,16 @@ def detect_split_candidates(ratio: pd.Series, threshold: float) -> pd.Series:
     return jumps
 
 
-# AM11(a): open-ended round-ratio support.  Positive integers are dense
-# enough above ~10x that the literal 5% near-integer rule admits most ratios
-# in that region; that is the adjudicated trade-off which permits genuine
-# large splits (for example CMG's 50:1) while still excluding 999x-style
-# unit errors outside the integer ceiling.
+# AM13(a): round-ratio candidacy tightened.  5% bands of consecutive integers
+# overlap above 9.5x, so the AM11 dense-integer rule was non-discriminative and
+# serial-dilution jumps (QXO 77.02x, CIFR 11.47x) masqueraded as splits.  The
+# candidate stage is now within 3% of an integer in [2,50] (integers above 50
+# excluded entirely — genuine forward splits larger than 50:1 do not occur in
+# practice) or a half-integer n/2 for odd n in [3,15], or the inverse of either.
+# Candidacy alone is necessary but not sufficient: detect_share_jumps applies
+# the post-event stability validation stage on top.
 _ROUND_BASE_RATIOS = sorted(set(
-    [float(k) for k in range(2, 101)]
+    [float(k) for k in range(2, 51)]
     + [n / 2.0 for n in range(3, 16, 2)]
 ))
 _SIMPLE_RATIOS = _ROUND_BASE_RATIOS + [1.0 / r for r in _ROUND_BASE_RATIOS]
@@ -59,12 +62,13 @@ DATA_ERROR = "data_error"
 CAPITAL_ACTION = "capital_action"
 
 
-def classify_share_jump(ratio: float, roundness_tol: float = 0.05) -> tuple[str, float]:
-    """AM11(a) three-class jump classification.
+def classify_share_jump(ratio: float, roundness_tol: float = 0.03) -> tuple[str, float]:
+    """AM13(a) three-class jump classification (candidate stage).
 
-    (i) r (or 1/r) within 5% of a positive integer in [2,100], or within 5%
+    (i) r (or 1/r) within 3% of a positive integer in [2,50], or within 3%
         of a half-integer n/2 for odd n in [3,15], -> round_ratio_split
-        (adjust by the exact round ratio in the observed direction);
+        candidate (adjust by the exact round ratio in the observed direction),
+        SUBJECT to the post-event stability validation in detect_share_jumps;
     (ii) ratio > 25x or < 1/25x AND not round under (i) -> data_error;
     (iii) everything else -> capital_action (not adjusted).  The ordering is
         deliberate: a genuinely round extreme split such as CMG's 50:1 is a
@@ -80,25 +84,78 @@ def classify_share_jump(ratio: float, roundness_tol: float = 0.05) -> tuple[str,
 
 
 def detect_share_jumps(shares: pd.DataFrame, threshold: float,
-                       roundness_tol: float = 0.05) -> dict:
+                       roundness_tol: float = 0.03,
+                       stability_drift: float = 0.25,
+                       stability_filings: int = 3) -> dict:
     """Detect and classify jumps in the PIT share-count series for one ticker.
 
     shares: (effective_date, value) rows where effective_date is the knowledge
     (filing) date.  Returns {effective_date: event-dict}.  Backward-compatible
     keys are retained (`validated` means exactly the round-ratio-split class),
     plus AM7 `classification` and per-event observed/round ratios.
+
+    AM13(a) stage (ii): round-ratio candidacy is necessary but not sufficient.
+    A candidate is validated only when the share count remains within
+    +/- ``stability_drift`` cumulative drift of the immediate post-jump value
+    over the up-to-``stability_filings`` filings following the jump.  Serial
+    dilution keeps compounding after the jump, fails validation, and is
+    reclassified capital_action with the stability evidence retained on the
+    event.  Filings belonging to a reversion-proven erroneous run (AM11(b))
+    are excluded from the stability evidence — an erroneous old-scale print
+    cannot destroy a genuine split's validation (AM14).  When no post-jump
+    filings exist there is no contradicting evidence and the candidate
+    validates with ``n_filings == 0`` recorded.
     """
     s = shares.sort_values("effective_date")
     vals = s["value"].to_numpy(dtype=float)
     dates = s["effective_date"].to_numpy()
+    n = len(vals)
+    # Reversion-proven erroneous rows are not genuine share-count evidence.
+    bad_rows: set[int] = set()
+    if n >= 3:
+        for run in _data_error_value_runs(s, jump_threshold=threshold):
+            start = pd.Timestamp(run["start"])
+            end = run.get("end")
+            end = pd.Timestamp(end) if end is not None and not pd.isna(end) else None
+            for j in range(n):
+                dj = pd.Timestamp(dates[j])
+                if dj >= start and (end is None or dj < end):
+                    bad_rows.add(j)
     out = {}
-    for i in range(1, len(vals)):
+    for i in range(1, n):
         if vals[i - 1] <= 0 or vals[i] <= 0:
             continue
         r = float(vals[i] / vals[i - 1])
         if r >= threshold or r <= 1.0 / threshold:
             cls, nearest = classify_share_jump(r, roundness_tol)
             is_split = cls == ROUND_SPLIT
+            stability = None
+            if is_split:
+                post = vals[i]
+                checked = 0
+                max_drift = 0.0
+                passed = True
+                for j in range(i + 1, n):
+                    if checked >= stability_filings:
+                        break
+                    if j in bad_rows or vals[j] <= 0:
+                        continue
+                    drift = abs(float(vals[j] / post) - 1.0)
+                    max_drift = max(max_drift, drift)
+                    checked += 1
+                    if drift > stability_drift:
+                        passed = False
+                stability = {
+                    "n_filings": int(checked),
+                    "max_cumulative_drift": float(max_drift),
+                    "tolerance": float(stability_drift),
+                    "passed": bool(passed),
+                }
+                if not passed:
+                    # Serial dilution masquerading as a split: real capital
+                    # action, no unit-conversion factor.
+                    cls = CAPITAL_ACTION
+                    is_split = False
             out[pd.Timestamp(dates[i])] = {
                 "factor": float(nearest) if is_split else float(r),
                 "validated": bool(is_split),
@@ -106,6 +163,7 @@ def detect_share_jumps(shares: pd.DataFrame, threshold: float,
                 "ratio": r,
                 "nearest_simple": float(nearest),
                 "round_error": float(abs(r / nearest - 1.0)) if is_split else np.nan,
+                "stability": stability,
             }
     return out
 
@@ -164,6 +222,20 @@ def _data_error_value_runs(shares: pd.DataFrame, jumps: dict | None = None,
             stable_next = (1.0 / jump_threshold) < step < jump_threshold
             if stable_next:
                 terminal = k
+                break
+            # AM14: if the series instead jumps back to the POST-JUMP magnitude
+            # scale, the within-scale print is itself the erroneous transient
+            # and the post-jump reading is the stability-validated one — the
+            # reversion hypothesis collapses and this jump invalidates nothing.
+            # (Genuine-split probe 100 -> 5000 -> 5005 -> 100 -> 5000 -> 5001:
+            # the old-scale print must invalidate alone; the validated 50x
+            # factor and correct post-split vintages survive.)  The erroneous
+            # within-scale print is attributed by its own extreme-transition
+            # scan, which does find a stable terminal at the post-jump scale.
+            if (vals[k + 1] > 0
+                    and abs(np.log(float(vals[k + 1]) / float(vals[i]))) <= np.log(reversion_scale)):
+                within = []
+                terminal = None
                 break
             # Otherwise the within-scale print is itself jumping away again;
             # keep scanning for the stable resumption of the natural scale.
@@ -227,6 +299,7 @@ def build_share_unit_factors(shares_so: dict[str, pd.DataFrame],
     data_error_tickers = set()
     round_errors = []
     suppressed_round_events = 0
+    stability_rejected = []
 
     for t, sh in shares_so.items():
         ev = detect_share_jumps(sh, thr)
@@ -245,12 +318,19 @@ def build_share_unit_factors(shares_so: dict[str, pd.DataFrame],
             cls = e["classification"]
             counts[cls] += 1
             invalidation_boundary = pd.Timestamp(d) in suppressed_dates
-            event_rows.append({"ticker": t, "effective_date": d,
-                               "classification": cls, "ratio": e["ratio"],
-                               "nearest_simple": e["nearest_simple"],
-                               "round_error": e["round_error"],
-                               "invalidation_boundary": bool(invalidation_boundary),
-                               "factor_suppressed": bool(cls == ROUND_SPLIT and invalidation_boundary)})
+            stab = e.get("stability")
+            row = {"ticker": t, "effective_date": d,
+                   "classification": cls, "ratio": e["ratio"],
+                   "nearest_simple": e["nearest_simple"],
+                   "round_error": e["round_error"],
+                   "invalidation_boundary": bool(invalidation_boundary),
+                   "factor_suppressed": bool(cls == ROUND_SPLIT and invalidation_boundary)}
+            if stab is not None:
+                row["stability"] = stab
+                if not stab["passed"]:
+                    row["stability_rejected"] = True
+                    stability_rejected.append(row)
+            event_rows.append(row)
             if cls == ROUND_SPLIT:
                 round_errors.append(float(e["round_error"]))
                 if invalidation_boundary:
@@ -291,6 +371,16 @@ def build_share_unit_factors(shares_so: dict[str, pd.DataFrame],
         "data_error_ticker_share_denominator_source": denominator_source,
         "share_series_ticker_count": int(len(shares_so)),
         "suppressed_round_transition_events": int(suppressed_round_events),
+        # AM13(b) canonical-ratio sanity evidence: integer distribution of the
+        # validated (stability-passed, non-suppressed) split events.  Real
+        # world splits cluster at 2/3/4/5/10/20/50; inverse factors are
+        # reverse splits.
+        "validated_split_integer_distribution": _split_factor_distribution(factors),
+        # AM13(a) serial-dilution masquerade evidence: round candidates that
+        # failed post-event stability validation and were reclassified
+        # capital_action, enumerated with their drift evidence.
+        "stability_rejected_candidates": stability_rejected,
+        "stability_rejected_count": int(len(stability_rejected)),
         "data_error_value_runs": data_error_events,
         "mean_round_error": mean_round_error,
         "max_round_error": float(np.max(round_errors)) if round_errors else 0.0,
@@ -306,6 +396,18 @@ def build_share_unit_factors(shares_so: dict[str, pd.DataFrame],
             f"AM7 share-count data errors in {data_error_share:.2%} of active tickers "
             f"> {data_halt:.2%} — R1.2 halt")
     return factors, data_error_events, audit
+
+
+def _split_factor_distribution(factors: dict[str, list]) -> dict:
+    """{factor-label: count} over the validated split events that actually
+    enter the per-ticker factor series (stability-passed and not suppressed
+    by erroneous-excursion attribution)."""
+    dist: dict[str, int] = {}
+    for t in sorted(factors):
+        for d, f in factors[t]:
+            label = ("%g" % float(f))
+            dist[label] = dist.get(label, 0) + 1
+    return dict(sorted(dist.items(), key=lambda kv: -kv[1]))
 
 
 def factor_after(factors: list, D) -> float:
