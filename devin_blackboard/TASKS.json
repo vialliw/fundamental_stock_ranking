@@ -1055,7 +1055,7 @@
     "id": "P41-T10",
     "title": "Challenger delta review of P41 fix batch (T7-T9)",
     "role": "challenger",
-    "status": "todo",
+    "status": "in_progress",
     "depends_on": [
       "P41-T7",
       "P41-T8",
