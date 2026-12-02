@@ -1212,7 +1212,7 @@
     "id": "P41-T17",
     "title": "P4.1 v11 fix round: AM15 corpus corroboration + round-trip neutralization + evidence thresholds + split-aware stability + AM14 compound cases",
     "role": "executor",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "P41-T15"
     ],
