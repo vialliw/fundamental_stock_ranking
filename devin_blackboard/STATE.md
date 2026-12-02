@@ -3760,3 +3760,9 @@ C-A4 UNF direction CLASS_B→CLASS_A vs doc prose "into Common Stock"
 (critic, registered, depends_on P39-T2-F1) is READY — packets JSON +
 policy/convention block consumable as-is; certifier writes APPROVED
 reviews at review_at = 2026-10-30T20:00Z per R-P39-2.
+
+## P41-T5 — Challenger adversarial review — NEEDS-WORK (2026-12-02)
+
+Verdict NEEDS-WORK: 8 findings (3 blocking / 4 major / 1 minor). Blocking items: exact-construction false-infeasible proof, TTM gap/oracle shared blindness, and R1.2 mcap spec deviation/halt bypass.
+Detailed evidence is in the P41-T5 [CHALLENGER] EVENTS.log entry; implementation files untouched. Gates run: 17/17 p41+oracle tests and 18/18 oracle+pit tests pass.
+

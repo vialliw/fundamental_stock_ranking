@@ -946,7 +946,7 @@
     "id": "P41-T5",
     "title": "Challenger adversarial review of P4.1 implementation (T1-T3 commits)",
     "role": "challenger",
-    "status": "todo",
+    "status": "done",
     "depends_on": [
       "P41-T1",
       "P41-T2",
