@@ -733,8 +733,8 @@ def _cmd_classification_sync(args: argparse.Namespace) -> int:
 
 
 def _cmd_daily(args: argparse.Namespace) -> int:
-    """Orchestrated daily run (P2.0 cadence): prices → metrics →
-    classification-sync → reclassify → rank → export. Data staleness
+    """Orchestrated daily run (P2.0 cadence): prices →
+    classification-sync → reclassify → metrics → rank → export. Data staleness
     degrades to warnings with an as-of summary; only a missing
     snapshot is a hard failure (user directive — a working ranking
     beats a dead one)."""
@@ -894,6 +894,52 @@ def _cmd_reclassify(args: argparse.Namespace) -> int:
         db.close()
         print(f"reclassify: {changed}")
     return 0
+
+
+def _cmd_statarb(args: argparse.Namespace) -> int:
+    """P4.0 stat-arb/CSER research module."""
+    from .statarb.prices import load_config, load_or_fetch_panel
+    cfg = load_config()
+    step = args.step
+    if step == "build-universe":
+        from .statarb.universe import build_universe
+        uni = build_universe(cfg, load_or_fetch_panel(cfg, refresh=args.refresh))
+        print(f"universe: {len(uni)} (date,ticker) rows -> "
+              f"{cfg['paths']['out_dir']}/{cfg['paths']['universe']}")
+        return 0
+    if step == "build-residuals":
+        from .statarb.residuals import build_residuals
+        r = build_residuals(cfg, load_or_fetch_panel(cfg, refresh=args.refresh))
+        print(f"residuals: {len(r)} rows")
+        return 0
+    if step == "build-features":
+        from .statarb.features import build_features
+        f = build_features(cfg, load_or_fetch_panel(cfg, refresh=args.refresh))
+        print(f"features: {len(f)} rows, {len(f.columns)-2} features")
+        return 0
+    if step == "build-labels":
+        from .statarb.labels import build_labels
+        labs = build_labels(cfg, load_or_fetch_panel(cfg, refresh=args.refresh))
+        for h, df in labs.items():
+            print(f"labels_{h}d: {len(df)} rows")
+        return 0
+    if step == "backtest" or step == "report":
+        from .statarb.backtest import run_backtest
+        horizons = [args.horizon] if args.horizon else cfg["labels"]["horizons"]
+        results = {}
+        for h in horizons:
+            for m in ([args.model] if step == "backtest" else ["lgbm", "ridge"]):
+                res = run_backtest(cfg, h, model=m)
+                c = res["checks"]
+                print(f"H{h} {m}: IC={c['ic_mean']:.4f} t={c['ic_tstat']:.2f} "
+                      f"sharpe1x={c.get('sharpe_1x', float('nan')):.2f}")
+                results[(h, m)] = res
+        if step == "report":
+            from .statarb.report import write_report
+            out = write_report(cfg, results)
+            print(f"report: {out}")
+        return 0
+    return 1
 
 
 def _cmd_valuation_gate(args: argparse.Namespace) -> int:
@@ -1150,8 +1196,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("reclassify",
                    help="Refresh companies labels to current classify() (P3.6)")
     daily = sub.add_parser(
-        "daily", help="Orchestrated daily run: prices→metrics→sync→"
-                      "reclassify→rank→export (staleness = warning)")
+        "daily", help="Orchestrated daily run: prices→classification-sync→"
+                      "reclassify→metrics→rank→export (staleness = warning)")
     daily.add_argument("--date", type=str, default=None,
                        help="Analysis date YYYY-MM-DD (default: today)")
     daily.add_argument("--skip-prices", action="store_true", default=False,
@@ -1163,6 +1209,18 @@ def build_parser() -> argparse.ArgumentParser:
                           help="Measure-only OD4 activation telemetry (P3.6)")
     gate.add_argument("--date", type=str, default=None,
                       help="Snapshot date YYYY-MM-DD (default: latest)")
+    sa = sub.add_parser(
+        "statarb", help="P4.0 stat-arb/CSER research module "
+                        "(build-universe|build-residuals|build-features|"
+                        "build-labels|backtest|report)")
+    sa.add_argument("step", choices=[
+        "build-universe", "build-residuals", "build-features",
+        "build-labels", "backtest", "report"])
+    sa.add_argument("--horizon", type=int, default=None,
+                    help="Label horizon 5|20 (backtest; default: both)")
+    sa.add_argument("--model", choices=["lgbm", "ridge"], default="lgbm")
+    sa.add_argument("--refresh", action="store_true", default=False,
+                    help="Re-pull the flight price panel before building")
 
     return parser
 
@@ -1198,6 +1256,7 @@ def main(argv: list[str] | None = None) -> int:
         "reclassify": _cmd_reclassify,
         "daily": _cmd_daily,
         "valuation-gate": _cmd_valuation_gate,
+        "statarb": _cmd_statarb,
     }
     try:
         return handlers[args.command](args)

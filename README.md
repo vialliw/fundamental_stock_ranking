@@ -63,7 +63,8 @@ Classification (SIC) code mappings:
   new feed existed, so history rebuilds as new snapshots accumulate.
 - The valuation activation gate (called "OD4" in project docs — a set of
   objective pass/fail conditions) is **not yet passed**: coverage is
-  52.3% (needs 70%) and 5 of 11 sectors are below their coverage floor.
+  55.8% as of the 2026-12-01 snapshot (needs 70%) and 4 of 11 sectors
+  are below their coverage floor.
 - Daily routine: one orchestrated command — `daily`
   (prices → classification-sync → reclassify → metrics → rank → export),
   then `screen` / `stock-profile` / `valuation-gate` for analysis.
@@ -74,9 +75,9 @@ Classification (SIC) code mappings:
   after two consecutive `P2.0` snapshots meet the activation gate —
   at least 70% of companies scored, at most 20% without a peer group,
   and at least 50% coverage inside every large sector. Currently held
-  back by overall coverage (52.3%) and five thin sectors: Consumer
-  Defensive, Real Estate, Basic Materials, Communication Services, and
-  Utilities.
+  back by overall coverage (55.8% on 2026-12-01) and four thin sectors:
+  Communication Services (26%), Real Estate (27%), Basic Materials
+  (38%), and Utilities (47%).
 - **Coverage push toward 70%**: the remaining unscored companies are
   mostly thin industry groups and names missing metric data — this
   improves as more fundamental data accumulates.
@@ -110,6 +111,11 @@ Classification (SIC) code mappings:
 - **Interpretation packs** — a capped list of top companies overall and
   per sector, each with prompts, metadata, and per-company strengths and
   weaknesses, ready for a large language model to summarize.
+- **Long/short candidates** — a daily report (`scripts/longshort_report.py`)
+  that pairs the strongest long candidate with the weakest short
+  candidate inside each industry, using tiered quality/valuation
+  thresholds; published to `reports/` and pushed to GitHub by the
+  scheduled job.
 - **Bulk download foundation** — can fetch the SEC's quarterly bulk
   financial-statement datasets.
 - **Offline unit tests** — sanitized real Apple Inc. (ticker `AAPL`)
@@ -221,7 +227,12 @@ python -m stock_fundamental.cli <command> [options]
 | `classification-reconcile` | Import classification with full provenance | `python -m stock_fundamental.cli classification-reconcile` |
 | `reclassify` | Refresh the company label cache | `python -m stock_fundamental.cli reclassify` |
 | `valuation-gate` | Measure activation-gate conditions (read-only) | `python -m stock_fundamental.cli valuation-gate` |
+| `classification-sync` | Pull canonical labels from the classification feed | `python -m stock_fundamental.cli classification-sync` |
+| `classification-import` | Import classification observations with provenance | `python -m stock_fundamental.cli classification-import` |
+| `classification-audit` | Audit classification coverage and provenance | `python -m stock_fundamental.cli classification-audit` |
+| `validate` | Validate securities identity and ranking output | `python -m stock_fundamental.cli validate` |
 | `pipeline` | Run the whole workflow end-to-end | `python -m stock_fundamental.cli pipeline` |
+| `daily` | Orchestrated production run (see below) | `python -m stock_fundamental.cli daily` |
 
 `pipeline` is equivalent to:
 `validate-config` → `ingest` → `normalize` → `metrics` → `rank` → `export`.
@@ -264,6 +275,16 @@ python -m stock_fundamental.cli export                       # latest files
 python -m stock_fundamental.cli screen --date <date>          # saved screens
 python -m stock_fundamental.cli stock-profile --ticker AAPL   # one company
 python -m stock_fundamental.cli valuation-gate                # activation-gate report
+python scripts\longshort_report.py                            # long/short candidates
+```
+
+The long/short report is a standalone script (not a CLI subcommand):
+
+```powershell
+python scripts\longshort_report.py                  # latest ranking parquet → stdout + file
+python scripts\longshort_report.py --date 2026-12-01
+python scripts\longshort_report.py --no-file        # stdout only
+python scripts\longshort_report.py --publish        # + commit reports/ and push to GitHub
 ```
 
 Individual commands remain available for manual control (see the
@@ -282,6 +303,9 @@ after each session, once the provider's daily bar is settled, so
 mornings and post-holiday mornings exit quietly without running;
 early-close days still run the next morning. It uses `pythonw.exe`, so
 no console window appears; output goes to `data/output/daily_task.log`.
+When `daily` exits 0 the wrapper also runs
+`scripts/longshort_report.py --quiet --publish`, which writes
+`reports/longshort_report_<date>.md` and pushes it to GitHub.
 
 ```powershell
 # dry-run the session-date check (evaluates yesterday by default)
@@ -299,6 +323,8 @@ Start-ScheduledTask -TaskName 'FundamentalRanking-Daily'
 - `data/output/daily_task.log` — full transcript with exit codes.
 - `data/output/daily_run_*.json` exists only on fully completed runs;
   its absence for a trading day means the run did not finish.
+- the `check_daily_job` agent skill (`.devin/skills/check_daily_job`)
+  reports the last run's status in one step.
 
 ### Recovering missed days
 
@@ -395,6 +421,11 @@ raw SEC cache, and outputs sync to a Cloudflare R2 bucket
 | `valuation_gate_<date>.{md,json}` | `valuation-gate` | OD4 activation-gate report |
 | `daily_run_<run_id>.json` | `daily` | machine-readable run summary + data-as-of dates |
 | `classification_audit.csv`, `classification_remediation_report.json` | `classification-audit` / `classification-reconcile` | manual classification audit artifacts |
+
+Separately, **`reports/` at the repo root** (git-tracked, pushed by the
+scheduled job) holds the published deliverables:
+`longshort_report_<date>.md` — the industry-paired long/short candidate
+report — and `daily_<date>/` bundles with that day's run artifacts.
 
 ## How the ranking score is built
 
