@@ -1035,7 +1035,7 @@
     "id": "P41-T9",
     "title": "P4.1 AM1 mcap hardening: classification per amended spec, PIT end-to-end test, halt criteria per AM1",
     "role": "executor",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "P41-T1"
     ],

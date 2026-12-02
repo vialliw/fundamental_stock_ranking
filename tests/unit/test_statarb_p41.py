@@ -8,8 +8,14 @@ import pytest
 from stock_fundamental.statarb.book import (HysteresisState, constraint_matrix,
                                             score_weights, _linear_project)
 from stock_fundamental.statarb.groups import resolve_groups
-from stock_fundamental.statarb.mcap import (detect_split_candidates,
-                                            invalidation_mask,
+from stock_fundamental.statarb.mcap import (CAPITAL_ACTION, DATA_ERROR,
+                                            ROUND_SPLIT,
+                                            build_share_unit_factors,
+                                            detect_share_jumps,
+                                            detect_split_candidates,
+                                            factor_after, invalidation_mask,
+                                            pit_share_series, preferred_share_events, share_events,
+                                            unit_factor_matrix,
                                             validate_candidates)
 from stock_fundamental.statarb.verify import nw_tstat
 
@@ -70,21 +76,118 @@ def test_validate_candidates_concordance():
 
 
 def test_pit_safety_mcap_before_filing():
-    """Split at effective E with share evidence filed at F > E: mcap at D in
-    [E, F) must use only price-ratio data <= D. The factor is price-only by
-    construction, so a synthetic split series must produce continuous mcap
-    across E regardless of when the filing arrives."""
-    idx = pd.date_range("2024-01-01", periods=20, freq="B")
-    raw = pd.Series(100.0, index=idx)
-    adj = pd.Series(100.0, index=idx)
-    E = idx[10]
-    raw.loc[E:] = 50.0          # 2:1 split — raw halves overnight
-    # adj stays continuous (economic value unchanged)
-    ratio = adj / raw
-    jumps = detect_split_candidates(ratio, 1.4)
-    assert len(jumps) == 1 and jumps.index[0] == E
-    # factor doubles from E onward — price-only, no filing reference
-    assert abs(jumps.iloc[0] - 2.0) < 1e-9
+    """AM1 end-to-end PIT: introducing a synthetic share filing at F must not
+    change mcap at valuation dates D in [E,F), where E is the economic split
+    date.  This exercises the production share-series -> event -> conversion
+    -> mcap chain, not merely the jump detector."""
+    F0 = pd.Timestamp("2024-01-05")
+    E = pd.Timestamp("2024-02-01")
+    D = pd.Timestamp("2024-02-15")
+    F = pd.Timestamp("2024-03-01")
+    dates = pd.DatetimeIndex([F0, E, D, F, pd.Timestamp("2024-03-15")])
+    cfg_m = {"split_jump_threshold": 1.4,
+             "shares_preference": ["shares_outstanding"]}
+
+    def regime_with_future_filing(include_filing: bool) -> pd.DataFrame:
+        rows = [{"ticker": "X", "effective_date": F0, "shares_outstanding": 100.0}]
+        if include_filing:
+            rows.append({"ticker": "X", "effective_date": F, "shares_outstanding": 200.0})
+        return pd.DataFrame(rows)
+
+    def construct_mcap(regime: pd.DataFrame) -> pd.DataFrame:
+        so_events = share_events(regime, "shares_outstanding")
+        factors, data_errors, audit = build_share_unit_factors(so_events, dates, cfg_m)
+        assert audit["class_counts"][ROUND_SPLIT] == (1 if len(regime) == 2 else 0)
+        sh, tier, fd = pit_share_series(regime, dates, cfg_m, fallback_ok=False)
+        conv = unit_factor_matrix(factors, fd, dates)
+        px = pd.DataFrame(10.0, index=dates, columns=sh.columns)
+        inv = invalidation_mask(data_errors, fd, dates).reindex(columns=sh.columns, fill_value=False)
+        return sh * px * conv.where(~inv, other=np.nan)
+
+    without_future = construct_mcap(regime_with_future_filing(False))
+    with_future = construct_mcap(regime_with_future_filing(True))
+    pre_filing_dates = dates[(dates >= E) & (dates < F)]
+    assert D in pre_filing_dates
+    pd.testing.assert_frame_equal(with_future.loc[pre_filing_dates],
+                                  without_future.loc[pre_filing_dates])
+    # Direct factor property: the same future event is invisible before F.
+    evs = [(F, 2.0)]
+    assert factor_after(evs, F0, D) == pytest.approx(1.0)
+    assert factor_after(evs, F0, F) == pytest.approx(2.0)
+    # The future filing becomes visible only at F itself.
+    assert with_future.loc[D, "X"] == pytest.approx(1000.0)
+    assert with_future.loc[F, "X"] == pytest.approx(2000.0)
+
+
+def test_am1_share_jump_three_class_classification():
+    sh = pd.DataFrame({
+        "effective_date": pd.to_datetime(["2024-01-01", "2024-02-01", "2024-03-01", "2024-04-01"]),
+        "value": [100.0, 196.0, 431.2, 21.56],  # 1.96x round-2; 2.2x capital; 0.05x data error
+    })
+    ev = detect_share_jumps(sh, 1.4)
+    classes = [e["classification"] for e in ev.values()]
+    assert classes == [ROUND_SPLIT, CAPITAL_ACTION, DATA_ERROR]
+    first = next(iter(ev.values()))
+    assert first["validated"] is True
+    assert first["factor"] == pytest.approx(2.0)
+    assert first["round_error"] == pytest.approx(0.02)
+
+
+def test_am1_split_detection_uses_diluted_only_when_primary_absent():
+    regime = pd.DataFrame({
+        "ticker": ["X", "X"],
+        "effective_date": pd.to_datetime(["2024-01-01", "2024-02-01"]),
+        "diluted_shares": [100.0, 200.0],
+    })
+    cfg = {"shares_preference": ["shares_outstanding", "diluted_shares"]}
+    ev = preferred_share_events(regime, cfg, fallback_ok=True)
+    assert "X" in ev
+    jumps = detect_share_jumps(ev["X"], 1.4)
+    assert len(jumps) == 1 and next(iter(jumps.values()))["classification"] == ROUND_SPLIT
+    # Fallback rejection means the diluted-only series is not used for adjustment.
+    assert preferred_share_events(regime, cfg, fallback_ok=False) == {}
+
+
+def test_am1_capital_actions_not_adjusted_or_invalidated():
+    sh = pd.DataFrame({"effective_date": pd.to_datetime(["2024-01-01", "2024-02-01"]),
+                       "value": [100.0, 220.0]})
+    factors, data_errors, audit = build_share_unit_factors(
+        {"X": sh}, pd.DatetimeIndex(["2024-02-01"]), {"split_jump_threshold": 1.4})
+    assert factors == {}
+    assert data_errors == {}
+    assert audit["class_counts"][CAPITAL_ACTION] == 1
+    assert audit["class_counts"][ROUND_SPLIT] == 0
+    assert audit["events"][0]["classification"] == CAPITAL_ACTION
+
+
+def test_am1_halts_on_data_error_share_over_five_percent_active_tickers():
+    cfg = {"split_jump_threshold": 1.4}
+    series = {}
+    # 10 active tickers; one data-error ticker = 10% > 5% halt threshold.
+    for i in range(10):
+        t = f"T{i}"
+        if i == 0:
+            series[t] = pd.DataFrame({"effective_date": pd.to_datetime(["2024-01-01", "2024-02-01"]),
+                                      "value": [100.0, 1200.0]})
+        else:
+            series[t] = pd.DataFrame({"effective_date": pd.to_datetime(["2024-01-01"]),
+                                      "value": [100.0]})
+    with pytest.raises(RuntimeError, match="data errors"):
+        build_share_unit_factors(series, pd.DatetimeIndex(["2024-02-01"]), cfg)
+
+
+def test_am1_halts_on_systematic_round_ratio_error_over_five_percent_aggregate():
+    cfg = {"split_jump_threshold": 1.4}
+    # Three independent +2.5% round-class observations compound to >5% aggregate
+    # same-direction error even though each is inside the 3% class tolerance.
+    series = {}
+    for i in range(3):
+        series[f"T{i}"] = pd.DataFrame({
+            "effective_date": pd.to_datetime(["2024-01-01", "2024-02-01"]),
+            "value": [100.0, 205.0],  # implied 2.05 vs round 2.0 = +2.5%
+        })
+    with pytest.raises(RuntimeError, match="systematic adjustment error"):
+        build_share_unit_factors(series, pd.DatetimeIndex(["2024-02-01"]), cfg)
 
 
 def test_invalidation_mask_span():

@@ -98,7 +98,8 @@ statarb:
     fallback_bias_reject: 0.05     # |median ratio - 1| above this rejects fallback
     concordance_window_days: 120   # split validation: share-count jump within +-120d
     concordance_tol: 0.10          # ratio tolerance +-10%
-    discordance_halt_frac: 0.25    # systematic discordance share halting R1.2
+    round_ratio_error_halt_frac: 0.05  # AM1 systematic round-ratio adjustment-error halt
+    data_error_ticker_halt_frac: 0.05  # AM1 data-error share of active tickers halt
 
   # P4.1 R1.6 ridge inner CV + R1.7 Newey-West
   model_cv:

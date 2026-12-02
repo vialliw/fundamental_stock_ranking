@@ -115,27 +115,25 @@ def build_features(cfg: dict, panel: pd.DataFrame | None = None,
     # to current units (verified on AAPL 2020 4:1), so the spec's price-ratio
     # jump detection is impossible; splits are detected from dei share-count
     # jumps instead. Since prices are in current units:
-    #   mcap(D) = shares(F) x panel_price(D) x Pi_splits(F->now]
-    # — the factor converts the filing-vintage share count into current units;
-    # events in (F,D] cancel out (pure units conversion, no economic content).
-    from .mcap import (build_share_unit_factors, factor_after, invalidation_mask,
-                       pit_share_series, quantify_fallback, share_events)
+    #   mcap(D) = shares(F) x panel_price(D) x Pi_splits((F,D] knowable at D)
+    # — AM1: conversion events are keyed by knowledge date and events after the
+    # valuation date D are invisible.
+    from .mcap import (build_share_unit_factors, invalidation_mask,
+                       pit_share_series, preferred_share_events, quantify_fallback,
+                       unit_factor_matrix)
     cfg_m = cfg.get("mcap", {})
     fb = quantify_fallback(regime, cfg_m)
     fallback_ok = not fb["fallback_rejected"]
     sh, tier, fdates = pit_share_series(regime, fridays, cfg_m, fallback_ok)
-    so_events = share_events(regime, "shares_outstanding")
+    so_events = preferred_share_events(regime, cfg_m, fallback_ok)
     factors, unval, audit = build_share_unit_factors(so_events, fridays, cfg_m)
     common = [t for t in sh.columns if t in raw.columns]
     raw_f = raw.reindex(fridays)[common]
     sh_c = sh[common]
     fd_c = fdates[common]
-    conv = pd.DataFrame(1.0, index=fridays, columns=common)
-    for t in common:
-        if t not in factors:
-            continue
-        fdv = pd.to_datetime(fd_c[t])
-        conv[t] = [factor_after(factors[t], v) if pd.notna(v) else 1.0 for v in fdv]
+    # AM1 strict knowledge-date construction: at each valuation date D only
+    # split events knowable <= D may enter the conversion factor.
+    conv = unit_factor_matrix(factors, fd_c, fridays)
     mcap_mat = sh_c * raw_f * conv
     inv = invalidation_mask(unval, fd_c, fridays).reindex(columns=common, fill_value=False)
     mcap_mat = mcap_mat.where(~inv)
