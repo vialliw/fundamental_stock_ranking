@@ -1691,7 +1691,7 @@
     "id": "P42-T6",
     "title": "Challenger delta review of P42-T5",
     "role": "challenger",
-    "status": "todo",
+    "status": "in_progress",
     "depends_on": [
       "P42-T5"
     ],
