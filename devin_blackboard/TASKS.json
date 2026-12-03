@@ -1546,7 +1546,7 @@
     "id": "P42-T1",
     "title": "P4.2 alpha decomposition: proper feature-subset refits (FUND_ONLY/FUND_PURE_ONLY/PRICE_ONLY/MINUS_REVERSAL/REVERSAL_ONLY), reversal-residualized IC, decile economics reconciliation, ablation-bug documentation",
     "role": "executor",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [],
     "input_files": [
       "docs/tasks/P4.2_alpha_decomposition.md",
