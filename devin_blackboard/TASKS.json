@@ -1947,7 +1947,7 @@
     "id": "P44-T1",
     "title": "Factor-attribution verification probes (external-review checks): (a) within-top-decile rank monotonicity/IC; (b) score vs characteristics orthogonalization (beta, size, vol, ADV, momentum) — does IC collapse to ~0; (c) long-book monthly excess vs market beta attribution; (d) score correlation with low-vol/liquidity proxies",
     "role": "executor",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [],
     "input_files": [
       "src/stock_fundamental/statarb/longhorizon43.py",
