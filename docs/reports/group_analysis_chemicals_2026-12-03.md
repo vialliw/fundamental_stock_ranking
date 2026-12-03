@@ -1,6 +1,6 @@
 # Group Analysis — Chemicals (sector: Basic Materials)
 
-**As-of:** 2026-12-03 (prices through 2026-12-02)  ·  **Universe:** 1125 ranked names  ·  **Sector:** Basic Materials (50 names)  ·  **Peer group:** Chemicals (5 names)  ·  **Focus:** REX
+**As-of:** 2026-12-03 (prices through 2026-12-02)  ·  **Universe:** 1125 ranked names  ·  **Sector:** Basic Materials (50 names)  ·  **Peer group:** Chemicals (5 names)  ·  **Focus:** DOW
 
 > Generated from the PIT ranking snapshot + reconstructed yfinance price history. Descriptive analytics only — no certified edge claims.
 
@@ -32,9 +32,9 @@
 | Ticker | Rank | Comp | PG rk | Bucket | Status | Grw | Prof | Cash | Bal | Stab | DQ |
 |---|---:|---:|---:|---|---|---:|---:|---:|---:|---:|---:|
 | ASIX | 624 | 49.4 | 1/5 | MID | WEAK | 51 | 45 | 60 | 45 | 49 | 40 |
-| REX **←** | 741 | 47.3 | 2/5 | MID | INSUFFICIENT_DATA | 42 | 50 | 50 | 61 | 50 | 15 |
+| REX | 741 | 47.3 | 2/5 | MID | INSUFFICIENT_DATA | 42 | 50 | 50 | 61 | 50 | 15 |
 | NPT | 1008 | 39.2 | 3/5 | BOTTOM 20% | INSUFFICIENT_DATA | 50 | 24 | 22 | 67 | 50 | 12 |
-| DOW | 1094 | 33.2 | 4/5 | BOTTOM 5% | HIGH_RISK | 41 | 25 | 23 | 54 | 28 | 60 |
+| DOW **←** | 1094 | 33.2 | 4/5 | BOTTOM 5% | HIGH_RISK | 41 | 25 | 23 | 54 | 28 | 60 |
 | CE | 1104 | 32.5 | 5/5 | BOTTOM 5% | HIGH_RISK | 44 | 18 | 31 | 39 | 46 | 70 |
 
 ## 3. Fundamentals — key metrics
@@ -80,20 +80,20 @@ _Note: `share_dilution` is unadjusted share-count growth — splits read as dilu
 | DOW | 8 | 7.8% | -3.6% | -8.0% |
 | CE | 10 | 12.7% | 8.4% | -3.6% |
 
-## 6. REX spotlight
+## 6. DOW spotlight
 
-- **Rank:** 741/1125 overall · 2/5 peer group · 32/50 sector · bucket MID · status INSUFFICIENT_DATA
-- **Score card:** composite 47.3 | growth 42 | profitability 50 | cash-gen 50 | balance 61 | stability 50
-- **Fundamentals:** rev growth — · op margin — · ROIC — · FCF margin — · ND/EBITDA —
-- **1y price:** 5.1% (-6.7% vs EW universe median)
+- **Rank:** 1094/1125 overall · 4/5 peer group · 47/50 sector · bucket BOTTOM 5% · status HIGH_RISK
+- **Score card:** composite 33.2 | growth 41 | profitability 25 | cash-gen 23 | balance 54 | stability 28
+- **Fundamentals:** rev growth -2.6% · op margin -4.5% · ROIC — · FCF margin -0.9% · ND/EBITDA —
+- **1y price:** 26.6% (14.8% vs EW universe median)
 - **Why good:** —
-- **Why bad:** Share dilution; Low data confidence; Moderate Growth (score 42.0); Moderate Profitability (score 50.0); Moderate Cash Generation (score 50.0)
-- **Flags:** red=DILUTION; LOW_DATA_CONFIDENCE · positive=none
+- **Why bad:** Negative free cash flow; Moderate Growth (score 40.7); Weak Profitability (score 25.1); Weak Cash Generation (score 23.4); Moderate Balance Sheet (score 53.6)
+- **Flags:** red=NEGATIVE_FCF · positive=none
 
 ## 7. Strategy context (P4.x certified findings)
 
 - Top-decile membership: 0 names (best = ASIX at rank 624); bottom-decile: 2 names (worst = CE at 1104). Mid-book names carry only small residual weights in the certified weekly book.
-- REX rank 741: mid-book — not a concentrated-book candidate in either direction.
+- DOW rank 1094: bottom-decile — concentrated-short candidate.
 
 ## Caveats
 
