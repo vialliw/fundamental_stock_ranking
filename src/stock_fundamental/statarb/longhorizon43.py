@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from statistics import NormalDist
@@ -21,7 +22,7 @@ import pandas as pd
 from .decomp42 import assign_deciles
 from .experiments import half_spread_bps, retail_event_cost_details, retail_settings
 from .groups import resolve_groups
-from .labels import _forward_ret
+from .labels import _forward_ret, _ols_beta
 from .prices import load_config, load_or_fetch_panel, pivot
 from .residuals import load_sic_classification
 from .universe import friday_grid
@@ -309,7 +310,7 @@ def nonoverlapping_grid_inference(spread: pd.Series, entry_positions: pd.Series,
     return {"step_feature_dates": int(step), "n_grids": int(step),
             "minimum_entry_gap_trading_days": float(np.min(pos.diff().dropna())) if len(pos) > 1 else np.nan,
             "grids": grids, "aggregate": aggregate,
-            "interpretation": "offset grids are alternative partitions, not independent replications"}
+            "interpretation": "offset grids are alternative partitions, not additional non-overlapping replications"}
 
 
 def overlapping_inference(spread: pd.Series, horizon: int) -> dict:
@@ -330,6 +331,233 @@ def overlapping_inference(spread: pd.Series, horizon: int) -> dict:
     }
 
 
+def assign_decile_column_fast(df: pd.DataFrame, pred_col: str = "pred",
+                              n_deciles: int = 10) -> pd.DataFrame:
+    """Return rows with deterministic within-date deciles, matching decile_mean_matrix."""
+    clean = df.dropna(subset=[pred_col]).copy()
+    if clean.empty:
+        clean["decile"] = []
+        return clean
+    gd = clean.groupby("date", sort=True)
+    n = gd[pred_col].transform("size").astype(float)
+    r = gd[pred_col].rank(method="first")
+    clean["decile"] = np.ceil(r / n * n_deciles).clip(1, n_deciles).astype(int)
+    return clean[n >= n_deciles].copy()
+
+
+def spy_horizon_returns(labels: pd.DataFrame, panel: pd.DataFrame,
+                        market_ticker: str = "SPY") -> pd.Series:
+    """Exact open-to-close horizon return of the market ticker for each label date."""
+    close = pivot(panel, "Close")
+    open_ = pivot(panel, "Open")
+    if market_ticker not in close.columns:
+        return pd.Series(dtype=float)
+    meta = labels.drop_duplicates("date").set_index("date")[["entry_pos", "exit_pos"]].dropna()
+    c = close[market_ticker].to_numpy(dtype=float)
+    o = open_[market_ticker].to_numpy(dtype=float)
+    vals = []
+    for ei, xi in zip(meta["entry_pos"].astype(int), meta["exit_pos"].astype(int)):
+        vals.append(c[xi] / o[ei] - 1.0 if 0 <= ei < len(c) and 0 <= xi < len(c) else np.nan)
+    return pd.Series(vals, index=pd.DatetimeIndex(meta.index), name="spy_fwd_ret")
+
+
+def beta_volatility_frame(labels: pd.DataFrame, panel: pd.DataFrame,
+                          market_ticker: str = "SPY", window: int = 120) -> pd.DataFrame:
+    """Trailing and forward beta/volatility measurements for each label row.
+
+    Trailing beta is the exact labels.py rolling OLS slope fitted on data <= the
+    feature date.  Trailing volatility is the same-window daily-return standard
+    deviation, annualized.  Forward values are realized inside the entry-to-exit
+    holding window and are measurement diagnostics, never model inputs.
+    """
+    close = pivot(panel, "Close")
+    ret = close.pct_change(fill_method=None)
+    if market_ticker not in ret.columns:
+        raise ValueError(f"market ticker {market_ticker} absent from price panel")
+    feature_dates = pd.DatetimeIndex(sorted(labels["date"].unique()))
+    beta_wide = _ols_beta(ret.drop(columns=[market_ticker]), ret[market_ticker], int(window))
+    vol_wide = ret.drop(columns=[market_ticker]).rolling(int(window), min_periods=int(window)).std() * math.sqrt(TRADING_DAYS_PER_YEAR)
+    b_at = beta_wide.reindex(feature_dates, method="ffill")
+    v_at = vol_wide.reindex(feature_dates, method="ffill")
+    tb = b_at.stack().rename("trailing_beta_120d").reset_index()
+    tb.columns = ["date", "ticker", "trailing_beta_120d"]
+    tv = v_at.stack().rename("trailing_vol_120d_ann").reset_index()
+    tv.columns = ["date", "ticker", "trailing_vol_120d_ann"]
+    out = tb.merge(tv, on=["date", "ticker"], how="outer")
+
+    arr = ret.to_numpy(dtype=float, copy=False)
+    tickers = np.array(ret.columns)
+    mi = int(ret.columns.get_loc(market_ticker))
+    meta = labels.drop_duplicates("date")[["date", "entry_pos", "exit_pos"]].dropna()
+    recs = []
+    for row in meta.itertuples(index=False):
+        ei, xi = int(row.entry_pos), int(row.exit_pos)
+        if ei < 0 or xi >= arr.shape[0] or xi < ei:
+            continue
+        Y = arr[ei:xi + 1, :]
+        x = Y[:, mi]
+        valid = np.isfinite(Y) & np.isfinite(x[:, None])
+        n = valid.sum(axis=0).astype(float)
+        xsum = np.where(valid, x[:, None], 0.0).sum(axis=0)
+        ysum = np.where(valid, Y, 0.0).sum(axis=0)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            xm = xsum / n
+            ym = ysum / n
+            xc = np.where(valid, x[:, None] - xm, 0.0)
+            yc = np.where(valid, Y - ym, 0.0)
+            denom = np.maximum(n - 1.0, 1.0)
+            cov = (xc * yc).sum(axis=0) / denom
+            varx = (xc * xc).sum(axis=0) / denom
+            vary = (yc * yc).sum(axis=0) / denom
+            fbeta = cov / np.where(np.abs(varx) > 1e-12, varx, np.nan)
+            fvol = np.sqrt(vary) * math.sqrt(TRADING_DAYS_PER_YEAR)
+            fbeta[n < 20] = np.nan
+            fvol[n < 2] = np.nan
+        recs.append(pd.DataFrame({
+            "date": pd.Timestamp(row.date),
+            "ticker": tickers,
+            "forward_beta_window": fbeta,
+            "forward_vol_window_ann": fvol,
+        }))
+    fwd = pd.concat(recs, ignore_index=True) if recs else pd.DataFrame(
+        columns=["date", "ticker", "forward_beta_window", "forward_vol_window_ann"])
+    out = out.merge(fwd, on=["date", "ticker"], how="outer")
+    out["date"] = pd.to_datetime(out["date"]).astype("datetime64[ns]")
+    return out
+
+
+def long_short_decomposition(merged: pd.DataFrame, entry_positions: pd.Series,
+                             horizon: int, spy_fwd: pd.Series) -> dict:
+    """Separate long-side, benchmark-excess, and short-leg economics.
+
+    The short-leg contribution is the negative of bottom-decile excess return:
+    positive values mean shorting the bottom decile added benchmark-relative
+    return; negative values mean the short leg cost money.  Long-short is thus
+    decomposed instead of being treated as the default retail object.
+    """
+    need = ["pred", "fwd_ret", "resid_industry"]
+    work = merged.dropna(subset=["pred", "fwd_ret"]).copy()
+    if work.empty:
+        return {}
+    work = assign_decile_column_fast(work)
+    work["excess_equal_weight"] = work["fwd_ret"] - work.groupby("date")["fwd_ret"].transform("mean")
+    smap = work["date"].map(pd.Series(spy_fwd)).astype(float) if len(spy_fwd) else np.nan
+    work["spy_fwd_ret"] = smap
+    work["excess_spy"] = work["fwd_ret"] - work["spy_fwd_ret"]
+    work["excess_industry_median"] = work["resid_industry"]
+
+    scale = annualization_scale(horizon)
+    benchmarks = {
+        "equal_weight_universe": "excess_equal_weight",
+        "spy": "excess_spy",
+        "industry_median": "excess_industry_median",
+    }
+    out = {"horizon_days": int(horizon), "benchmarks": {}, "raw_totals": {}}
+    raw_mat = work.pivot_table(index="date", columns="decile", values="fwd_ret", aggfunc="mean", observed=True)
+    for dec, side in [(1, "d1_bottom"), (10, "d10_top")]:
+        s = raw_mat[dec].dropna() if dec in raw_mat else pd.Series(dtype=float)
+        m, t, n = _mean_t(s)
+        out["raw_totals"][side] = {
+            "mean_horizon_total_return": m,
+            "annualized_total_return": m * scale if np.isfinite(m) else np.nan,
+            "overlapping": overlapping_inference(s, horizon),
+            "nonoverlapping": nonoverlapping_grid_inference(s, entry_positions.reindex(s.index), horizon),
+        }
+    for bname, col in benchmarks.items():
+        mat = work.dropna(subset=[col]).pivot_table(index="date", columns="decile", values=col,
+                                                    aggfunc="mean", observed=True)
+        if mat.empty or 1 not in mat or 10 not in mat:
+            continue
+        long_s = mat[10].dropna()
+        d1_s = mat[1].dropna()
+        short_contrib = (-mat[1]).dropna()
+        pos = entry_positions.reindex(long_s.index)
+        lm, lt, ln = _mean_t(long_s)
+        dm, dt, dn = _mean_t(d1_s)
+        sm, st, sn = _mean_t(short_contrib)
+        out["benchmarks"][bname] = {
+            "long_only_excess": {
+                "mean_horizon_excess": lm,
+                "annualized_excess": lm * scale if np.isfinite(lm) else np.nan,
+                "overlapping": overlapping_inference(long_s, horizon),
+                "nonoverlapping": nonoverlapping_grid_inference(long_s, pos, horizon),
+            },
+            "bottom_decile_excess_before_shorting": {
+                "mean_horizon_excess": dm,
+                "annualized_excess": dm * scale if np.isfinite(dm) else np.nan,
+            },
+            "short_leg_contribution": {
+                "mean_horizon_contribution": sm,
+                "annualized_contribution": sm * scale if np.isfinite(sm) else np.nan,
+                "overlapping": overlapping_inference(short_contrib, horizon),
+                "nonoverlapping": nonoverlapping_grid_inference(short_contrib, pos, horizon),
+                "sign_convention": "positive adds return to a short implementation; negative is a cost",
+            },
+            "n_dates_long": int(ln), "n_dates_bottom": int(dn), "n_dates_short_contrib": int(sn),
+        }
+    return out
+
+
+def beta_vol_exposure(merged: pd.DataFrame, entry_positions: pd.Series,
+                      horizon: int) -> dict:
+    """Decile-level trailing/forward beta and volatility plus market-residual spread."""
+    cols = ["pred", "fwd_ret", "trailing_beta_120d", "trailing_vol_120d_ann",
+            "forward_beta_window", "forward_vol_window_ann", "spy_fwd_ret"]
+    if not set(cols).issubset(merged.columns):
+        return {"available": False, "reason": "beta/volatility inputs missing"}
+    work = merged.dropna(subset=["pred", "fwd_ret"]).copy()
+    work = assign_decile_column_fast(work)
+    work["resid_market_only"] = work["fwd_ret"] - work["trailing_beta_120d"] * work["spy_fwd_ret"]
+    rows = []
+    for dec in range(1, 11):
+        g = work[work["decile"] == dec]
+        rows.append({
+            "decile": dec,
+            "trailing_beta_120d_mean": float(g["trailing_beta_120d"].mean()),
+            "trailing_vol_120d_ann_mean": float(g["trailing_vol_120d_ann"].mean()),
+            "forward_beta_window_mean": float(g["forward_beta_window"].mean()),
+            "forward_vol_window_ann_mean": float(g["forward_vol_window_ann"].mean()),
+            "coverage_trailing_beta": float(g["trailing_beta_120d"].notna().mean()),
+        })
+    r = {x["decile"]: x for x in rows}
+    b1, b10 = r[1]["trailing_beta_120d_mean"], r[10]["trailing_beta_120d_mean"]
+    imbalance_ratio = b10 / b1 if np.isfinite(b10) and np.isfinite(b1) and abs(b1) > 1e-12 else np.nan
+    dm = decile_mean_matrix(work.dropna(subset=["resid_market_only"]), "resid_market_only")
+    msp = top_bottom_spread(dm)
+    pos = entry_positions.reindex(msp.index)
+    raw_dm = decile_mean_matrix(work, "fwd_ret")
+    rsp = top_bottom_spread(raw_dm)
+    raw_mean, _, _ = _mean_t(rsp)
+    mo_mean, _, _ = _mean_t(msp)
+    scale = annualization_scale(horizon)
+    reduction = 1.0 - mo_mean / raw_mean if np.isfinite(raw_mean) and raw_mean != 0 and np.isfinite(mo_mean) and np.sign(raw_mean) == np.sign(mo_mean) else np.nan
+    if not np.isfinite(mo_mean) or not np.isfinite(raw_mean):
+        verdict = "indeterminate"
+    elif mo_mean <= 0 < raw_mean:
+        verdict = "raw_spread_not_surviving_market_beta_residualization"
+    elif np.isfinite(reduction) and reduction >= 0.75:
+        verdict = "largely_beta_or_market_exposure_explained"
+    elif np.isfinite(reduction) and reduction >= 0.25:
+        verdict = "partly_beta_or_market_exposure_explained"
+    else:
+        verdict = "not_primarily_explained_by_market_beta"
+    return {
+        "available": True,
+        "per_decile": rows,
+        "long_short_trailing_beta_imbalance_ratio_d10_over_d1": imbalance_ratio,
+        "long_short_trailing_beta_difference_d10_minus_d1": b10 - b1 if np.isfinite(b10) and np.isfinite(b1) else np.nan,
+        "market_only_residual_spread": {
+            "mean_horizon_spread": mo_mean,
+            "annualized_spread": mo_mean * scale if np.isfinite(mo_mean) else np.nan,
+            "overlapping": overlapping_inference(msp, horizon),
+            "nonoverlapping": nonoverlapping_grid_inference(msp, pos, horizon),
+        },
+        "raw_horizon_spread_for_comparison": raw_mean,
+        "beta_explanatory_reduction_fraction": reduction,
+        "beta_verdict": verdict,
+    }
+
+
 def truncation_disclosure(pred_dates: pd.Series | pd.DatetimeIndex,
                           usable_dates: pd.Series | pd.DatetimeIndex) -> dict:
     all_d = pd.DatetimeIndex(pd.Series(pred_dates).unique())
@@ -347,10 +575,50 @@ def truncation_disclosure(pred_dates: pd.Series | pd.DatetimeIndex,
     }
 
 
+def regime_spread_sensitivity(spread: pd.Series, horizon: int) -> dict:
+    """Ex-2020 and rolling three-year formation-window sensitivity."""
+    s = pd.Series(spread).dropna().sort_index()
+    scale = annualization_scale(horizon)
+    ex = s[s.index.year != 2020]
+    exm, ext, exn = _mean_t(ex)
+    fullm, _, fulln = _mean_t(s)
+    rolling = []
+    if len(s):
+        years = sorted(s.index.year.unique())
+        for y0 in range(int(min(years)), int(max(years)) - 1):
+            w = s[(s.index.year >= y0) & (s.index.year <= y0 + 2)]
+            m, t, n = _mean_t(w)
+            rolling.append({
+                "formation_years": f"{y0}-{y0 + 2}",
+                "n_feature_dates": n,
+                "mean_horizon_spread": m,
+                "annualized_spread": m * scale if np.isfinite(m) else np.nan,
+                "tstat_descriptive": t,
+                "frac_positive": float((w > 0).mean()) if n else np.nan,
+            })
+    return {
+        "exclude_2020_formation_year": {
+            "n_feature_dates": exn,
+            "mean_horizon_spread": exm,
+            "annualized_spread": exm * scale if np.isfinite(exm) else np.nan,
+            "tstat_descriptive": ext,
+            "frac_positive": float((ex > 0).mean()) if exn else np.nan,
+            "full_sample_annualized_spread": fullm * scale if np.isfinite(fullm) else np.nan,
+            "full_sample_n_feature_dates": fulln,
+        },
+        "rolling_3y_windows": rolling,
+    }
+
+
 def evaluate_prediction_horizon(pred: pd.DataFrame, labels: pd.DataFrame,
-                                horizon: int) -> dict:
-    """Raw and industry-residual decile economics for one variant x horizon."""
+                                horizon: int, exposure: pd.DataFrame | None = None,
+                                spy_fwd: pd.Series | None = None) -> dict:
+    """Raw/residual decile economics plus long-short and beta decomposition."""
     merged = merge_prediction_labels(pred, labels)
+    if exposure is not None and len(merged):
+        merged = merged.merge(exposure, on=["date", "ticker"], how="left")
+    if spy_fwd is not None and len(merged):
+        merged["spy_fwd_ret"] = merged["date"].map(pd.Series(spy_fwd)).astype(float)
     out = {"merged_rows": int(len(merged)),
            "truncation": truncation_disclosure(pred["date"], merged["date"]),
            "outcomes": {}}
@@ -375,7 +643,11 @@ def evaluate_prediction_horizon(pred: pd.DataFrame, labels: pd.DataFrame,
             "nonoverlapping": nonoverlapping_grid_inference(spread, pos, horizon),
             "mean_cross_sectional_names": float(dm["n_names"].mean()) if "n_names" in dm else np.nan,
             "by_year_annualized_spread": {str(k): float(v) for k, v in by_year.items()},
+            "regime_sensitivity": regime_spread_sensitivity(spread, horizon),
         }
+    sf = spy_fwd if spy_fwd is not None else pd.Series(dtype=float)
+    out["long_short_decomposition"] = long_short_decomposition(merged, entry_pos, horizon, sf)
+    out["beta_vol_exposure"] = beta_vol_exposure(merged, entry_pos, horizon)
     return {"merged": merged, "summary": out}
 
 
@@ -506,6 +778,7 @@ def transition_stats(weights: dict[pd.Timestamp, pd.Series]) -> dict:
         short_churn = 1.0 - len(short0 & short1) / len(short0) if short0 else np.nan
         rows.append({
             "date": d1,
+            "prev_date": d0,
             "turnover_total_traded_per_book": float(delta.abs().sum()),
             "long_rank_churn": float(long_churn),
             "short_rank_churn": float(short_churn),
@@ -515,6 +788,67 @@ def transition_stats(weights: dict[pd.Timestamp, pd.Series]) -> dict:
     return {"rows": rows,
             "mean_turnover_per_rebalance": float(np.mean([r["turnover_total_traded_per_book"] for r in rows])) if rows else np.nan,
             "mean_rank_churn": float(np.mean([r["mean_rank_churn"] for r in rows])) if rows else np.nan}
+
+
+def retail_delta_cost(delta: pd.Series, date: pd.Timestamp,
+                      raw_close: pd.DataFrame, adv_millions: pd.DataFrame,
+                      cfg: dict, book_size: float) -> dict:
+    """Retail cost for one signed target-weight change using AM21/AM22 primitives."""
+    try:
+        px_row = raw_close.loc[date]
+    except Exception:
+        px_row = pd.Series(dtype=float)
+    try:
+        adv_row = adv_millions.loc[date]
+    except Exception:
+        adv_row = pd.Series(dtype=float)
+    # Vectorized implementation of retail_event_cost_details.  This matters in
+    # the ladder, where millions of small netted weight events would otherwise
+    # dominate runtime; the commission/spread/regulatory formulas are unchanged.
+    d = pd.Series(delta).replace([np.inf, -np.inf], np.nan).dropna()
+    d = d[d != 0.0]
+    total_events = int(len(d))
+    if d.empty:
+        return {"date": pd.Timestamp(date), "cost_return": 0.0, "n_events": 0,
+                "traded_notional": 0.0, "commission_usd": 0.0,
+                "spread_usd": 0.0, "regulatory_usd": 0.0,
+                "n_missing_price_events": 0, "n_missing_adv_events": 0,
+                "n_weight_events": 0}
+    tickers = d.index
+    px = px_row.reindex(tickers).to_numpy(dtype=float) if len(px_row) else np.full(len(d), np.nan)
+    adv = adv_row.reindex(tickers).to_numpy(dtype=float) if len(adv_row) else np.full(len(d), np.nan)
+    w = d.to_numpy(dtype=float)
+    aw = np.abs(w)
+    notional = aw * float(book_size)
+    valid_px = np.isfinite(px) & (px > 0)
+    adv_bad = valid_px & (~np.isfinite(adv) | (adv <= 0))
+    adv_use = np.where(np.isfinite(adv) & (adv > 0), adv, 0.1)
+
+    commission_usd = np.zeros_like(notional)
+    spread_usd = np.zeros_like(notional)
+    regulatory_usd = np.zeros_like(notional)
+    if valid_px.any():
+        shares = notional[valid_px] / px[valid_px]
+        commission_usd[valid_px] = np.minimum(np.maximum(1.0, 0.005 * shares), 0.01 * notional[valid_px])
+        sell = w[valid_px] < 0
+        reg = float(cfg["cat_per_share"]) * shares
+        reg[sell] += float(cfg["sec_fee_rate"]) * notional[valid_px][sell] + float(cfg["taf_per_share"]) * shares[sell]
+        regulatory_usd[valid_px] = reg
+    adv_for_spread = np.where(valid_px, adv_use, 0.1)
+    sp_bps = float(cfg["spread_s0"]) + float(cfg["spread_s1"]) / np.sqrt(np.maximum(adv_for_spread, 1e-12))
+    spread_usd = notional * sp_bps / 1e4
+    if (~valid_px).any():
+        # Same conservative fallback as the scalar path: 1%-of-value commission
+        # plus floor-ADV spread, without pass-through regulatory fees.
+        commission_usd[~valid_px] = 0.01 * notional[~valid_px]
+    total_usd = commission_usd + spread_usd + regulatory_usd
+    cost = float(total_usd.sum() / float(book_size))
+    return {"date": pd.Timestamp(date), "cost_return": cost, "n_events": total_events,
+            "traded_notional": float(notional.sum()), "commission_usd": float(commission_usd.sum()),
+            "spread_usd": float(spread_usd.sum()), "regulatory_usd": float(regulatory_usd.sum()),
+            "n_missing_price_events": int((~valid_px).sum()),
+            "n_missing_adv_events": int(adv_bad.sum()),
+            "n_weight_events": total_events}
 
 
 def estimate_retail_cost_drag(pred: pd.DataFrame, feature_dates: pd.DatetimeIndex | list,
@@ -540,56 +874,49 @@ def estimate_retail_cost_drag(pred: pd.DataFrame, feature_dates: pd.DatetimeInde
     total_events = 0
     for row in trans["rows"]:
         d = row["date"]
-        try:
-            px_row = raw_close.loc[d]
-        except Exception:
-            px_row = pd.Series(dtype=float)
-        try:
-            adv_row = adv_millions.loc[d]
-        except Exception:
-            adv_row = pd.Series(dtype=float)
-        cost = 0.0
-        commission = spread = regulatory = 0.0
-        traded_notional = 0.0
-        n_events = 0
-        for t, signed_weight in row["delta"].items():
-            if not np.isfinite(signed_weight) or signed_weight == 0:
-                continue
-            px = float(px_row.get(t, np.nan))
-            adv = float(adv_row.get(t, np.nan))
-            total_events += 1
-            if not np.isfinite(px) or px <= 0:
-                # Conservative 1%-of-value commission fallback plus floor spread;
-                # production universe rows almost never enter this branch.
-                notional = abs(float(signed_weight)) * float(book_size)
-                c = 0.01 * notional
-                sp = notional * half_spread_bps(0.1, cfg) / 1e4
-                cost += (c + sp) / float(book_size)
-                commission += c
-                spread += sp
-                traded_notional += notional
-                missing_price_events += 1
-                n_events += 1
-                continue
-            if not np.isfinite(adv) or adv <= 0:
-                adv = 0.1
-                missing_adv_events += 1
-            ev = retail_event_cost_details(float(signed_weight), px, adv, cfg,
-                                           book_size_dollars=float(book_size))
-            cost += float(ev["cost_return"])
-            commission += float(ev["commission_usd"])
-            spread += float(ev["spread_usd"])
-            regulatory += float(ev["sec_fee_usd"] + ev["taf_usd"] + ev["cat_fee_usd"])
-            traded_notional += float(ev["notional_usd"])
-            n_events += 1
-        cost_rows.append({"date": d, "cost_return": cost, "n_events": n_events,
-                          "traded_notional": traded_notional,
-                          "commission_usd": commission, "spread_usd": spread,
-                          "regulatory_usd": regulatory})
+        cr = retail_delta_cost(row["delta"], d, raw_close, adv_millions, cfg, book_size)
+        cost_rows.append(cr)
+        total_events += cr["n_weight_events"]
+        missing_price_events += cr["n_missing_price_events"]
+        missing_adv_events += cr["n_missing_adv_events"]
     per_year = REBALANCE_PERIODS_PER_YEAR[frequency]
     mean_cost = float(np.mean([r["cost_return"] for r in cost_rows])) if cost_rows else np.nan
     deployment_vals = list(pw["deployment"].values())
     turnover_annual = trans["mean_turnover_per_rebalance"] * per_year if np.isfinite(trans["mean_turnover_per_rebalance"]) else np.nan
+
+    # Endpoint accounting is explicit rather than silently excluded.  The annual
+    # drag above remains the perpetual-steady-state transition object; endpoint
+    # costs below are one-time and are also shown amortized over the observed
+    # formation schedule only as a conservative finite-sample comparison.
+    wdates = sorted(weights)
+    formation = liquidation = None
+    endpoint_total = np.nan
+    endpoint_inclusive_annual = np.nan
+    if wdates:
+        formation = retail_delta_cost(weights[wdates[0]], wdates[0], raw_close, adv_millions, cfg, book_size)
+        liquidation = retail_delta_cost(-weights[wdates[-1]], wdates[-1], raw_close, adv_millions, cfg, book_size)
+        endpoint_total = float(formation["cost_return"] + liquidation["cost_return"])
+        total_events += formation["n_weight_events"] + liquidation["n_weight_events"]
+        missing_price_events += formation["n_missing_price_events"] + liquidation["n_missing_price_events"]
+        missing_adv_events += formation["n_missing_adv_events"] + liquidation["n_missing_adv_events"]
+        years = max((wdates[-1] - wdates[0]).days / 365.25, 1.0 / max(per_year, 1.0))
+        finite_cost_sum = float(np.nansum([r["cost_return"] for r in cost_rows])) if cost_rows else 0.0
+        endpoint_inclusive_annual = (finite_cost_sum + endpoint_total) / years
+
+    # First-order weight-drift bound: before rebalancing, a static share position
+    # with weight w and intervening simple return r moves approximately by w*r.
+    # Summing absolute displacements bounds target-vs-drifted weight mismatch to
+    # first order; denominator-level portfolio-wide drift is disclosed, not hidden.
+    drift_vals = []
+    for row in trans["rows"]:
+        d0, d1 = row.get("prev_date"), row["date"]
+        if d0 not in weights or d0 not in raw_close.index or d1 not in raw_close.index:
+            continue
+        w0 = weights[d0]
+        rr = (raw_close.loc[d1, w0.index] / raw_close.loc[d0, w0.index] - 1.0).replace([np.inf, -np.inf], np.nan)
+        drift_vals.append(float((w0.abs() * rr.abs()).sum()))
+    drift_mean = float(np.mean(drift_vals)) if drift_vals else np.nan
+    drift_max = float(np.max(drift_vals)) if drift_vals else np.nan
     return {
         "frequency": frequency,
         "book_size_dollars": float(book_size),
@@ -606,8 +933,253 @@ def estimate_retail_cost_drag(pred: pd.DataFrame, feature_dates: pd.DatetimeInde
         "n_cost_events": int(total_events),
         "n_missing_price_events": int(missing_price_events),
         "n_missing_adv_events": int(missing_adv_events),
+        "initial_formation_cost_return": formation["cost_return"] if formation else np.nan,
+        "final_liquidation_cost_return": liquidation["cost_return"] if liquidation else np.nan,
+        "roundtrip_endpoint_cost_return": endpoint_total,
+        "endpoint_inclusive_sample_annual_cost_drag_return": endpoint_inclusive_annual,
+        "cost_model_state": "annual_cost_drag_return is perpetual steady-state transition cost; endpoint costs are separately disclosed",
+        "weight_drift_first_order_bound": {
+            "mean_per_rebalance_per_book": drift_mean,
+            "max_per_rebalance_per_book": drift_max,
+            "formula": "sum(abs(target_weight * intervening simple return)); first-order target-vs-drifted-weight displacement bound",
+            "limitation": "cost model re-establishes target weights at each rebalance but does not financing-adjust drifted weights inside the holding interval",
+        },
         "cost_rows": [{"date": str(r["date"].date()), **{k: v for k, v in r.items() if k != "date"}}
                       for r in cost_rows],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Accrual curves, net offset grids, and staggered-ladder implementation
+
+
+def moving_block_bootstrap_mean_ci(x: pd.Series | np.ndarray, block_len: int,
+                                   n_boot: int = 399, seed: int = 43) -> dict:
+    """Circular moving-block bootstrap CI for a time-series mean."""
+    a = pd.Series(x).dropna().to_numpy(dtype=float)
+    n = len(a)
+    if n == 0:
+        return {"mean": np.nan, "ci95_low": np.nan, "ci95_high": np.nan,
+                "n": 0, "block_len": int(block_len), "n_boot": 0}
+    if n == 1:
+        return {"mean": float(a[0]), "ci95_low": float(a[0]), "ci95_high": float(a[0]),
+                "n": 1, "block_len": int(block_len), "n_boot": 0}
+    b = max(1, min(int(block_len), n))
+    rng = np.random.default_rng(seed)
+    boots = np.empty(int(n_boot), dtype=float)
+    pos = np.arange(b)
+    for j in range(int(n_boot)):
+        vals = []
+        while sum(len(v) for v in vals) < n:
+            st = int(rng.integers(0, n))
+            vals.append(a[(st + pos) % n])
+        boots[j] = np.concatenate(vals)[:n].mean()
+    lo, hi = np.percentile(boots, [2.5, 97.5])
+    return {"mean": float(a.mean()), "ci95_low": float(lo), "ci95_high": float(hi),
+            "n": int(n), "block_len": int(b), "n_boot": int(n_boot),
+            "method": "circular moving-block bootstrap of weekly spread observations"}
+
+
+def accrual_curve_with_uncertainty(pred: pd.DataFrame, labels_by_horizon: dict[int, pd.DataFrame],
+                                   common_dates: pd.DatetimeIndex | list,
+                                   horizons: tuple[int, ...] = (5, 10, 20, 40, 63, 126, 189, 252)) -> list[dict]:
+    """Cumulative top-minus-bottom spread curve on one common formation-date set."""
+    dates = set(pd.DatetimeIndex(common_dates))
+    rows = []
+    for h in horizons:
+        if int(h) not in labels_by_horizon:
+            rows.append({"horizon": int(h), "available": False})
+            continue
+        lab = labels_by_horizon[int(h)][["date", "ticker", "fwd_ret"]].copy()
+        lab["date"] = pd.to_datetime(lab["date"]).astype("datetime64[ns]")
+        df = pred.merge(lab, on=["date", "ticker"], how="inner")
+        df = df[df["date"].isin(dates)]
+        dm = decile_mean_matrix(df, "fwd_ret")
+        sp = top_bottom_spread(dm).dropna().sort_index()
+        block = int(math.ceil(float(h) / 5.0)) + 1
+        ci = moving_block_bootstrap_mean_ci(sp, block, seed=4300 + int(h))
+        rows.append({"horizon": int(h), "available": True,
+                     "mean_cumulative_spread": ci["mean"],
+                     "ci95_low": ci["ci95_low"], "ci95_high": ci["ci95_high"],
+                     "n_feature_dates": ci["n"], "bootstrap_block_len_weeks": ci["block_len"],
+                     "frac_positive": float((sp > 0).mean()) if len(sp) else np.nan})
+    return rows
+
+
+def net_offset_grid_analysis(economics: dict, cost_estimates: dict,
+                             variants: tuple[str, ...] = ("baseline", "fund_only")) -> dict:
+    """Net annualized spread for every non-overlapping offset grid and book size."""
+    detailed = []
+    summary = []
+    for variant in variants:
+        for h in HORIZONS:
+            grids = economics[variant][str(h)]["outcomes"]["raw"]["nonoverlapping"]["grids"]
+            for freq in REBALANCE_PERIODS_PER_YEAR:
+                for book in BOOK_SIZES:
+                    ce = cost_estimates[variant][freq][str(int(book))]
+                    deploy = ce["mean_deployment_fraction_vs_gross2"]
+                    drag = ce["annual_cost_drag_return"]
+                    grows = []
+                    ggross = []
+                    for g in grids:
+                        gross = g["annualized_spread"] * deploy if np.isfinite(g["annualized_spread"]) and np.isfinite(deploy) else np.nan
+                        net = gross - drag if np.isfinite(gross) and np.isfinite(drag) else np.nan
+                        rec = {"variant": variant, "horizon": int(h), "frequency": freq,
+                               "matched_frequency": bool(freq == HORIZON_MATCHED_FREQUENCY[h]),
+                               "book_size_dollars": float(book), "offset": g["offset"],
+                               "n": g["n"], "gross_annualized_spread_deployed": gross,
+                               "cost_drag_annual": drag, "net_annualized_spread": net}
+                        detailed.append(rec)
+                        grows.append(net)
+                        ggross.append(gross)
+                    arr = pd.Series(grows).dropna()
+                    garr = pd.Series(ggross).dropna()
+                    summary.append({"variant": variant, "horizon": int(h), "frequency": freq,
+                                    "matched_frequency": bool(freq == HORIZON_MATCHED_FREQUENCY[h]),
+                                    "book_size_dollars": float(book),
+                                    "min_gross_annualized_deployed": float(garr.min()) if len(garr) else np.nan,
+                                    "median_gross_annualized_deployed": float(garr.median()) if len(garr) else np.nan,
+                                    "max_gross_annualized_deployed": float(garr.max()) if len(garr) else np.nan,
+                                    "min_net_annualized": float(arr.min()) if len(arr) else np.nan,
+                                    "median_net_annualized": float(arr.median()) if len(arr) else np.nan,
+                                    "max_net_annualized": float(arr.max()) if len(arr) else np.nan,
+                                    "frac_offsets_net_positive": float((arr > 0).mean()) if len(arr) else np.nan,
+                                    "n_offsets": int(len(arr))})
+    return {"detailed": detailed, "summary": summary,
+            "definition": "net = raw non-overlapping grid annualized spread x capped deployment - steady-state annual retail transition cost"}
+
+
+def _ladder_cohort_count(horizon: int) -> int:
+    return int(math.ceil(float(horizon) / 5.0))
+
+
+def simulate_staggered_ladder(pred: pd.DataFrame, labels: pd.DataFrame, horizon: int,
+                              raw_close: pd.DataFrame, adv_millions: pd.DataFrame,
+                              book_size: float, mode: str = "long_short",
+                              ticket_cap: float = TICKET_CAP_DOLLARS) -> dict:
+    """Simplified weekly staggered-cohort ladder with netted weekly weight changes.
+
+    Approximations, deliberately conservative/simple rather than hidden: cohorts
+    roll on weekly formation dates; each cohort is assigned the exact H-day label
+    return even though 5 x n_cohorts may differ by a few trading days; weights do
+    not drift inside cohorts; overlapping names are netted before cost calculation;
+    all residual positions are liquidated at the final formation date while the
+    performance denominator extends through the last label exit.
+    """
+    if mode not in {"long_only", "long_short"}:
+        raise ValueError("mode must be long_only or long_short")
+    df = merge_prediction_labels(pred, labels)
+    if df.empty:
+        return {"available": False, "reason": "no usable formation dates"}
+    ncoh = _ladder_cohort_count(horizon)
+    alloc = 1.0 / float(ncoh)
+    cap_weight = float(ticket_cap) / float(book_size)
+    cohorts = {}
+    rets = {}
+    exits = {}
+    for d, g0 in df.groupby("date", sort=True):
+        g = assign_decile_column_fast(g0)
+        if g.empty:
+            continue
+        longs = g[g["decile"] == 10]
+        shorts = g[g["decile"] == 1]
+        if longs.empty or shorts.empty:
+            continue
+        wl = alloc / len(longs)
+        ws = alloc / len(shorts)
+        w = pd.Series({t: wl for t in longs["ticker"]}, dtype=float)
+        lr = float(longs["fwd_ret"].mean())
+        sr = float(shorts["fwd_ret"].mean())
+        if mode == "long_short":
+            w = pd.concat([w, pd.Series({t: -ws for t in shorts["ticker"]}, dtype=float)])
+            cohort_ret = lr - sr
+        else:
+            cohort_ret = lr
+        w = w.groupby(level=0).sum().sort_index()
+        cohorts[pd.Timestamp(d)] = w
+        rets[pd.Timestamp(d)] = float(cohort_ret)
+        exits[pd.Timestamp(d)] = pd.Timestamp(g["exit_date"].iloc[0])
+    dates = pd.DatetimeIndex(sorted(cohorts))
+    if len(dates) < ncoh + 2:
+        return {"available": False, "reason": "too few formation dates for ladder"}
+    cfg = retail_settings()
+    prev = pd.Series(dtype=float)
+    raw_active = pd.Series(dtype=float)
+    total_cost = total_turnover = 0.0
+    n_events = 0
+    gross_long_vals, gross_short_vals = [], []
+    for i, d in enumerate(dates):
+        # Maintain a running sum of active cohort weights.  Recomputing the sum
+        # over up to 51 overlapping cohorts every week is needlessly quadratic;
+        # add the entering cohort and subtract only the expiring cohort instead.
+        raw_active = raw_active.add(cohorts[d], fill_value=0.0).fillna(0.0)
+        if i >= ncoh:
+            raw_active = raw_active.sub(cohorts[dates[i - ncoh]], fill_value=0.0).fillna(0.0)
+        # Aggregate per-name ticket cap across cohorts; clipping lowers deployment.
+        w = raw_active.clip(lower=-cap_weight, upper=cap_weight)
+        delta = w.sub(prev, fill_value=0.0).fillna(0.0)
+        delta = delta[delta.abs() > 1e-15]
+        cr = retail_delta_cost(delta, d, raw_close, adv_millions, cfg, book_size)
+        total_cost += float(cr["cost_return"])
+        total_turnover += float(delta.abs().sum())
+        n_events += int(cr["n_events"])
+        gross_long_vals.append(float(w[w > 0].sum()))
+        gross_short_vals.append(float(-w[w < 0].sum()))
+        prev = w
+    # Explicit final liquidation of the aggregate net book.
+    final_cost = retail_delta_cost(-prev, dates[-1], raw_close, adv_millions, cfg, book_size)
+    total_cost += float(final_cost["cost_return"])
+    total_turnover += float(prev.abs().sum())
+    n_events += int(final_cost["n_events"])
+
+    gross_total = alloc * float(np.nansum([rets[d] for d in dates]))
+    last_exit = max(exits[d] for d in dates)
+    first_entry = pd.Timestamp(df["entry_date"].min())
+    years = max((last_exit - first_entry).days / 365.25, 1e-9)
+    gross_ann = gross_total / years
+    cost_ann = total_cost / years
+    mean_short = float(np.mean(gross_short_vals)) if gross_short_vals else 0.0
+    borrow_rates = (0.0, 0.005, 0.01, 0.03)
+    borrow_scenarios = {}
+    for br in borrow_rates:
+        borrow_total = mean_short * br * years if mode == "long_short" else 0.0
+        net_total = gross_total - total_cost - borrow_total
+        borrow_scenarios[f"{br:.3f}"] = {
+            "borrow_rate_annual_on_short_notional": br,
+            "borrow_cost_annualized": borrow_total / years,
+            "net_total_return_over_sample": net_total,
+            "net_annualized_return": net_total / years,
+        }
+    return {
+        "available": True,
+        "mode": mode,
+        "horizon": int(horizon),
+        "book_size_dollars": float(book_size),
+        "n_cohorts": int(ncoh),
+        "capital_per_cohort_fraction_of_side": alloc,
+        "n_weekly_formations": int(len(dates)),
+        "first_entry_date": str(first_entry.date()),
+        "last_cohort_exit_date": str(pd.Timestamp(last_exit).date()),
+        "years": float(years),
+        "gross_total_return_per_book": gross_total,
+        "gross_annualized_return": gross_ann,
+        "transaction_cost_total_per_book": total_cost,
+        "transaction_cost_annualized": cost_ann,
+        "transaction_cost_bps_annual": cost_ann * 1e4,
+        "turnover_total_traded_per_book_over_sample": total_turnover,
+        "turnover_annualized_total_traded_per_book": total_turnover / years,
+        "n_costed_trade_events": int(n_events),
+        "mean_long_gross": float(np.mean(gross_long_vals)) if gross_long_vals else np.nan,
+        "mean_short_gross": mean_short,
+        "borrow_scenarios": borrow_scenarios,
+        "net_annualized_no_borrow": borrow_scenarios["0.000"]["net_annualized_return"],
+        "approximations": [
+            "weekly cohort roll date is used as a proxy for exact H-day expiration",
+            "cohort PnL uses the exact H-day label return; 5*n_cohorts can differ by a few trading days",
+            "weights are fixed within cohorts; price drift inside cohorts is not financed or rebalanced",
+            "overlapping positions are netted before weekly transaction-cost calculation",
+            "residual positions are liquidated at final formation for cost conservatism, while final cohort PnL accrues through its label exit",
+        ],
     }
 
 
@@ -655,7 +1227,7 @@ def generate_markdown(report: dict) -> str:
     lines.append("Primary inference is the mean across non-overlapping offset grids; overlapping is secondary. "
                  "Units are arithmetic annualized simple-return fractions.")
     lines.append("")
-    lines.append("| variant | horizon | raw overlap | raw nonoverlap grid mean | raw median grid t | independent n/grid | resid overlap | resid nonoverlap grid mean | resid median grid t |")
+    lines.append("| variant | horizon | raw overlap | raw nonoverlap grid mean | raw median grid t | non-overlapping n/grid | resid overlap | resid nonoverlap grid mean | resid median grid t |")
     lines.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|")
     for variant in report["variants"]:
         for h in HORIZONS:
@@ -673,7 +1245,89 @@ def generate_markdown(report: dict) -> str:
                 f"{res['nonoverlapping']['aggregate']['median_grid_tstat']:.2f} |"
             )
     lines.append("")
-    lines.append("## Accrual decomposition (raw returns, common feature dates)")
+    lines.append("## Long-only and short-leg decomposition (H1)")
+    lines.append("")
+    lines.append("H-period total returns are cumulative simple returns. Excess/contribution columns are arithmetic annualized, shown as overlapping / mean-across-non-overlapping-grids. Short contribution is negative bottom-decile excess: negative means shorting costs money versus that benchmark.")
+    lines.append("")
+    lines.append("| variant | horizon | benchmark | D10 total H | D1 total H | D10 excess ann. ov/nonov | D1 excess ann. | short contribution ann. ov/nonov | long med grid t | short med grid t |")
+    lines.append("|---|---:|---|---:|---:|---:|---:|---:|---:|---:|")
+    for variant in report["variants"]:
+        for h in HORIZONS:
+            dec = report["economics"][variant][str(h)].get("long_short_decomposition", {})
+            totals = dec.get("raw_totals", {})
+            d10t = totals.get("d10_top", {}).get("mean_horizon_total_return", np.nan)
+            d1t = totals.get("d1_bottom", {}).get("mean_horizon_total_return", np.nan)
+            for bname, b in dec.get("benchmarks", {}).items():
+                lo = b["long_only_excess"]
+                sc = b["short_leg_contribution"]
+                lo_cell = f"{_pct(lo['overlapping']['annualized_spread'])} / {_pct(lo['nonoverlapping']['aggregate']['mean_of_grid_annualized_spreads'])}"
+                sc_cell = f"{_pct(sc['overlapping']['annualized_spread'])} / {_pct(sc['nonoverlapping']['aggregate']['mean_of_grid_annualized_spreads'])}"
+                lines.append(f"| {variant} | {h} | {bname} | {_pct(d10t)} | {_pct(d1t)} | {lo_cell} | "
+                             f"{_pct(b['bottom_decile_excess_before_shorting']['annualized_excess'])} | {sc_cell} | "
+                             f"{lo['nonoverlapping']['aggregate']['median_grid_tstat']:.2f} | "
+                             f"{sc['nonoverlapping']['aggregate']['median_grid_tstat']:.2f} |")
+    lines.append("")
+    lines.append("## Beta and volatility exposure (H3)")
+    lines.append("")
+    lines.append("Per-decile trailing/forward beta and volatility are in the JSON. Endpoint deciles are summarized here; market residual is r - trailing-beta x SPY over the same holding window.")
+    lines.append("")
+    lines.append("| variant | horizon | D1 beta/vol | D10 beta/vol | beta imbalance D10/D1 | raw spread ann. | market-residual spread ann. | verdict |")
+    lines.append("|---|---:|---:|---:|---:|---:|---:|---|")
+    for variant in report["variants"]:
+        for h in HORIZONS:
+            bx = report["economics"][variant][str(h)].get("beta_vol_exposure", {})
+            if not bx.get("available"):
+                continue
+            pr = {r["decile"]: r for r in bx["per_decile"]}
+            mr = bx["market_only_residual_spread"]
+            lines.append(f"| {variant} | {h} | {pr[1]['trailing_beta_120d_mean']:.2f}/{_pct(pr[1]['trailing_vol_120d_ann_mean'],0)} | "
+                         f"{pr[10]['trailing_beta_120d_mean']:.2f}/{_pct(pr[10]['trailing_vol_120d_ann_mean'],0)} | "
+                         f"{bx['long_short_trailing_beta_imbalance_ratio_d10_over_d1']:.2f} | "
+                         f"{_pct(bx['raw_horizon_spread_for_comparison'] * annualization_scale(h))} | "
+                         f"{_pct(mr['annualized_spread'])} | {bx['beta_verdict']} |")
+    lines.append("")
+    lines.append("## Accrual curves with block-bootstrap uncertainty (M2)")
+    lines.append("")
+    lines.append("Cumulative top-minus-bottom spread on the common 252d-usable formation dates; intervals are circular moving-block bootstrap percentile intervals and are not certified confidence intervals under overlap.")
+    lines.append("")
+    lines.append("| variant | horizon | mean cumulative spread | 95% block-bootstrap interval | frac positive |")
+    lines.append("|---|---:|---:|---:|---:|")
+    for variant in report["variants"]:
+        for row in report.get("accrual_curves", {}).get(variant, []):
+            if not row.get("available"):
+                continue
+            lines.append(f"| {variant} | {row['horizon']} | {_pct(row['mean_cumulative_spread'])} | "
+                         f"[{_pct(row['ci95_low'])}, {_pct(row['ci95_high'])}] | {row['frac_positive']:.2f} |")
+    lines.append("")
+    lines.append("## Regime sensitivity (M4)")
+    lines.append("")
+    lines.append("| variant | horizon | full raw ann. | ex-2020 raw ann. | ex-2020 frac positive | full resid ann. | ex-2020 resid ann. |")
+    lines.append("|---|---:|---:|---:|---:|---:|---:|")
+    for variant in report["variants"]:
+        for h in HORIZONS:
+            oc = report["economics"][variant][str(h)]["outcomes"]
+            rr = oc["raw"]["regime_sensitivity"]["exclude_2020_formation_year"]
+            ri = oc["industry_residual"]["regime_sensitivity"]["exclude_2020_formation_year"]
+            lines.append(f"| {variant} | {h} | {_pct(rr['full_sample_annualized_spread'])} | {_pct(rr['annualized_spread'])} | "
+                         f"{rr['frac_positive']:.2f} | {_pct(ri['full_sample_annualized_spread'])} | {_pct(ri['annualized_spread'])} |")
+    lines.append("")
+    lines.append("Rolling three-year raw annualized spreads (formation-year windows):")
+    lines.append("")
+    windows = []
+    for variant in report["variants"]:
+        rws = report["economics"][variant]["252"]["outcomes"]["raw"]["regime_sensitivity"]["rolling_3y_windows"]
+        for w in rws:
+            if w["formation_years"] not in windows:
+                windows.append(w["formation_years"])
+    lines.append("| variant | horizon | " + " | ".join(windows) + " |")
+    lines.append("|---|---:|" + "---:|" * len(windows))
+    for variant in report["variants"]:
+        for h in HORIZONS:
+            rws = report["economics"][variant][str(h)]["outcomes"]["raw"]["regime_sensitivity"]["rolling_3y_windows"]
+            mp = {w["formation_years"]: w["annualized_spread"] for w in rws}
+            lines.append(f"| {variant} | {h} | " + " | ".join(_pct(mp.get(w, np.nan)) for w in windows) + " |")
+    lines.append("")
+    lines.append("## Endpoint accrual-ratio diagnostic retained from R3.2")
     lines.append("")
     lines.append("| variant | horizon | annualized 5d spread | annualized long spread | long/5d ratio | classification |")
     lines.append("|---|---:|---:|---:|---:|---|")
@@ -687,7 +1341,8 @@ def generate_markdown(report: dict) -> str:
     lines.append("")
     lines.append("## Cost-adjusted retail economics")
     lines.append("")
-    lines.append("Net uses raw annualized spread scaled by capped-ticket deployment minus annual cost drag. "
+    lines.append("Net uses raw annualized spread scaled by capped-ticket deployment minus annual cost drag, before borrow. "
+                 "This is a long-short implementation, not the default retail object; borrow scenarios follow below. "
                  "The frequency marked * is the nearest holding-period-consistent frequency (189d has no exact match).")
     lines.append("")
     lines.append("| variant | horizon | frequency | book | gross raw ann. | deployment | cost drag | net ann. | annual turnover |")
@@ -699,9 +1354,67 @@ def generate_markdown(report: dict) -> str:
                      f"{row['deployment']:.3f} | {_pct(row['annual_cost_drag_return'])} | "
                      f"{_pct(row['net_annualized_spread'])} | {row['annual_turnover_total_traded_per_book']:.2f}x |")
     lines.append("")
+    lines.append("## Single-calendar net-by-offset-grid dispersion (H2a)")
+    lines.append("")
+    lines.append("Holding-period-matched frequencies only. Each row summarizes all alternative non-overlapping entry offsets; they are alternative partitions, not additional non-overlapping replications. Every per-offset net number is retained in JSON `net_offset_grids.detailed`.")
+    lines.append("")
+    lines.append("| variant | horizon | frequency | book | gross min/median/max | net min/median/max | frac offsets net positive |")
+    lines.append("|---|---:|---|---:|---:|---:|---:|")
+    for row in report.get("net_offset_grids", {}).get("summary", []):
+        if not row.get("matched_frequency"):
+            continue
+        gcell = "/".join(_pct(row[k]) for k in ["min_gross_annualized_deployed", "median_gross_annualized_deployed", "max_gross_annualized_deployed"])
+        ncell = "/".join(_pct(row[k]) for k in ["min_net_annualized", "median_net_annualized", "max_net_annualized"])
+        lines.append(f"| {row['variant']} | {row['horizon']} | {row['frequency']} | ${row['book_size_dollars']/1000:.0f}k | "
+                     f"{gcell} | {ncell} | {row['frac_offsets_net_positive']:.2f} |")
+    lines.append("")
+    lines.append("Calendar long-short borrow sensitivity (matched frequencies; short notional approximated by measured deployment):")
+    lines.append("")
+    lines.append("| variant | horizon | frequency | book | net ann. borrow 0% / 0.5% / 1% / 3% |")
+    lines.append("|---|---:|---|---:|---:|")
+    for row in report["net_cost_rows"]:
+        if not row["matched_frequency"]:
+            continue
+        bs = row.get("borrow_scenarios", {})
+        if not bs:
+            continue
+        cell = " / ".join(_pct(bs[k]["net_annualized_spread"]) for k in ["0.000", "0.005", "0.010", "0.030"])
+        lines.append(f"| {row['variant']} | {row['horizon']} | {row['frequency']} | ${row['book_size_dollars']/1000:.0f}k | {cell} |")
+    lines.append("")
+    lines.append("## Simplified staggered-cohort ladder implementation (H2b)")
+    lines.append("")
+    lines.append("Weekly cohorts are held approximately H trading days, receive equal side capital per cohort, and overlapping names are netted before charging retail costs on aggregate net weight changes. Endpoint formation/liquidation is included. This remains an approximation: weights do not drift inside cohorts and weekly roll dates proxy exact expiry.")
+    lines.append("")
+    lines.append("| variant | horizon | implementation | book | gross ann. | trading cost ann. | net ann. borrow 0% / 0.5% / 1% / 3% | turnover ann. |")
+    lines.append("|---|---:|---|---:|---:|---:|---:|---:|")
+    for sim in report.get("staggered_ladders", []):
+        if not sim.get("available"):
+            continue
+        bs = sim["borrow_scenarios"]
+        netcell = " / ".join(_pct(bs[k]["net_annualized_return"]) for k in ["0.000", "0.005", "0.010", "0.030"])
+        lines.append(f"| {sim['variant']} | {sim['horizon']} | {sim['mode']} | ${sim['book_size_dollars']/1000:.0f}k | "
+                     f"{_pct(sim['gross_annualized_return'])} | {_pct(sim['transaction_cost_annualized'])} | {netcell} | "
+                     f"{sim['turnover_annualized_total_traded_per_book']:.2f}x |")
+    lines.append("")
+    lines.append("## Endpoint and weight-drift cost accounting (M1)")
+    lines.append("")
+    lines.append("Steady-state calendar cost excludes endpoints by construction; formation and liquidation costs are explicit below. Drift is a first-order target-weight displacement bound, not a financing simulation.")
+    lines.append("")
+    lines.append("| variant | frequency | book | steady cost ann. | formation | liquidation | endpoint-inclusive sample cost ann. | mean/max drift bound |")
+    lines.append("|---|---|---:|---:|---:|---:|---:|---:|")
+    for variant in ["baseline", "fund_only"]:
+        for freq in REBALANCE_PERIODS_PER_YEAR:
+            for book in BOOK_SIZES:
+                ce = report["cost_estimates"][variant][freq][str(int(book))]
+                wd = ce["weight_drift_first_order_bound"]
+                lines.append(f"| {variant} | {freq} | ${book/1000:.0f}k | {_pct(ce['annual_cost_drag_return'])} | "
+                             f"{_pct(ce['initial_formation_cost_return'],3)} | {_pct(ce['final_liquidation_cost_return'],3)} | "
+                             f"{_pct(ce['endpoint_inclusive_sample_annual_cost_drag_return'])} | "
+                             f"{_pct(wd['mean_per_rebalance_per_book'],2)}/{_pct(wd['max_per_rebalance_per_book'],2)} |")
+    lines.append("")
     lines.append("## Per-year raw annualized spread regimes")
     lines.append("")
-    lines.append("These are overlapping formation-year means and are not independent observations.")
+    lines.append("These are overlapping formation-year means and do not constitute non-overlapping observations.")
     for variant in report["variants"]:
         lines.append("")
         lines.append(f"### {variant}")
@@ -711,6 +1424,17 @@ def generate_markdown(report: dict) -> str:
             by = report["economics"][variant][str(h)]["outcomes"]["raw"]["by_year_annualized_spread"]
             vals = [_pct(by.get(str(y), np.nan)) for y in report["regime_years"]]
             lines.append(f"| {h} | " + " | ".join(vals) + " |")
+    lines.append("")
+    lines.append("## Investable-economics conclusion")
+    lines.append("")
+    ic = report.get("investable_conclusion", {})
+    best = ic.get("best_observed_ladder_before_inference") or {}
+    lines.append(f"- Certified-positive investable economics: **{bool(ic.get('certified_positive_investable_economics', False))}**.")
+    if best:
+        lines.append(f"- Best descriptive ladder before inference: {best.get('variant')} {best.get('horizon')}d {best.get('mode')} "
+                     f"at ${best.get('book_size_dollars', 0)/1000:.0f}k, net {_pct(best.get('net_annualized_return', np.nan))} annualized.")
+    lines.append(f"- {ic.get('static_premium_conclusion', 'data do not demonstrate stable positive long-horizon fundamental premium')}.")
+    lines.append(f"- Certification limitation: {ic.get('certification_reason', '')}")
     lines.append("")
     lines.append("## Honest caveats (R3.4)")
     lines.append("")
@@ -738,25 +1462,62 @@ def run_measurement(out_dir: str | Path = "data/output/statarb",
         lab["date"] = pd.to_datetime(lab["date"]).astype("datetime64[ns]")
         labels[h] = lab
     labels5 = pd.read_parquet(out_dir / cfg["paths"]["labels_5d"])
+    accrual_labels = {5: labels5}
+    for h, key in [(10, "labels_10d"), (20, "labels_20d")]:
+        accrual_labels[h] = pd.read_parquet(out_dir / cfg["paths"][key])
+    # labels_40d was not part of the original aux set; build it in memory with
+    # the identical alignment kernel rather than writing a non-report artifact.
+    accrual_labels[40] = build_horizon_label_frame(panel, 40)
+    for h in HORIZONS:
+        accrual_labels[h] = labels[h]
 
     preds = {name: load_prediction_cache(out_dir / fn) for name, fn in PREDICTION_FILES.items()}
+    pred_date_union = sorted(set().union(*[set(p["date"]) for p in preds.values()]))
+
+    # Beta/vol diagnostics are variant-independent price objects, computed once
+    # per horizon and then cut by each variant's decile membership.  Restricting
+    # the expensive frame to cached prediction dates avoids material 2012-2016
+    # rows that can never enter validation economics.
+    exposures = {}
+    spy_fwds = {}
+    market_ticker = cfg.get("flight", {}).get("market_ticker", "SPY")
+    beta_window = int(cfg.get("labels", {}).get("sensitivity_beta_window", 120))
+    for h in HORIZONS:
+        t0 = time.time()
+        lab_exp = labels[h][labels[h]["date"].isin(pred_date_union)].copy()
+        exposures[h] = beta_volatility_frame(lab_exp, panel, market_ticker, beta_window)
+        spy_fwds[h] = spy_horizon_returns(labels[h], panel, market_ticker)
+        print(f"P43 stage: beta/vol frame {h}d in {time.time() - t0:.1f}s", flush=True)
+
     economics: dict[str, dict] = {}
     accrual: dict[str, dict] = {}
-    merged_store = {}
+    usable_dates_store: dict[str, dict[int, pd.DatetimeIndex]] = {}
     for variant, pred in preds.items():
         economics[variant] = {}
         accrual[variant] = {}
-        merged_store[variant] = {}
+        usable_dates_store[variant] = {}
         for h in HORIZONS:
-            ev = evaluate_prediction_horizon(pred, labels[h], h)
+            t0 = time.time()
+            ev = evaluate_prediction_horizon(pred, labels[h], h,
+                                             exposure=exposures[h], spy_fwd=spy_fwds[h])
+            print(f"P43 stage: economics {variant} {h}d in {time.time() - t0:.1f}s", flush=True)
             merged = ev["merged"]
             summ = ev["summary"]
             economics[variant][str(h)] = summ
-            merged_store[variant][h] = merged
             common_dates = pd.DatetimeIndex(sorted(merged["date"].unique()))
+            usable_dates_store[variant][h] = common_dates
             raw_ann = summ["outcomes"]["raw"]["overlapping"]["annualized_spread"]
             accrual[variant][str(h)] = accrual_decomposition(
                 pred, labels5, common_dates, raw_ann, h)
+            del merged, ev
+
+    # M2 accrual curves: all horizons are restricted to the longest-horizon
+    # usable formation dates for each variant, avoiding endpoint/sample mixing.
+    accrual_curves = {}
+    for variant, pred in preds.items():
+        common252 = usable_dates_store[variant][252]
+        accrual_curves[variant] = accrual_curve_with_uncertainty(
+            pred, accrual_labels, common252)
 
     truncation_by_horizon = {}
     for h in HORIZONS:
@@ -777,8 +1538,10 @@ def run_measurement(out_dir: str | Path = "data/output/statarb",
         for freq in REBALANCE_PERIODS_PER_YEAR:
             cost_estimates[variant][freq] = {}
             for book in BOOK_SIZES:
+                t0 = time.time()
                 cost_estimates[variant][freq][str(int(book))] = estimate_retail_cost_drag(
                     pred, all_dates, raw_close, adv_millions, freq, book)
+                print(f"P43 stage: calendar cost {variant} {freq} ${int(book/1000)}k in {time.time() - t0:.1f}s", flush=True)
 
     net_cost_rows = []
     for variant in ["baseline", "fund_only"]:
@@ -791,6 +1554,14 @@ def run_measurement(out_dir: str | Path = "data/output/statarb",
                     drag = ce["annual_cost_drag_return"]
                     gross_deployed = gross * deploy if np.isfinite(gross) and np.isfinite(deploy) else np.nan
                     net = gross_deployed - drag if np.isfinite(gross_deployed) and np.isfinite(drag) else np.nan
+                    borrow_scen = {}
+                    for br in (0.0, 0.005, 0.01, 0.03):
+                        borrow_drag = br * deploy if np.isfinite(deploy) else np.nan
+                        borrow_scen[f"{br:.3f}"] = {
+                            "borrow_rate_annual_on_short_notional": br,
+                            "borrow_cost_annualized": borrow_drag,
+                            "net_annualized_spread": net - borrow_drag if np.isfinite(net) and np.isfinite(borrow_drag) else np.nan,
+                        }
                     net_cost_rows.append({
                         "variant": variant,
                         "horizon": int(h),
@@ -802,21 +1573,64 @@ def run_measurement(out_dir: str | Path = "data/output/statarb",
                         "gross_deployed_annualized_spread": gross_deployed,
                         "annual_cost_drag_return": drag,
                         "net_annualized_spread": net,
+                        "borrow_scenarios": borrow_scen,
                         "annual_turnover_total_traded_per_book": ce["annual_turnover_total_traded_per_book"],
                         "mean_rank_churn_per_rebalance": ce["mean_rank_churn_per_rebalance"],
                     })
 
+    net_offset_grids = net_offset_grid_analysis(economics, cost_estimates)
+
+    # H2(b): the implementable object is a staggered ladder, not a single
+    # Cartesian horizon/frequency pair.  Simulate both long-only and long-short
+    # implementations explicitly; neither is silently privileged as "the" object.
+    ladder_rows = []
+    for variant in ["baseline", "fund_only"]:
+        pred = preds[variant]
+        for h in HORIZONS:
+            for mode in ["long_only", "long_short"]:
+                t0 = time.time()
+                for book in BOOK_SIZES:
+                    sim = simulate_staggered_ladder(
+                        pred, labels[h], h, raw_close, adv_millions, book, mode=mode)
+                    sim["variant"] = variant
+                    ladder_rows.append(sim)
+                print(f"P43 stage: ladder {variant} {h}d {mode} in {time.time() - t0:.1f}s", flush=True)
+
     years = sorted({int(y) for variant in economics for h in economics[variant]
                     for y in economics[variant][h]["outcomes"]["raw"]["by_year_annualized_spread"]})
+    positive_ladders = []
+    best_ladder = None
+    for sim in ladder_rows:
+        if not sim.get("available"):
+            continue
+        net = sim["borrow_scenarios"]["0.010"]["net_annualized_return"] if sim["mode"] == "long_short" else sim["net_annualized_no_borrow"]
+        rec = {"variant": sim["variant"], "horizon": sim["horizon"], "mode": sim["mode"],
+               "book_size_dollars": sim["book_size_dollars"], "net_annualized_return": net}
+        if net > 0:
+            positive_ladders.append(rec)
+        if best_ladder is None or net > best_ladder["net_annualized_return"]:
+            best_ladder = rec
+    investable_conclusion = {
+        "certified_positive_investable_economics": False,
+        "best_observed_ladder_before_inference": best_ladder,
+        "n_positive_ladder_configurations_descriptive": len(positive_ladders),
+        "positive_ladder_configurations_descriptive": positive_ladders,
+        "certification_reason": "even descriptively positive ladder means are not certified: formation-window count is low, offset/window dispersion is material, no family-wise control is applied, and weight drift/financing approximations remain",
+        "static_premium_conclusion": "data do not demonstrate stable positive long-horizon fundamental premium",
+    }
     caveats = [
-        "Long-horizon inference is inherently low-power: the 2017-2024 validation span contains only about seven independent annual observations at the 12m horizon, and the cross-sectional width does not cure the thin time dimension.",
-        "Multiple variants, horizons, rebalancing frequencies, and book sizes are examined; no family-wise multiple-testing control is applied, so isolated large t-statistics must not be interpreted as certified significance.",
-        "Raw long-horizon top-minus-bottom returns include beta, industry, and static-factor/characteristic exposure. They represent what a naive buy-and-holder would earn, not necessarily alpha; industry-residual results are therefore reported alongside raw results.",
-        "The industry-residual column uses the shared P4.1 industry/sector/global fallback neutralization groups, exactly as in the label-ranking machinery; it is not a full factor model residual.",
-        "The 2017-2024 validation window includes a strong quality/growth regime. Per-year rows are overlapping formation-year means and are descriptive regime evidence, not independent samples.",
-        "Arithmetic annualization (mean H-day spread times 252/H) is used for comparability and accrual accounting; it is not a compounded portfolio return and ignores financing, borrow, margin, tax, and implementation constraints.",
-        "Cost estimates are rank-churn-based approximations for equal-weight top/bottom deciles. They use decision-date raw closes rather than exact next-open executions, exclude borrow fees and market impact beyond the AM21 half-spread proxy, and treat steady-state transition costs separately from initial formation.",
+        "Long-horizon inference is inherently low-power: the 2017-2024 validation span contains only about seven non-overlapping annual observations at the 12m horizon, and the cross-sectional width does not cure the thin time dimension.",
+        "Multiple variants, horizons, rebalancing frequencies, implementations, and book sizes are examined; no family-wise multiple-testing control is applied, so isolated large t-statistics must not be interpreted as certified significance.",
+        "Raw long-horizon top-minus-bottom returns include beta, industry, and static-factor/characteristic exposure. They are not necessarily alpha; long-only benchmark excess, market-only residual, and industry-residual results are reported separately.",
+        "Long-short is only one implementation. Bottom-decile positive benchmark-relative performance makes the short leg a cost, not a source of profit, in several important configurations.",
+        "The industry-residual column uses the shared P4.1 industry/sector/global fallback neutralization groups, exactly as in the label-ranking machinery; it is not a full factor model residual and does not remove within-industry beta tilt.",
+        "The 2017-2024 validation window includes a strong quality/growth regime. Per-year, ex-2020, and rolling three-year rows are overlapping formation-window evidence, not non-overlapping samples.",
+        "Arithmetic annualization (mean H-day spread times 252/H) is used for comparability and accrual accounting; it is not a compounded portfolio return and ignores financing, margin, tax, and implementation constraints.",
+        "Cost estimates use decision-date raw closes rather than exact next-open executions and exclude market impact beyond the AM21 half-spread proxy. Steady-state cost excludes endpoints; initial formation and final liquidation are separately disclosed. The ladder includes weekly netted entries/exits and final liquidation.",
+        "Short implementations include no borrow in the base cost model; 0%, 0.5%, 1%, and 3% annual borrow-on-short-notional scenarios are separately tabulated. Margin interest and borrow recall/locate risk remain excluded.",
+        "Weights drift with prices between rebalances. A first-order displacement bound is reported for calendar schedules; the ladder fixes cohort weights internally and discloses rather than hides this approximation.",
         "The $8,000 per-name ticket cap can reduce gross deployment when a decile is small; net rows scale gross spread by measured deployment rather than assuming unused capital earns the spread.",
+        "Static-premium conclusion: data do not demonstrate stable positive long-horizon fundamental premium.",
     ]
     report = {
         "generated_utc": datetime.now(timezone.utc).isoformat(),
@@ -829,8 +1643,12 @@ def run_measurement(out_dir: str | Path = "data/output/statarb",
         "truncation_by_horizon": truncation_by_horizon,
         "economics": economics,
         "accrual": accrual,
+        "accrual_curves": accrual_curves,
         "cost_estimates": cost_estimates,
         "net_cost_rows": net_cost_rows,
+        "net_offset_grids": net_offset_grids,
+        "staggered_ladders": ladder_rows,
+        "investable_conclusion": investable_conclusion,
         "regime_years": years,
         "caveats": caveats,
     }

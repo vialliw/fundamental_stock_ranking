@@ -8,8 +8,13 @@ from stock_fundamental.statarb.longhorizon43 import (
     choose_nonoverlap_step,
     entry_indices_after_feature,
     estimate_retail_cost_drag,
+    long_short_decomposition,
+    moving_block_bootstrap_mean_ci,
+    retail_delta_cost,
     nonoverlapping_grid_inference,
+    regime_spread_sensitivity,
     select_rebalance_dates,
+    simulate_staggered_ladder,
     top_bottom_spread,
     decile_mean_matrix,
 )
@@ -147,3 +152,87 @@ def test_decile_spread_matrix_math():
     assert np.isclose(sp.iloc[0], 0.01)
     assert np.isclose(dm.loc[pd.Timestamp("2020-01-03"), 1], 0.0)
     assert np.isclose(dm.loc[pd.Timestamp("2020-01-03"), 10], 0.01)
+
+
+def decomposition_synthetic():
+    d = pd.Timestamp("2020-01-03")
+    rows = []
+    for i in range(20):
+        # Bottom two total 1%, top two total 3%, middle total 2%.
+        ret = 0.01 if i < 2 else (0.03 if i >= 18 else 0.02)
+        resid = 0.002 if i < 2 else (0.006 if i >= 18 else 0.004)
+        rows.append({"date": d, "ticker": f"T{i}", "pred": float(i),
+                     "fwd_ret": ret, "resid_industry": resid,
+                     "entry_pos": 1.0, "exit_pos": 11.0,
+                     "entry_date": d, "exit_date": d})
+    merged = pd.DataFrame(rows)
+    ep = pd.Series([1.0], index=[d])
+    spy = pd.Series([0.015], index=[d])
+    return merged, ep, spy
+
+
+def test_long_short_decomposition_benchmarks_and_short_sign():
+    merged, ep, spy = decomposition_synthetic()
+    out = long_short_decomposition(merged, ep, 10, spy)
+    bspy = out["benchmarks"]["spy"]
+    assert np.isclose(bspy["long_only_excess"]["mean_horizon_excess"], 0.015)
+    assert np.isclose(bspy["bottom_decile_excess_before_shorting"]["mean_horizon_excess"], -0.005)
+    # Bottom decile underperforms SPY, so shorting it adds +0.5%.
+    assert np.isclose(bspy["short_leg_contribution"]["mean_horizon_contribution"], 0.005)
+    bind = out["benchmarks"]["industry_median"]
+    # Bottom decile beats its industry median, so shorting it costs 0.2%.
+    assert np.isclose(bind["short_leg_contribution"]["mean_horizon_contribution"], -0.002)
+    assert np.isclose(out["raw_totals"]["d10_top"]["mean_horizon_total_return"], 0.03)
+
+
+def test_block_bootstrap_constant_series_and_regime_exclusion():
+    ci = moving_block_bootstrap_mean_ci(pd.Series([0.01] * 30), 3, n_boot=25)
+    assert np.isclose(ci["mean"], 0.01)
+    assert np.isclose(ci["ci95_low"], 0.01)
+    dates = pd.DatetimeIndex(["2019-01-04", "2020-01-03", "2021-01-08"])
+    s = pd.Series([0.01, 0.10, 0.02], index=dates)
+    reg = regime_spread_sensitivity(s, 10)
+    assert np.isclose(reg["exclude_2020_formation_year"]["mean_horizon_spread"], 0.015)
+    assert reg["rolling_3y_windows"]
+
+
+def test_staggered_ladder_outputs_endpoint_cost_and_borrow_scenarios():
+    merged, _, _ = decomposition_synthetic()
+    # Repeat the same cross-section over enough weekly formation dates for a tiny ladder.
+    frames = []
+    for j, d in enumerate(pd.date_range("2020-01-03", periods=8, freq="7D")):
+        x = merged.copy()
+        x["date"] = d
+        x["entry_date"] = d
+        x["exit_date"] = d + pd.Timedelta(days=14)
+        frames.append(x)
+    df = pd.concat(frames, ignore_index=True)
+    pred = df[["date", "ticker", "pred"]]
+    lab = df[["date", "ticker", "fwd_ret", "resid_industry", "entry_date", "exit_date", "entry_pos", "exit_pos"]]
+    tickers = [f"T{i}" for i in range(20)]
+    dates = pd.DatetimeIndex(sorted(df["date"].unique()))
+    raw_close = pd.DataFrame(100.0, index=dates, columns=tickers)
+    adv = pd.DataFrame(1000.0, index=dates, columns=tickers)
+    sim = simulate_staggered_ladder(pred, lab, 10, raw_close, adv, 100000.0, "long_short")
+    assert sim["available"]
+    assert sim["n_cohorts"] == 2
+    assert sim["transaction_cost_total_per_book"] > 0
+    assert set(sim["borrow_scenarios"]) == {"0.000", "0.005", "0.010", "0.030"}
+    assert sim["borrow_scenarios"]["0.030"]["net_annualized_return"] < sim["borrow_scenarios"]["0.000"]["net_annualized_return"]
+
+
+def test_vectorized_retail_delta_cost_matches_scalar_event_model():
+    from stock_fundamental.statarb.experiments import retail_event_cost_details, retail_settings
+    d = pd.Timestamp("2020-01-03")
+    tickers = ["A", "B", "C"]
+    raw_close = pd.DataFrame([[50.0, 100.0, 25.0]], index=[d], columns=tickers)
+    adv = pd.DataFrame([[500.0, 20.0, 5.0]], index=[d], columns=tickers)
+    delta = pd.Series({"A": 0.01, "B": -0.02, "C": 0.005})
+    cfg = retail_settings()
+    got = retail_delta_cost(delta, d, raw_close, adv, cfg, 100000.0)
+    total = 0.0
+    for _, w in delta.items():
+        px = float(raw_close.loc[d, _])
+        av = float(adv.loc[d, _])
+        total += retail_event_cost_details(w, px, av, cfg, book_size_dollars=100000.0)["cost_return"]
+    assert np.isclose(got["cost_return"], total)
