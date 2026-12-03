@@ -641,7 +641,13 @@ def summarize_retail_cost_audits(audits: list[dict]) -> dict:
     """Aggregate per-week retail-cost audits without retaining every trade row."""
     audits = [a for a in (audits or []) if isinstance(a, dict)]
     out = {
-        "n_costed_weeks": len(audits),
+        # Component audits may themselves be summaries (the production A/B/C
+        # combined audit is one such re-aggregation).  Counting the list length
+        # then collapses weeks of actual costing to the number of components
+        # (the AM23 m1 "3 weeks" artifact).  Raw per-week/per-tape audits do
+        # not carry n_costed_weeks and therefore count as one observation each;
+        # pre-aggregated inputs contribute their underlying observation count.
+        "n_costed_weeks": int(sum(int(a.get("n_costed_weeks", 1) or 0) for a in audits)),
         "n_traded_names": int(sum(a.get("n_traded_names", 0) for a in audits)),
         "commission_usd": float(sum(a.get("commission_usd", 0.0) for a in audits)),
         "sec_fee_usd": float(sum(a.get("sec_fee_usd", 0.0) for a in audits)),
@@ -964,12 +970,25 @@ def reprice_ou_trades_retail(trades: pd.DataFrame, weekly: pd.DataFrame,
         # Second pass: write round-trip economics and per-trade audit rows.
         for idx, row in tr.iterrows():
             side_details = [leg_details[(idx, "entry")], leg_details[(idx, "exit")]]
-            cost_bps = float(sum(x["total_bps"] for x in side_details))
+            # AM23/M1: round-trip cost is a dollar amount divided once by the
+            # position's entry capital.  Summing per-leg bps is dimensionally
+            # wrong when exit market value differs from entry capital (for
+            # example $1+$1 commission on a $2,500 ticket is exactly 8.0bps
+            # whether the exit value is $2,750 or $2,250).  Leg-level
+            # ``total_bps`` remains a diagnostic normalized by that leg's own
+            # market value, but it is never the round-trip aggregation basis.
+            entry_capital = float(side_details[0].get("notional_usd", 0.0))
+            if not np.isfinite(entry_capital) or entry_capital <= 0:
+                entry_capital = float(ticket)
+            entry_cost_usd = float(side_details[0]["total_usd"])
+            exit_cost_usd = float(side_details[1]["total_usd"])
+            cost_bps = (entry_cost_usd + exit_cost_usd) / entry_capital * 1e4
             gross_bps = float(row.get("gross_bps", row.get("net_bps", 0.0) + row.get("cost_bps", 0.0)))
             tr.loc[idx, "cost_bps"] = cost_bps
             tr.loc[idx, "net_bps"] = gross_bps - cost_bps
-            tr.loc[idx, "entry_cost_bps"] = side_details[0]["total_bps"]
-            tr.loc[idx, "exit_cost_bps"] = side_details[1]["total_bps"]
+            tr.loc[idx, "entry_cost_bps"] = entry_cost_usd / entry_capital * 1e4
+            tr.loc[idx, "exit_cost_bps"] = exit_cost_usd / entry_capital * 1e4
+            tr.loc[idx, "entry_capital_usd"] = entry_capital
             tr.loc[idx, "entry_commission_usd"] = side_details[0]["commission_usd"]
             tr.loc[idx, "exit_commission_usd"] = side_details[1]["commission_usd"]
             tr.loc[idx, "entry_spread_bps"] = side_details[0]["spread_bps"]
@@ -1010,6 +1029,7 @@ def reprice_ou_trades_retail(trades: pd.DataFrame, weekly: pd.DataFrame,
         costs = []
         costs2 = []
         inventory_by_position: dict[object, float] = {}
+        entry_capital_by_position: dict[object, float] = {}
         for _, row in wk.iterrows():
             n_open = max(int(row.get("n_open", 1) or 1), 1)
             events = []
@@ -1018,15 +1038,36 @@ def reprice_ou_trades_retail(trades: pd.DataFrame, weekly: pd.DataFrame,
                 direction = _sign(ev.get("signed_weight", 1.0), 1.0)
                 pid = ev.get("position_id")
                 carry = inventory_by_position.get(pid, np.nan) if side == "exit" and pid is not None else np.nan
+                capital_carry = (entry_capital_by_position.get(pid, np.nan)
+                                 if side == "exit" and pid is not None else np.nan)
                 det = _inventory_leg_detail(
                     side, direction, ev.get("price", np.nan),
                     ev.get("adv_millions", 0.1),
                     entry_price=ev.get("entry_price", ev.get("price", np.nan)),
                     inventory_override=carry)
+                if side == "entry":
+                    # Entry capital is the dollar value of the inventory at
+                    # formation.  It equals the explicit ticket for a fresh
+                    # entry and the carried inventory's market value for a
+                    # reversal re-entry.
+                    entry_capital = _positive_float(det.get("notional_usd", np.nan))
+                    if not np.isfinite(entry_capital):
+                        entry_capital = float(ticket)
+                    det["entry_capital_usd"] = float(entry_capital)
+                else:
+                    entry_capital = _positive_float(capital_carry)
+                    if not np.isfinite(entry_capital):
+                        # Legacy/incomplete tapes lack position-id lineage in
+                        # some rows; the explicit ticket is the conservative
+                        # fixed-entry-capital fallback, never the exit market value.
+                        entry_capital = float(ticket)
+                    det["entry_capital_usd"] = float(entry_capital)
                 if side == "exit" and pid is not None:
                     inventory_by_position.pop(pid, None)
+                    entry_capital_by_position.pop(pid, None)
                 elif side == "entry" and pid is not None:
                     inventory_by_position[pid] = float(det.get("inventory_shares", np.nan))
+                    entry_capital_by_position[pid] = float(det["entry_capital_usd"])
                 det["ticker"] = ev.get("ticker")
                 det["leg"] = side
                 det["position_id"] = ev.get("position_id")
@@ -1053,9 +1094,14 @@ def reprice_ou_trades_retail(trades: pd.DataFrame, weekly: pd.DataFrame,
                         b.get("event_adv_millions", 0.1), inventory_override=sh1)
                     for key in ["ticker", "leg", "position_id", "event_price", "event_adv_millions"]:
                         bnew[key] = b.get(key)
+                    # The reversal re-entry's capital basis is the market value
+                    # of the carried inventory at the reversal price, not a
+                    # fresh fixed-ticket purchase and not the exit leg's basis.
+                    bnew["entry_capital_usd"] = float(bnew.get("notional_usd", ticket))
                     events[j] = bnew
                     if bnew.get("position_id") is not None:
                         inventory_by_position[bnew.get("position_id")] = sh1
+                        entry_capital_by_position[bnew.get("position_id")] = float(bnew["entry_capital_usd"])
                     b = bnew
                     sh2 = float(b["inventory_shares"])
                     combined_shares = sh1 + sh2
@@ -1066,8 +1112,21 @@ def reprice_ou_trades_retail(trades: pd.DataFrame, weekly: pd.DataFrame,
                     weekly_net_orders += 1
                     used.add(i); used.add(j)
                     break
-            rates = [float(x["total_bps"]) / 1e4 for x in events]
-            rates2 = [float(x["total_2x_bps"]) / 1e4 for x in events]
+            # AM23/M1 weekly basis: charge each leg as dollars divided by the
+            # entry capital of the position it belongs to.  Across a round trip
+            # the entry and exit dollar costs are therefore divided by that one
+            # basis exactly once; they are not independently normalized by the
+            # moving entry/exit market values.
+            def _position_cost_rate(x: dict, key: str) -> float:
+                basis = _positive_float(x.get("entry_capital_usd", np.nan))
+                if not np.isfinite(basis):
+                    basis = _positive_float(x.get("notional_usd", np.nan))
+                if not np.isfinite(basis) or basis <= 0:
+                    basis = float(ticket)
+                return float(x.get(key, 0.0)) / basis
+
+            rates = [_position_cost_rate(x, "total_usd") for x in events]
+            rates2 = [_position_cost_rate(x, "total_2x_usd") for x in events]
             costs.append(float(sum(rates) / n_open))
             costs2.append(float(sum(rates2) / n_open))
         wk["cost"] = costs
@@ -1086,6 +1145,9 @@ def reprice_ou_trades_retail(trades: pd.DataFrame, weekly: pd.DataFrame,
                   "same_session_reversal_netting_savings_usd": float(net_savings),
                   "inventory_accounting": ("entry shares = ticket dollars / historical-unit entry execution price; "
                                            "exit liquidates exactly that inventory; reversal flips carry the inventory through"),
+                  "cost_basis": ("AM23 entry-capital dollar basis: round-trip cost_bps = (entry cost USD + exit cost USD) "
+                                 "/ position entry capital x 1e4; weekly aggregation uses the same per-position entry-capital "
+                                 "basis. Per-leg own-notional bps are diagnostics only and are never summed as the gate measurement."),
                   "position_sizing_disclosure": (
                       "OU experiment B has no certified portfolio weights; retail cost is evaluated on an explicit "
                       "ticket-size grid. Cap-weight pricing is a LOWER BOUND only and is never the gate measurement. "

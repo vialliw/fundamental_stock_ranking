@@ -871,25 +871,31 @@ def execution_open_prices_by_decision_date(panel: pd.DataFrame,
     return aligned
 
 
-def _market_split_timing_rows(db_path: str = "data/fundamentals.duckdb") -> dict[str, list]:
-    """Read stock-split timing rows for AM22 execution-unit boundaries.
+def _market_split_timing_rows(db_path: str = "data/fundamentals.duckdb",
+                              source: str = "yfinance") -> dict[str, list]:
+    """Read the AM23 fail-closed CONFIRMED true-split timing corpus.
 
-    AM15's confirmed corpus is intentionally conservative for validating share
-    jumps.  Timing, by contrast, is needed only after the AM7 share-count
-    machinery has independently validated a round split; therefore provider
-    rows whose classification remains UNVERIFIED (notably CMG 2024-06-26) may
-    still supply the ex-date when their factor exactly matches the validated
-    AM7 factor inside the share-print interval.  No timing row creates a split
-    factor by itself.
+    Only rows independently classified as CONFIRMED forward/reverse splits for
+    the price provider source are eligible.  AM22's query filtered on
+    ``capital_adjustment_factor IS NOT NULL`` and therefore inadvertently
+    dropped share-count-factor-only rows while admitting UNVERIFIED/UNKNOWN
+    provider rows.  The factor preference is the persisted share-count factor,
+    with the capital adjustment factor only as a fallback for schema-legacy
+    rows.  No row here creates a conversion by itself; it can only corroborate
+    an independently detected share-jump event.
     """
     try:
         import duckdb
         con = duckdb.connect(db_path, read_only=True)
         df = con.execute(
-            """SELECT ticker, ex_date, capital_adjustment_factor, share_count_factor,
-                      provider_event_type
+            """SELECT ticker, source, ex_date, capital_adjustment_factor, share_count_factor,
+                      provider_event_type, canonical_event_class, classification_status
                FROM market_corporate_actions
-               WHERE capital_adjustment_factor IS NOT NULL"""
+               WHERE source = ?
+                 AND classification_status = 'CONFIRMED'
+                 AND canonical_event_class IN ('FORWARD_SPLIT', 'REVERSE_SPLIT')
+                 AND (share_count_factor IS NOT NULL OR capital_adjustment_factor IS NOT NULL)""",
+            [source]
         ).df()
         con.close()
     except Exception:
@@ -906,23 +912,27 @@ def _market_split_timing_rows(db_path: str = "data/fundamentals.duckdb") -> dict
             except Exception:
                 continue
             if np.isfinite(f) and f > 0:
-                rows.append((pd.Timestamp(r.ex_date), f, str(getattr(r, "provider_event_type", ""))))
+                rows.append((pd.Timestamp(r.ex_date), f, str(getattr(r, "provider_event_type", "")),
+                             str(getattr(r, "canonical_event_class", "")),
+                             str(getattr(r, "classification_status", "")),
+                             str(getattr(r, "source", ""))))
         if rows:
             out[str(t)] = rows
     return out
 
 
 def execution_unit_factor_events(cfg: dict, panel: pd.DataFrame) -> tuple[dict, dict]:
-    """AM22(a) execution-date split-unit event ordering and audit.
+    """AM23/AM22(a) fail-closed execution-date split-unit conversion audit.
 
-    The conversion factors themselves are reused verbatim from
-    ``mcap.build_share_unit_factors``.  Their detection keys are share-filing
-    ordering dates, so this function overlays exact split ex-dates from
-    market_corporate_actions when a provider split row (a) falls within the
-    AM15 +/-120-day corroboration horizon around the share-print interval that
-    detected the AM7 event and (b) matches the validated share-count factor
-    within 5%.  Without a match, the AM7
-    ordering date is retained and disclosed as a fallback.
+    Execution-unit conversion is applied only when both independent conditions
+    hold: (1) the AM7/AM15 share-count machinery validated a round split and
+    (2) that event is corroborated by the CONFIRMED forward/reverse-split
+    market_corporate_actions corpus at an exact ex-date and exact corpus factor.
+    Share-jump events without that corpus confirmation emit **no** conversion
+    (factor 1.0 at every execution session).  This is deliberately fail-closed:
+    omitting conversion for a genuine forward split overstates historical share
+    counts and commission (conservative), whereas converting a one-time equity
+    issuance as though it were a split would understate retail costs.
     """
     from .mcap import (build_share_unit_factors, preferred_share_events,
                        quantify_fallback)
@@ -942,61 +952,278 @@ def execution_unit_factor_events(cfg: dict, panel: pd.DataFrame) -> tuple[dict, 
     dates = pd.DatetimeIndex(sorted(panel["Date"].unique()))
     factors, _unval, audit = build_share_unit_factors(
         share_events, dates, cfg_m, active_universe_tickers=active)
+
+    am7_event_lookup = {}
+    for er in (audit or {}).get("events", []):
+        try:
+            am7_event_lookup[(str(er.get("ticker")), pd.Timestamp(er.get("effective_date")))] = er
+        except Exception:
+            continue
+
+    # The timing corpus is queried with provider/source, classification-status,
+    # canonical-class, and factor-null filtering repaired (AM23 B1).  Index it
+    # by exact ex-date so an UNVERIFIED provider row can never supply a boundary.
     timing_rows = _market_split_timing_rows()
+    corpus_by_key: dict[tuple, list] = {}
+    for t, rows in timing_rows.items():
+        for row in rows:
+            ex_date, tf, provider_type, ev_class, status, source = row
+            corpus_by_key.setdefault((str(t), pd.Timestamp(ex_date)), []).append(row)
+
     timed: dict[str, list] = {}
     timing_audit_rows = []
     n_exact = 0
-    n_fallback = 0
+    n_unconfirmed = 0
+    n_classified = 0
     for t, events in factors.items():
         sh = share_events.get(t, pd.DataFrame(columns=["effective_date", "value"]))
         sh = sh.sort_values("effective_date") if not sh.empty else sh
         sh_dates = list(pd.to_datetime(sh.get("effective_date", pd.Series(dtype="datetime64[ns]"))))
         for det_date, factor in sorted(events):
             det_date = pd.Timestamp(det_date)
+            n_classified += 1
             prior = max([d for d in sh_dates if d < det_date], default=det_date - pd.Timedelta(days=180))
-            matches = []
-            for ex_date, tf, provider_type in timing_rows.get(t, []):
-                # Share counts reach the PIT regime only when filed, often one
-                # or more quarters after the economic ex-date.  Use the same
-                # +/-120d corroboration horizon as AM15 rather than requiring
-                # the ex-date to fall inside the filing-print interval itself.
-                if not (prior - pd.Timedelta(days=120) <= ex_date <= det_date + pd.Timedelta(days=120)):
-                    continue
-                if abs(tf / float(factor) - 1.0) <= 0.05 + 1e-12:
-                    matches.append((ex_date, tf, provider_type))
-            if matches:
-                # Deterministic: closest in time to the detection interval midpoint,
-                # then earliest ex-date for exact ties.
-                mid = prior + (det_date - prior) / 2
-                matches.sort(key=lambda x: (abs(x[0] - mid), x[0]))
-                ex_date, tf, provider_type = matches[0]
-                boundary = ex_date
-                source = "market_corporate_actions_ex_date"
-                n_exact += 1
+            am7_row = am7_event_lookup.get((str(t), det_date), {})
+            corpus_hit = am7_row.get("corpus_corroborated") or {}
+            conversion = False
+            boundary = None
+            provider_type = ""
+            ev_class = ""
+            corpus_factor = np.nan
+            source = "unconfirmed_share_jump_no_conversion"
+            reason = "share-jump split lacks CONFIRMED corpus corroboration; execution factor fixed at 1.0"
+            if corpus_hit:
+                try:
+                    hit_ex = pd.Timestamp(corpus_hit.get("ex_date"))
+                    corpus_factor = float(corpus_hit.get("corpus_factor"))
+                    ev_class = str(corpus_hit.get("canonical_event_class") or "")
+                except Exception:
+                    hit_ex = pd.NaT
+                    corpus_factor = np.nan
+                exact_rows = corpus_by_key.get((str(t), hit_ex), []) if pd.notna(hit_ex) else []
+                factor_matches = [x for x in exact_rows
+                                  if abs(float(x[1]) / float(factor) - 1.0) <= 1e-10]
+                if factor_matches and np.isfinite(corpus_factor) and abs(corpus_factor / float(factor) - 1.0) <= 1e-10:
+                    # Exact ex-date and exact persisted corpus factor.  The
+                    # strict factor_after ordering makes the split-effective
+                    # session itself post-split (u=1).
+                    boundary = hit_ex
+                    conversion = True
+                    provider_type = str(factor_matches[0][2] or "")
+                    source = "market_corporate_actions_confirmed_corpus_ex_date"
+                    reason = "CONFIRMED corpus true split with exact ex-date; conversion applied"
+                    n_exact += 1
+                else:
+                    reason = "corpus corroboration metadata did not survive source/status/class-filtered exact-row verification; fail-closed no conversion"
+            if conversion:
+                timed.setdefault(t, []).append((boundary, float(factor)))
             else:
-                tf, provider_type = np.nan, ""
-                boundary = det_date
-                source = "am7_share_ordering_date_fallback"
-                n_fallback += 1
-            timed.setdefault(t, []).append((boundary, float(factor)))
+                n_unconfirmed += 1
             timing_audit_rows.append({
-                "ticker": t, "factor": float(factor), "share_detection_date": det_date,
-                "execution_boundary_date": boundary, "timing_source": source,
-                "provider_factor": float(tf) if np.isfinite(tf) else None,
+                "ticker": t,
+                "factor": float(factor),
+                "execution_factor": float(factor) if conversion else 1.0,
+                "conversion_applied": bool(conversion),
+                "share_detection_date": det_date,
+                "execution_boundary_date": boundary if conversion else None,
+                "timing_source": source,
+                "no_conversion_reason": None if conversion else reason,
+                "provider_factor": float(corpus_factor) if np.isfinite(corpus_factor) else None,
                 "provider_event_type": provider_type,
-                "share_interval_start": prior, "share_interval_end": det_date,
+                "canonical_event_class": ev_class,
+                "corpus_ex_date": boundary if conversion else (pd.Timestamp(corpus_hit.get("ex_date")) if corpus_hit.get("ex_date") is not None else None),
+                "corpus_corroborated": corpus_hit or None,
+                "share_interval_start": prior,
+                "share_interval_end": det_date,
+                "unconfirmed_window_start": prior if not conversion else None,
+                "unconfirmed_window_end": det_date if not conversion else None,
             })
     for t in timed:
         timed[t] = sorted(timed[t], key=lambda x: pd.Timestamp(x[0]))
     audit_out = {
-        "method": "AM22 AM7 factors with exact market split ex-date execution boundaries when factor-matched",
+        "method": "AM23 fail-closed corpus-confirmed exact-ex-date split conversion; unconfirmed share-jump events factor 1.0",
+        "conversion_policy": ("execution-unit conversion requires BOTH AM7/AM15 share-jump validation AND "
+                              "a source/status/class-filtered CONFIRMED FORWARD_SPLIT/REVERSE_SPLIT corpus row "
+                              "at an exact ex-date with the exact corpus factor; all other share-jump events emit factor 1.0"),
         "n_factor_events": int(sum(len(v) for v in timed.values())),
+        "n_am7_validated_factor_events_classified": int(n_classified),
         "n_exact_ex_date_boundaries": int(n_exact),
-        "n_share_ordering_fallback_boundaries": int(n_fallback),
+        "n_corpus_confirmed_converted_events": int(n_exact),
+        "n_unconfirmed_share_jump_events_no_conversion": int(n_unconfirmed),
+        # Compatibility keys retained for AM22 consumers; AM23 has no fallback boundary path.
+        "n_share_ordering_fallback_boundaries": 0,
         "events": timing_audit_rows,
         "am7_event_count": int(len((audit or {}).get("events", []))),
+        "corpus_corroborated_count_am15": int((audit or {}).get("corpus_corroborated_count", 0)),
     }
     return timed, audit_out
+
+
+def _merged_unconfirmed_windows(unit_factor_audit: dict) -> tuple[dict[str, list], list[dict]]:
+    """Merge inclusive share-print intervals for AM23 unconverted events."""
+    raw = []
+    for er in (unit_factor_audit or {}).get("events", []) or []:
+        if er.get("conversion_applied"):
+            continue
+        try:
+            t = str(er.get("ticker"))
+            start = pd.Timestamp(er.get("unconfirmed_window_start", er.get("share_interval_start")))
+            end = pd.Timestamp(er.get("unconfirmed_window_end", er.get("share_interval_end")))
+        except Exception:
+            continue
+        if not t or pd.isna(start) or pd.isna(end) or end < start:
+            continue
+        raw.append({"ticker": t, "start": start, "end": end,
+                    "factor": er.get("factor"), "share_detection_date": er.get("share_detection_date")})
+    by_t: dict[str, list] = {}
+    for r in raw:
+        by_t.setdefault(r["ticker"], []).append((r["start"], r["end"]))
+    merged = {}
+    for t, intervals in by_t.items():
+        intervals = sorted(intervals)
+        cur = []
+        for start, end in intervals:
+            if not cur or start > cur[-1][1] + pd.Timedelta(days=1):
+                cur.append([start, end])
+            elif end > cur[-1][1]:
+                cur[-1][1] = end
+        merged[t] = [(x[0], x[1]) for x in cur]
+    return merged, raw
+
+
+def audit_unconfirmed_costed_trade_volume(unit_factor_audit: dict,
+                                          weekly_a: pd.DataFrame | None = None,
+                                          trades_b_retail: pd.DataFrame | None = None,
+                                          c_book_cache: dict | None = None,
+                                          book_size_dollars: float = 250000.0,
+                                          ticket_dollars: float = 5000.0) -> dict:
+    """AM23 affected-volume audit for unconfirmed share-jump windows.
+
+    The fail-closed conversion itself uses no prices inside these windows.  This
+    audit quantifies the costed retail order volume whose historical-unit price
+    would have been uncertain under AM22's broader conversion doctrine.  Volume
+    is primary-size gross order dollars: certified-book trades at
+    ``book_size_dollars`` for A/C and exact entry-capital/inventory-liquidation
+    dollars for B.  Overlapping windows for a ticker are merged so a trade is
+    never double-counted within one experiment tape.
+    """
+    windows, raw_windows = _merged_unconfirmed_windows(unit_factor_audit)
+
+    def affected(t, d) -> bool:
+        if t not in windows:
+            return False
+        try:
+            dd = pd.Timestamp(d)
+        except Exception:
+            return False
+        return any(start <= dd <= end for start, end in windows.get(t, []))
+
+    def _blank() -> dict:
+        return {"costed_volume_usd": 0.0, "costed_leg_count": 0,
+                "order_keys": set(), "weeks": set()}
+
+    parts = {"A": _blank(), "B": _blank(), "C": _blank()}
+
+    def add_book_weeks(wk: pd.DataFrame | None, label: str):
+        if wk is None or not len(wk):
+            return
+        out = parts[label]
+        for _, row in wk.iterrows():
+            try:
+                d = pd.Timestamp(row.get("date"))
+            except Exception:
+                continue
+            traded = row.get("traded_notional", {})
+            if not isinstance(traded, dict):
+                continue
+            detail = row.get("traded_detail", {})
+            if not isinstance(detail, dict):
+                detail = {}
+            hit = False
+            for t, traded_abs in traded.items():
+                tt = str(t)
+                if not affected(tt, d):
+                    continue
+                det = detail.get(t, detail.get(tt, {})) if isinstance(detail, dict) else {}
+                try:
+                    signed = float(det.get("signed_change", traded_abs))
+                except Exception:
+                    try:
+                        signed = float(traded_abs)
+                    except Exception:
+                        continue
+                out["costed_volume_usd"] += abs(signed) * float(book_size_dollars)
+                out["costed_leg_count"] += 1
+                out["order_keys"].add((str(d.date()), tt))
+                hit = True
+            if hit:
+                out["weeks"].add(str(d.date()))
+
+    add_book_weeks(weekly_a, "A")
+
+    if trades_b_retail is not None and len(trades_b_retail):
+        out = parts["B"]
+        for _, row in trades_b_retail.iterrows():
+            t = str(row.get("ticker"))
+            for leg in ["entry", "exit"]:
+                d = row.get(f"{leg}_date")
+                try:
+                    dd = pd.Timestamp(d)
+                except Exception:
+                    continue
+                if pd.isna(dd) or not affected(t, dd):
+                    continue
+                try:
+                    notional = float(row.get(f"{leg}_notional_usd", np.nan))
+                except Exception:
+                    notional = np.nan
+                if not np.isfinite(notional) or notional <= 0:
+                    notional = float(ticket_dollars)
+                out["costed_volume_usd"] += float(notional)
+                out["costed_leg_count"] += 1
+                out["order_keys"].add((str(dd.date()), t))
+                out["weeks"].add(str(dd.date()))
+
+    if c_book_cache:
+        for _terc, cached in sorted(c_book_cache.items(), key=lambda kv: str(kv[0])):
+            try:
+                wt = cached[0]
+            except Exception:
+                wt = None
+            add_book_weeks(wt, "C")
+
+    breakdown = {}
+    total_volume = 0.0
+    total_legs = 0
+    total_orders = 0
+    total_weeks = 0
+    for label, x in parts.items():
+        breakdown[label] = {
+            "costed_volume_usd": float(x["costed_volume_usd"]),
+            "costed_leg_count": int(x["costed_leg_count"]),
+            "costed_order_count_approx": int(len(x["order_keys"])),
+            "costed_week_count": int(len(x["weeks"])),
+        }
+        total_volume += float(x["costed_volume_usd"])
+        total_legs += int(x["costed_leg_count"])
+        total_orders += len(x["order_keys"])
+        total_weeks += len(x["weeks"])
+    return {
+        "definition": ("gross primary-size costed order volume on decision dates inside merged inclusive "
+                       "share-print intervals of share-jump events denied conversion under AM23; "
+                       "A/C use signed weight x primary book dollars, B uses exact retail leg dollars"),
+        "n_unconfirmed_event_windows": int(len(raw_windows)),
+        "n_unconfirmed_event_tickers": int(len(windows)),
+        "affected_costed_trade_volume_usd": float(total_volume),
+        "affected_costed_leg_count": int(total_legs),
+        "affected_costed_order_count_approx": int(total_orders),
+        "affected_costed_week_count_sum_by_experiment": int(total_weeks),
+        "by_experiment": breakdown,
+        "book_size_dollars": float(book_size_dollars),
+        "b_ticket_dollars": float(ticket_dollars),
+        "aggregation_caveat": ("A/B/C are mutually exclusive research cost tapes; arithmetic total is an exposure audit, "
+                               "not a combined deployable portfolio volume"),
+    }
 
 
 def experiment_c_week_costs(dv_d: pd.Series, tercile: int,
@@ -1448,19 +1675,45 @@ def run_experiments(cfg: dict, panel: pd.DataFrame) -> dict:
             "audit": retail_b_audit,
         },
     }
+    max_open_positions = int(weekly_b_inst["n_open"].max()) if len(weekly_b_inst) and "n_open" in weekly_b_inst else 0
+    primary_allowed_positions = int(float(retail_cfg["book_size_dollars"]) // primary_ticket)
+    primary_position_feasible = bool(max_open_positions <= primary_allowed_positions)
+    primary_unconstrained_pass = bool(b_cost["retail"]["gate"].get("gate_pass", False))
+    if primary_position_feasible:
+        primary_gate_statement = (f"B {'passes' if primary_unconstrained_pass else 'fails'} "
+                                  f"at ticket size ${primary_ticket:,.0f} within book-size "
+                                  f"${float(retail_cfg['book_size_dollars']):,.0f}")
+    else:
+        consequence = ("the unconstrained optimistic tape nevertheless fails, so constraint-tightening "
+                       "cannot flip the experiment verdict"
+                       if not primary_unconstrained_pass else
+                       "the unconstrained optimistic tape is therefore diagnostic only and cannot certify "
+                       "a deployable pass")
+        primary_gate_statement = (
+            f"B NON-DEPLOYABLE at ticket size ${primary_ticket:,.0f} within book-size "
+            f"${float(retail_cfg['book_size_dollars']):,.0f}: observed max concurrent positions "
+            f"{max_open_positions} exceeds {primary_allowed_positions} allowed at 1x, so this cell is "
+            f"excluded as a deployable gate measurement; {consequence}")
     b_cost["retail"]["gate"].update({
         "ticket_dollars": primary_ticket,
         "book_size_dollars": float(retail_cfg["book_size_dollars"]),
-        "gate_statement": (f"B {'passes' if b_cost['retail']['gate'].get('gate_pass') else 'fails'} "
-                           f"at ticket size ${primary_ticket:,.0f} within book-size "
-                           f"${float(retail_cfg['book_size_dollars']):,.0f}"),
+        # A NON-DEPLOYABLE primary cell is excluded as a gate measurement and
+        # cannot certify a pass even if the unconstrained tape is optimistic.
+        "gate_pass": bool(primary_unconstrained_pass and primary_position_feasible),
+        "gate_statement": primary_gate_statement,
+        "deployability_status": "DEPLOYABLE" if primary_position_feasible else "NON-DEPLOYABLE",
+        "included_in_deployable_gate_statements": bool(primary_position_feasible),
+        "max_concurrent_positions_observed": int(max_open_positions),
+        "max_positions_allowed_at_1x": int(primary_allowed_positions),
+        "position_count_feasible_at_1x": bool(primary_position_feasible),
+        "unconstrained_optimistic_tape_gate_pass": bool(primary_unconstrained_pass),
         "cap_weight_pricing_excluded_from_gate": True,
     })
 
-    # AM22(c): full ticket x book grid.  Each cell carries its own explicit
-    # pass/fail statement, participation binding, and position-count feasibility.
+    # AM22(c)/AM23 M2: full ticket x book grid.  Economically infeasible
+    # cells are NON-DEPLOYABLE and excluded from gate statements; the
+    # unconstrained tape result is retained only as diagnostic evidence.
     b_size_sensitivity = []
-    max_open_positions = int(weekly_b_inst["n_open"].max()) if len(weekly_b_inst) and "n_open" in weekly_b_inst else 0
     for bs in cost_model_comparison["book_size_sensitivity_dollars"]:
         for tick in ticket_grid:
             tr_bs, wk_bs, au_bs = reprice_ou_trades_retail(
@@ -1470,15 +1723,28 @@ def run_experiments(cfg: dict, panel: pd.DataFrame) -> dict:
             part_pass = bool(au_bs.get("participation_pass", False))
             allowed_positions = int(float(bs) // float(tick))
             feasible = bool(max_open_positions <= allowed_positions)
+            unconstrained_pass = bool(gate_bs.get("gate_pass", False))
+            if feasible:
+                cell_gate_statement = (f"B {'passes' if unconstrained_pass else 'fails'} at ticket size "
+                                       f"${float(tick):,.0f} within book-size ${float(bs):,.0f}")
+            else:
+                cell_gate_statement = (
+                    f"B NON-DEPLOYABLE at ticket size ${float(tick):,.0f} within book-size ${float(bs):,.0f}: "
+                    f"required concurrent positions {max_open_positions} exceed allowed {allowed_positions} at 1x; "
+                    f"excluded from deployable gate statements")
             b_size_sensitivity.append({
                 "book_size_dollars": float(bs),
                 "ticket_dollars": float(tick),
                 "expectancy_cost_ratio": gate_bs.get("ratio", np.nan),
                 "mean_cost_bps": gate_bs.get("mean_cost_bps", np.nan),
                 "mean_net_bps": gate_bs.get("mean_net_bps", np.nan),
-                "gate_pass": bool(gate_bs.get("gate_pass", False)),
-                "gate_statement": (f"B {'passes' if gate_bs.get('gate_pass') else 'fails'} at ticket size "
-                                    f"${float(tick):,.0f} within book-size ${float(bs):,.0f}"),
+                "gate_pass": bool(unconstrained_pass) if feasible else None,
+                "unconstrained_tape_gate_pass": bool(unconstrained_pass),
+                "gate_statement": cell_gate_statement,
+                "deployability_status": "DEPLOYABLE" if feasible else "NON-DEPLOYABLE",
+                "included_in_gate_statements": bool(feasible),
+                "excluded_from_gate_reason": (None if feasible else
+                                              "required concurrent positions exceed positions allowed at 1x"),
                 "net_sharpe_2x": validation_sharpe_2x(wk_bs) if len(wk_bs) > 8 else np.nan,
                 "participation_max": au_bs.get("max_participation"),
                 "participation_pass": part_pass,
@@ -1494,6 +1760,21 @@ def run_experiments(cfg: dict, panel: pd.DataFrame) -> dict:
                 "same_session_reversal_net_orders": au_bs.get("same_session_reversal_net_orders"),
                 "commission_share_partial_adjustment": au_bs.get("commission_share_partial_adjustment"),
                 "commission_share_full_rebalance": au_bs.get("commission_share_full_rebalance")})
+
+    n_deployable_cells = int(sum(bool(x.get("included_in_gate_statements")) for x in b_size_sensitivity))
+    n_nondeployable_cells = int(len(b_size_sensitivity) - n_deployable_cells)
+    all_cells_fail_unconstrained = bool(b_size_sensitivity and
+                                        all(not x.get("unconstrained_tape_gate_pass", False)
+                                            for x in b_size_sensitivity))
+    nondeployable_reasoning = (
+        "AM23 M2: cells whose required concurrent positions exceed floor(book/ticket) at 1x are "
+        "NON-DEPLOYABLE and excluded from gate statements. Capital-constrained re-simulation is out of scope "
+        "because every grid cell fails even on the unconstrained optimistic tape; tightening the deployability "
+        "constraint cannot flip any cell from fail to pass."
+        if all_cells_fail_unconstrained else
+        "AM23 M2: cells whose required concurrent positions exceed floor(book/ticket) at 1x are "
+        "NON-DEPLOYABLE and excluded from gate statements; deployable cells alone determine pass/fail."
+    )
 
     cap_weight_lower_bound = []
     for bs in cost_model_comparison["book_size_sensitivity_dollars"]:
@@ -1528,6 +1809,11 @@ def run_experiments(cfg: dict, panel: pd.DataFrame) -> dict:
                 "position_count_feasibility_disclosure": (
                     "max_positions_allowed_at_1x = floor(book_size / ticket); observed max concurrent "
                     "OU positions are disclosed per grid cell"),
+                "n_grid_cells": int(len(b_size_sensitivity)),
+                "n_deployable_grid_cells": n_deployable_cells,
+                "n_nondeployable_grid_cells": n_nondeployable_cells,
+                "all_grid_cells_fail_unconstrained_optimistic_tape": all_cells_fail_unconstrained,
+                "nondeployable_gate_reasoning": nondeployable_reasoning,
                 "n_validation_weeks": int(len(weekly_b)),
                 "validation_fold_years": sorted(val_years),
                 "entry_date_min": str(entry_fridays.min().date()) if len(entry_fridays) else None,
@@ -1558,6 +1844,12 @@ def run_experiments(cfg: dict, panel: pd.DataFrame) -> dict:
         c_cost[model] = {"tercile_stats": rows_m, "audit": audit_m,
                          "gate": gate_c(pd.DataFrame(rows_m), cfg["experiments"]["c_min_weeks"])}
     c_size_sensitivity = []
+    c_fixed_composition_disclosure = (
+        "Fixed-composition sensitivity: book-size rows reprice the SAME certified position composition and "
+        "trade tape at different capital sizes. Position count does not mechanically scale with book size for "
+        "the certified-portfolio question, and this table does not evaluate a lower-diversification or otherwise "
+        "re-optimized retail implementation."
+    )
     for bs in cost_model_comparison["book_size_sensitivity_dollars"]:
         rcfg = dict(retail_cfg)
         rcfg["book_size_dollars"] = float(bs)
@@ -1569,6 +1861,7 @@ def run_experiments(cfg: dict, panel: pd.DataFrame) -> dict:
         c_size_sensitivity.append({"book_size_dollars": float(bs),
                                    "passing_terciles": gate_bs.get("passing_terciles", []),
                                    "gate_pass": bool(gate_bs.get("gate_pass", False)),
+                                   "fixed_composition_disclosure": c_fixed_composition_disclosure,
                                    "tercile_net_mean": {int(r["tercile"]): r.get("net_mean") for r in rows_bs},
                                    "participation_max": (audit_bs.get("retail") or {}).get("max_participation"),
                                    "participation_pass": bool((audit_bs.get("retail") or {}).get("participation_pass", False)),
@@ -1586,6 +1879,7 @@ def run_experiments(cfg: dict, panel: pd.DataFrame) -> dict:
                                            "cost_audit": c_cost[m]["audit"]}
                                        for m in c_cost},
                 "retail_book_size_sensitivity": c_size_sensitivity,
+                "fixed_composition_disclosure": c_fixed_composition_disclosure,
                 "construction": ("certified score-weighted book per tercile, validation weeks only; "
                                  "primary cost model is AM21 retail per-trade IBKR commission/regulatory "
                                  "pass-throughs plus half-spread with zero impact, institutional ADV-impact "
@@ -1595,6 +1889,22 @@ def run_experiments(cfg: dict, panel: pd.DataFrame) -> dict:
                                  "ADV-scaled cost on realized position changes, validation weeks only"),
                 "missing_adv_audit": missing_adv_audit}
     print(f"  exp C ({primary_cost_model}): passing terciles={gc['passing_terciles']} gate={gc['gate_pass']}")
+
+    # AM23 B1 affected-volume disclosure.  This is deliberately computed after
+    # the cost-independent A/B/C tapes exist: unconfirmed share-jump events are
+    # not converted, but the artifact must quantify how much primary-size retail
+    # costed volume lies inside their uncertain share-print windows.
+    volume_audit = audit_unconfirmed_costed_trade_volume(
+        unit_factor_audit, weekly_a=weekly_a_base, trades_b_retail=trades_ret,
+        c_book_cache=c_book_cache,
+        book_size_dollars=float(retail_cfg.get("book_size_dollars", 250000.0)),
+        ticket_dollars=float(primary_ticket))
+    unit_factor_audit["unconfirmed_costed_trade_volume_audit"] = volume_audit
+    cost_model_comparison["execution_unit_factor_audit"] = unit_factor_audit
+    print("  AM23 unconfirmed-window costed volume: "
+          f"${volume_audit['affected_costed_trade_volume_usd']:,.0f} across "
+          f"{volume_audit['affected_costed_leg_count']} legs in "
+          f"{volume_audit['n_unconfirmed_event_windows']} windows")
 
     # R5.5(g): the artifact-hash record needs the on-disk config file; the
     # conventional default path is used when the loader did not thread one.

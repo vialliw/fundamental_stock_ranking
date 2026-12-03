@@ -361,6 +361,20 @@ def write_report41(cfg: dict, results: dict) -> Path:
                 "**Residual limitation:** no quote data exists in the dataset, so the half-spread is an ADV-calibrated proxy rather than measured bid/offer spread. SEC/TAF/CAT pass-throughs are modeled continuously without per-trade cent rounding or SEC-rate vintage changes; AM21 notes the BMNR sell residual (~$0.05, ~1bp) as an immaterial open item.",
                 "",
             ]
+            efa = cmc.get("execution_unit_factor_audit") or {}
+            uva = efa.get("unconfirmed_costed_trade_volume_audit") or {}
+            if efa:
+                lines += [
+                    "### AM23 fail-closed split-unit conversion audit", "",
+                    f"- policy: {efa.get('conversion_policy')}",
+                    f"- corpus-confirmed conversions / unconfirmed share-jump events forced to factor 1.0: "
+                    f"{efa.get('n_corpus_confirmed_converted_events')} / {efa.get('n_unconfirmed_share_jump_events_no_conversion')}",
+                    f"- costed volume inside unconfirmed-event windows: "
+                    f"${float(uva.get('affected_costed_trade_volume_usd', 0.0) or 0.0):,.0f} across "
+                    f"{uva.get('affected_costed_leg_count')} legs "
+                    f"(definition: {uva.get('definition')})",
+                    "",
+                ]
             ra = cmc.get("retail_audit") or {}
             lines += [
                 "### retail zero-impact and commission decomposition audit", "",
@@ -469,8 +483,11 @@ def write_report41(cfg: dict, results: dict) -> Path:
                       ""]
             b_grid = (exp.get("B") or {}).get("retail_book_size_sensitivity") or []
             if b_grid and any("ticket_dollars" in row for row in b_grid):
-                lines += ["#### experiment B retail ticket x book grid (AM22 gate measurement)", "",
-                          "| book | ticket | expectancy/cost | mean cost bps | gate statement | zero-impact verdict | feasible at 1x |",
+                b_reason = (exp.get("B") or {}).get("nondeployable_gate_reasoning")
+                lines += ["#### experiment B retail ticket x book grid (AM22/AM23 gate measurement)", ""]
+                if b_reason:
+                    lines += [f"**NON-DEPLOYABLE constraint reasoning:** {b_reason}", ""]
+                lines += ["| book | ticket | expectancy/cost | mean cost bps | gate/deployability statement | zero-impact verdict | deployable at 1x |",
                           "|---|---|---|---|---|---|---|"]
                 for row in b_grid:
                     lines.append(
@@ -478,7 +495,7 @@ def write_report41(cfg: dict, results: dict) -> Path:
                         f"${float(row.get('ticket_dollars', 0.0)):,.0f} | "
                         f"{_fmt(row.get('expectancy_cost_ratio'))} | {_fmt(row.get('mean_cost_bps'))} | "
                         f"{row.get('gate_statement')} | {row.get('zero_impact_verdict')} | "
-                        f"{'yes' if row.get('position_count_feasible_at_1x') else 'no'} "
+                        f"{row.get('deployability_status', 'DEPLOYABLE' if row.get('position_count_feasible_at_1x') else 'NON-DEPLOYABLE')} "
                         f"({row.get('max_concurrent_positions_observed')}/{row.get('max_positions_allowed_at_1x')} observed/allowed) |")
                 lines.append("")
                 lb_rows = (exp.get("B") or {}).get("cap_weight_lower_bound") or []
@@ -494,6 +511,22 @@ def write_report41(cfg: dict, results: dict) -> Path:
                     lines.append("")
             for name in ["A", "B", "C"]:
                 sens = (exp.get(name) or {}).get("retail_book_size_sensitivity") or []
+                if sens and name == "C":
+                    fixed_disc = ((exp.get("C") or {}).get("fixed_composition_disclosure")
+                                  or sens[0].get("fixed_composition_disclosure"))
+                    lines += ["#### experiment C retail book-size sensitivity", ""]
+                    if fixed_disc:
+                        lines += [f"**Fixed-composition disclosure:** {fixed_disc}", ""]
+                    lines += ["| book size | passing terciles | gate | max participation | zero-impact verdict |",
+                              "|---|---|---|---|---|"]
+                    for row in sens:
+                        lines.append(
+                            f"| ${float(row.get('book_size_dollars', 0.0)):,.0f} | "
+                            f"{row.get('passing_terciles')} | "
+                            f"{'PASS' if row.get('gate_pass') else 'FAIL'} | "
+                            f"{_fmt(row.get('participation_max'), pct=True)} | "
+                            f"{row.get('zero_impact_verdict', 'INVALID-IMPACT-UNVERIFIED')} |")
+                    lines.append("")
                 if sens:
                     lines += [f"#### experiment {name} retail book-size sensitivity machine payload", "", "```json",
                               json.dumps(sens, indent=2, default=str)[:1800], "```", ""]

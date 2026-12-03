@@ -2479,13 +2479,15 @@ def test_am22_execution_unit_boundary_exact_split_effective_session():
     assert px.loc[days[1], "A"] == pytest.approx(25.0, rel=1e-12)
 
 
-def test_am22_real_data_split_execution_regressions_aapl_cmg_ge():
-    """Production-data regressions for AAPL 4:1, CMG 50:1, and GE 1:8 reverse.
+def test_am23_real_data_split_execution_regressions_aapl_ge_and_cmg_fail_closed():
+    """Production-data AM23 regressions for corpus-confirmed AAPL/GE conversions
+    and fail-closed non-conversion of CMG/ARQT share-jump events.
 
-    The same execution print is compared in current adjusted units versus AM22
-    historical traded units, so fixed-notional share-count conversion differs by
-    exactly u at each pre-split execution.  Boundary rows are the split-effective
-    executions themselves and must have u=1.
+    AAPL 4:1 and GE 1:8 reverse are CONFIRMED corpus true splits with exact
+    ex-dates, so pre-split executions differ from current adjusted units by u.
+    CMG's 50:1 row is not in the CONFirmed split corpus in the production event
+    store (it remains UNVERIFIED/UNKNOWN there), and ARQT's share jump was an
+    issuance rather than a split; both therefore receive factor 1.0 everywhere.
     """
     from stock_fundamental.statarb.pipeline41 import (execution_open_prices_by_decision_date,
                                                        execution_unit_factor_events)
@@ -2503,7 +2505,6 @@ def test_am22_real_data_split_execution_regressions_aapl_cmg_ge():
     cases = [
         # ticker, pre-split decision date, boundary decision date, u pre, approximate pre historical price
         ("AAPL", "2020-08-27", "2020-08-28", 4.0, 500.0),   # executions 08-28 pre / 08-31 split-effective
-        ("CMG", "2024-06-21", "2024-06-25", 50.0, 3200.0),  # executions 06-24 pre / 06-26 split-effective
         ("GE", "2021-07-29", "2021-07-30", 0.125, 8.0),     # executions 07-30 pre / 08-02 reverse-effective
     ]
     notional = 3200.0
@@ -2517,13 +2518,27 @@ def test_am22_real_data_split_execution_regressions_aapl_cmg_ge():
         shares_hist = notional / hist.loc[dp, ticker]
         shares_uncorrected = notional / adjusted.loc[dp, ticker]
         assert shares_hist / shares_uncorrected == pytest.approx(1.0 / u_expected, rel=1e-10)
+
     events = {(e["ticker"], str(pd.Timestamp(e["execution_boundary_date"]).date())): e
-              for e in audit["events"]}
+              for e in audit["events"] if e.get("execution_boundary_date") is not None}
     assert ("AAPL", "2020-08-31") in events
-    assert ("CMG", "2024-06-26") in events
     assert ("GE", "2021-08-02") in events
-    assert events[("CMG", "2024-06-26")]["factor"] == pytest.approx(50.0)
     assert events[("GE", "2021-08-02")]["factor"] == pytest.approx(0.125)
+    assert audit["n_share_ordering_fallback_boundaries"] == 0
+    assert audit["n_corpus_confirmed_converted_events"] == audit["n_factor_events"]
+    assert audit["n_unconfirmed_share_jump_events_no_conversion"] > 0
+
+    # CMG is a genuine market split economically, but AM23 is corpus-fail-closed:
+    # the production row is not CONFIRMED, so no execution-unit conversion is applied.
+    cmg_rows = [e for e in audit["events"] if e["ticker"] == "CMG"]
+    assert cmg_rows and all(not e["conversion_applied"] for e in cmg_rows)
+    assert all(e["execution_factor"] == pytest.approx(1.0) for e in cmg_rows)
+    assert hist.loc[pd.Timestamp("2024-06-21"), "CMG"] == pytest.approx(
+        adjusted.loc[pd.Timestamp("2024-06-21"), "CMG"], rel=1e-12)
+
+    arqt_rows = [e for e in audit["events"] if e["ticker"] == "ARQT"]
+    assert arqt_rows and all(not e["conversion_applied"] for e in arqt_rows)
+    assert all(e["execution_factor"] == pytest.approx(1.0) for e in arqt_rows)
 
 
 def test_am22_ou_exit_liquidates_entry_inventory_not_fresh_exit_dollar_size():
@@ -2585,3 +2600,118 @@ def test_am22_participation_breach_marks_zero_impact_invalid_unverified():
     summary = summarize_retail_cost_audits([audit])
     assert not summary["participation_pass"]
     assert summary["zero_impact_verdict"] == "INVALID-IMPACT-UNVERIFIED"
+
+
+
+# ---------- P41-T35 — v15 AM23 retail cost correction round-2 tests ----------
+
+def test_am23_market_split_timing_rows_filters_source_status_class_and_keeps_share_factor_rows(tmp_path):
+    """The repaired corpus query admits CONFIRMED split rows even when only
+    share_count_factor is populated, while rejecting UNVERIFIED/non-split/other-source rows."""
+    import duckdb
+    from stock_fundamental.statarb.pipeline41 import _market_split_timing_rows
+    db = tmp_path / "events.duckdb"
+    con = duckdb.connect(str(db))
+    con.execute(
+        """CREATE TABLE market_corporate_actions (
+               ticker VARCHAR, source VARCHAR, ex_date DATE,
+               capital_adjustment_factor DOUBLE, share_count_factor DOUBLE,
+               provider_event_type VARCHAR, canonical_event_class VARCHAR,
+               classification_status VARCHAR)""")
+    rows = [
+        ("A", "yfinance", "2024-01-03", None, 1.5, "Stock Splits", "FORWARD_SPLIT", "CONFIRMED"),
+        ("B", "yfinance", "2024-01-03", 2.0, None, "Stock Splits", "FORWARD_SPLIT", "UNVERIFIED"),
+        ("C", "yfinance", "2024-01-03", 2.0, 2.0, "Stock Splits", "STOCK_DISTRIBUTION", "CONFIRMED"),
+        ("D", "other", "2024-01-03", 2.0, 2.0, "Stock Splits", "FORWARD_SPLIT", "CONFIRMED"),
+        ("E", "yfinance", "2024-01-04", 4.0, 3.0, "Stock Splits", "FORWARD_SPLIT", "CONFIRMED"),
+    ]
+    con.executemany("INSERT INTO market_corporate_actions VALUES (?,?,?,?,?,?,?,?)", rows)
+    con.close()
+    got = _market_split_timing_rows(str(db))
+    assert sorted(got) == ["A", "E"]
+    assert got["A"][0][1] == pytest.approx(1.5)  # share-count-factor-only row not dropped
+    assert got["E"][0][1] == pytest.approx(3.0)  # share-count factor preferred over capital factor
+    assert got["A"][0][3] == "FORWARD_SPLIT"
+    assert got["A"][0][4] == "CONFIRMED"
+
+
+def test_am23_ou_roundtrip_cost_uses_entry_capital_winner_and_loser():
+    """AM23 regression verbatim: entry 100, exit 110, $2,500 ticket, zero
+    spread/regulatory => exactly 8.0bps drag; the loser-direction exit 90 case
+    uses the same entry-capital denominator rather than exit notional."""
+    from stock_fundamental.statarb.experiments import simulate_ou_trades, reprice_ou_trades_retail
+
+    def run(exit_price, fwd_ret):
+        fridays = pd.date_range("2024-01-05", periods=2, freq="7D")
+        ss = pd.DataFrame({"A": [-2.0, 0.0]}, index=fridays)
+        lab = pd.DataFrame({"date": fridays, "ticker": "A", "fwd_ret": [fwd_ret, 0.0]})
+        dv = pd.DataFrame({"A": [1e9, 1e9]}, index=fridays)
+        px = pd.DataFrame({"A": [100.0, exit_price]}, index=fridays)
+        trades, weekly = simulate_ou_trades(
+            fridays, ss, lab, dv, {"base_bps": 0.0, "k_bps_adv_millions": 0.0},
+            1.5, prices=px, position_weight=0.01)
+        return reprice_ou_trades_retail(
+            trades, weekly,
+            {"book_size_dollars": 250000.0, "spread_s0": 0.0, "spread_s1": 0.0,
+             "sec_fee_rate": 0.0, "taf_per_share": 0.0, "cat_per_share": 0.0},
+            position_weight=0.01, ticket_dollars=2500.0)
+
+    tr_win, wk_win, audit_win = run(110.0, 0.10)
+    assert tr_win.loc[0, "cost_bps"] == pytest.approx(8.0, rel=0, abs=1e-12)
+    assert tr_win.loc[0, "net_bps"] == pytest.approx(1000.0 - 8.0, rel=0, abs=1e-9)
+    assert tr_win.loc[0, "entry_cost_bps"] == pytest.approx(4.0, rel=0, abs=1e-12)
+    assert tr_win.loc[0, "exit_cost_bps"] == pytest.approx(4.0, rel=0, abs=1e-12)
+    assert tr_win.loc[0, "entry_capital_usd"] == pytest.approx(2500.0, rel=0, abs=1e-12)
+    assert wk_win.loc[0, "cost"] == pytest.approx(1.0 / 2500.0, rel=1e-12)
+    assert wk_win.loc[1, "cost"] == pytest.approx(1.0 / 2500.0, rel=1e-12)
+    assert "entry-capital dollar basis" in audit_win["cost_basis"]
+
+    tr_loss, wk_loss, _audit_loss = run(90.0, -0.10)
+    assert tr_loss.loc[0, "cost_bps"] == pytest.approx(8.0, rel=0, abs=1e-12)
+    assert tr_loss.loc[0, "net_bps"] == pytest.approx(-1000.0 - 8.0, rel=0, abs=1e-9)
+    assert wk_loss.loc[1, "cost"] == pytest.approx(1.0 / 2500.0, rel=1e-12)
+
+
+def test_am23_retail_summary_aggregation_preserves_component_costed_weeks():
+    """Re-summarizing A/B/C aggregate audits must sum their underlying costing
+    observations, not count the three component summaries as three weeks."""
+    from stock_fundamental.statarb.experiments import summarize_retail_cost_audits
+    summary = summarize_retail_cost_audits([
+        {"n_costed_weeks": 11, "n_traded_names": 2},
+        {"n_costed_weeks": 17, "n_traded_names": 3},
+        {"n_costed_weeks": 23, "n_traded_names": 5},
+    ])
+    assert summary["n_costed_weeks"] == 51
+    assert summary["n_traded_names"] == 10
+
+
+
+def test_am23_unconfirmed_window_costed_volume_audit_counts_primary_dollars_without_overlap_double_count():
+    """Affected-volume disclosure merges overlapping unconfirmed share-print
+    windows and reports primary-size gross costed dollars by experiment tape."""
+    from stock_fundamental.statarb.pipeline41 import audit_unconfirmed_costed_trade_volume
+    audit = {"events": [
+        {"ticker": "A", "conversion_applied": False, "factor": 2.0,
+         "share_interval_start": pd.Timestamp("2024-01-01"), "share_interval_end": pd.Timestamp("2024-01-20")},
+        {"ticker": "A", "conversion_applied": False, "factor": 3.0,
+         "share_interval_start": pd.Timestamp("2024-01-10"), "share_interval_end": pd.Timestamp("2024-01-31")},
+    ]}
+    wk = pd.DataFrame([{
+        "date": pd.Timestamp("2024-01-05"),
+        "traded_notional": {"A": 0.01, "Z": 0.02},
+        "traded_detail": {"A": {"signed_change": 0.01}, "Z": {"signed_change": 0.02}},
+    }])
+    trades_b = pd.DataFrame([{
+        "ticker": "A", "entry_date": pd.Timestamp("2024-01-02"),
+        "exit_date": pd.Timestamp("2024-01-19"),
+        "entry_notional_usd": 2500.0, "exit_notional_usd": 2750.0,
+    }])
+    got = audit_unconfirmed_costed_trade_volume(
+        audit, weekly_a=wk, trades_b_retail=trades_b, c_book_cache={1: (wk, {})},
+        book_size_dollars=100000.0, ticket_dollars=2500.0)
+    assert got["n_unconfirmed_event_windows"] == 2
+    assert got["by_experiment"]["A"]["costed_volume_usd"] == pytest.approx(1000.0)
+    assert got["by_experiment"]["C"]["costed_volume_usd"] == pytest.approx(1000.0)
+    assert got["by_experiment"]["B"]["costed_volume_usd"] == pytest.approx(5250.0)
+    assert got["affected_costed_trade_volume_usd"] == pytest.approx(7250.0)
+    assert got["affected_costed_leg_count"] == 4
