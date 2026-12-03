@@ -1567,7 +1567,7 @@
     "id": "P42-T2",
     "title": "Challenger review of P4.2 alpha decomposition (T1)",
     "role": "challenger",
-    "status": "todo",
+    "status": "in_progress",
     "depends_on": [
       "P42-T1"
     ],
