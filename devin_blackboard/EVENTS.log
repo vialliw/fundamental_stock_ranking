@@ -6480,3 +6480,5 @@ VERDICT: PASS — PERF-T1 acceptance criteria met. F1 is implementation-ready fo
 [2026-12-03T13:33:04.964003+00:00] [EXECUTOR] claimed P42-T7
 [2026-12-03T13:53:47.451179+00:00] [EXECUTOR] completed P42-T7 -> P42-T7 complete: pytest 22 passed; decomp42_report regenerated. MDE 0.005559 (SE 0.001984, weekly std 0.040423, n=415). Noisy-static innovation mean 0.000060, 95pct panel range [-0.003665,0.004011], observed -0.000053 inside. Small timing alternative expected innovation IC 0.008085, power 0.983, detectable at 80pct benchmark. Corrected Spearman-to-Gaussian AR 0.924804; achieved rank autocorr 0.917449 vs target 0.918073. Null retention mean 0.924887 [0.905721,0.944369] vs observed 0.985589; 0 of 200 draws, resolution p<0.005 plus-one. Verdict explicitly non-identifying. Commit ca93fd3.
 [2026-12-03T13:54:50.212356+00:00] [CHALLENGER] claimed P42-T8[2026-12-03T14:01:56+00:00] [ORCHESTRATOR] user-directed P4.3: test 3/6/9/12-month holding economics — static premia are harvested by long holding; overlap-aware inference mandatory; retail cost drag at rebalancing frequencies; P43-T1/T2 registered
+
+[2026-12-03T14:01:56.747234+00:00] [EXECUTOR] claimed P43-T1
