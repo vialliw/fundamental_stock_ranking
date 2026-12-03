@@ -1443,7 +1443,7 @@
     "id": "P41-T28",
     "title": "Challenger delta review of T26 remediation (T27)",
     "role": "challenger",
-    "status": "todo",
+    "status": "in_progress",
     "depends_on": [
       "P41-T27"
     ],

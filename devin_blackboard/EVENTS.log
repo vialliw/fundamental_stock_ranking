@@ -6445,3 +6445,4 @@ VERDICT: PASS — PERF-T1 acceptance criteria met. F1 is implementation-ready fo
 
 [2026-12-03T01:16:36.332456+00:00] [EXECUTOR] claimed P41-T27
 [2026-12-03T01:24:25.172297+00:00] [EXECUTOR] completed P41-T27 -> 96/96 mandated tests pass (pytest test_statarb_p41/test_statarb_oracle/test_statarb_pit -x -q, 30.59s). Fixed exp-C tercile-loop NameError and added synthetic end-to-end loop regression. Implemented hierarchical missing-ADV policy (last-known own -> tercile min -> universe min -> floor) with trailing/no-lookahead audit counts and report-payload documentation; probe charges 25.5bp vs old 1.5bp and future mutation has no effect. NaN B.ratio/A.ic_mean/A.net_sharpe_2x now INCOMPLETE; parameterized regressions pass. Probe artifacts %TEMP%/p41t27_regression_probe.py+json. Scope registered files + blackboard only; diff-check clean.
+[2026-12-03T01:25:27.117428+00:00] [CHALLENGER] claimed P41-T28
