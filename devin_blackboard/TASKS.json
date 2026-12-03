@@ -1651,7 +1651,7 @@
     "id": "P42-T4",
     "title": "Challenger delta review of P42-T3 fixes",
     "role": "challenger",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "P42-T3"
     ],
