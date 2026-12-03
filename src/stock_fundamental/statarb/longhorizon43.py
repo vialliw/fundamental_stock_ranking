@@ -2046,7 +2046,8 @@ def generate_markdown(report: dict) -> str:
         if best:
             lines.append(f"- Best cell: {best.get('variant')} N={best.get('n_pairs')} "
                          f"{best.get('rebalance_months')}m net "
-                         f"{_pct(best.get('net_annualized_pair_at_1pct_borrow_median', np.nan))}; "
+                         f"{_pct(best.get('net_annualized_pair_at_1pct_borrow_median', np.nan))} "
+                         f"(net-long +0.54 book; total return incl. market beta, not alpha); "
                          f"worst: {worst.get('variant')} N={worst.get('n_pairs')} "
                          f"{worst.get('rebalance_months')}m net "
                          f"{_pct(worst.get('net_annualized_pair_at_1pct_borrow_median', np.nan))}.")
@@ -2271,6 +2272,7 @@ def run_measurement(out_dir: str | Path = "data/output/statarb",
         "Concentrated-pair effective samples are tiny at slow rebalancing: roughly 25-30 formations per offset schedule at 3 months down to roughly 5-7 at 12 months. Median/min/max across offset grids are descriptive, not certified intervals.",
         "Concentrated-pair holding returns are open-to-open to the next formation entry; the terminal formation of each schedule exits on its label exit, and the secondary label-convention series is reported alongside for continuity.",
         "Concentrated-pair borrow uses the constant 3/13-of-book short notional at 0.5/1/3% annual scenarios; real borrow on small concentrated books can spike or fail to locate in hard-to-borrow names, which is not modeled.",
+        "Concentrated-pair annualization uses nominal 252/H periods-per-year, but realized formation-to-formation gaps run ~5-11% longer than H (calendar-stepped non-overlapping grids), so headline annualized nets are ~5-10% above a per-actual-year figure in both return and cost terms; signs and rankings are unaffected and the same-frequency full-decile comparison mildly favors the pair.",
         "Static-premium conclusion: data do not demonstrate stable positive long-horizon fundamental premium.",
     ]
     report = {
