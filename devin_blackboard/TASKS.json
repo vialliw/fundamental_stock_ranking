@@ -1851,7 +1851,7 @@
     "id": "P43-T4",
     "title": "Challenger delta review of P43-T3",
     "role": "challenger",
-    "status": "todo",
+    "status": "in_progress",
     "depends_on": [
       "P43-T3"
     ],
