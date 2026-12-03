@@ -18,6 +18,7 @@ import json
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from statistics import NormalDist
 from typing import Iterable
 
 import numpy as np
@@ -978,8 +979,10 @@ def lagged_ic_controlling_current_score(pred: pd.DataFrame, label_col: str = LAB
             "next-week score, regress the lagged rank linearly on an intercept plus the "
             "current rank, then compute Pearson correlation of the residual with the "
             "next-week label rank (a rank-residual/partial-Spearman statistic). No nonlinear "
-            "interaction, fixed effect, or characteristic-"
-            "spanning control is included."
+            "interaction, fixed effect, or characteristic-spanning control is included. This is a "
+            "non-identifying diagnostic: under s_t=c+e_t, y_t=beta*c+u_t, and regression coefficient "
+            "lambda of s_{t-1} on s_t, Cov(s_{t-1}-lambda*s_t,y_t)=beta*(1-lambda)*Var(c)>0, so a "
+            "positive value is consistent with both timing and noisy-static level effects."
         ),
     }
 
@@ -1002,6 +1005,272 @@ def _rowwise_pearson(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     den = np.sqrt((aa * aa).sum(axis=1) * (bb * bb).sum(axis=1))
     with np.errstate(divide="ignore", invalid="ignore"):
         return (aa * bb).sum(axis=1) / den
+
+
+def _gaussian_pearson_from_spearman(rho_s: float) -> float:
+    """Approximate bivariate-normal Pearson rho implied by a Spearman rho."""
+    r = float(np.clip(rho_s, -0.999, 0.999))
+    return float(2.0 * np.sin(np.pi * r / 6.0))
+
+
+def minimum_detectable_weekly_ic_effect(weekly_std: float, n_weeks: int,
+                                        alpha: float = 0.05,
+                                        power: float = 0.80) -> dict:
+    """Approximate one-sample MDE for a mean weekly IC under independence.
+
+    This is a normal approximation using the observed week-to-week IC dispersion.
+    It is deliberately transparent and power-aware, but the independent-weeks
+    assumption is only approximate because weekly ICs can be serially dependent.
+    """
+    if not (np.isfinite(weekly_std) and weekly_std > 0 and n_weeks and n_weeks > 1):
+        return {
+            "weekly_ic_std": weekly_std,
+            "n_weeks": int(n_weeks or 0),
+            "alpha": alpha,
+            "power": power,
+            "standard_error": np.nan,
+            "minimum_detectable_abs_mean_ic": np.nan,
+            "assumption": "independent weekly IC observations; normal approximation",
+        }
+    nd = NormalDist()
+    z_alpha = nd.inv_cdf(1.0 - alpha / 2.0)
+    z_power = nd.inv_cdf(power)
+    se = float(weekly_std / np.sqrt(n_weeks))
+    return {
+        "weekly_ic_std": float(weekly_std),
+        "n_weeks": int(n_weeks),
+        "alpha": float(alpha),
+        "power": float(power),
+        "standard_error": se,
+        "minimum_detectable_abs_mean_ic": float((z_alpha + z_power) * se),
+        "assumption": (
+            "independent weekly IC observations; normal approximation. Temporal dependence, "
+            "changing cross-sections, and nonnormality can make this benchmark optimistic."
+        ),
+    }
+
+
+def _two_sided_mean_test_power(effect: float, standard_error: float,
+                               alpha: float = 0.05) -> float:
+    """Normal-approximation power of a two-sided zero-mean test."""
+    if not (np.isfinite(effect) and np.isfinite(standard_error) and standard_error > 0):
+        return np.nan
+    nd = NormalDist()
+    z = abs(float(effect)) / float(standard_error)
+    crit = nd.inv_cdf(1.0 - alpha / 2.0)
+    return float(nd.cdf(z - crit) + nd.cdf(-z - crit))
+
+
+def _rank_panel_innovation_summary(score: np.ndarray, outcome: np.ndarray) -> dict:
+    """Rank-transform one simulated panel and return calibration moments."""
+    sr = _rank_rows_no_ties(score)
+    yr = _rank_rows_no_ties(outcome)
+    innovation = sr[1:] - sr[:-1]
+    innov_ic = _rowwise_pearson(innovation, yr[1:])
+    cont_ic = _rowwise_pearson(sr, yr)
+    score_ac = _rowwise_pearson(sr[:-1], sr[1:])
+    return {
+        "innovation_ic_mean": float(np.mean(innov_ic)),
+        "innovation_ic_weekly_std": (float(np.std(innov_ic, ddof=1))
+                                     if len(innov_ic) > 1 else np.nan),
+        "contemporaneous_ic_mean": float(np.mean(cont_ic)),
+        "score_rank_autocorrelation_mean": float(np.mean(score_ac)),
+    }
+
+
+def simulate_noisy_static_innovation_null(n_weeks: int, n_names: int,
+                                          score_rank_autocorr: float,
+                                          target_contemporaneous_ic: float,
+                                          n_sims: int = NULL_CALIBRATION_SIMS,
+                                          seed: int = NULL_CALIBRATION_SEED + 11) -> dict:
+    """Innovation-IC null for a fixed latent characteristic measured with noise.
+
+    Model: ``s_it = c_i + e_it`` and ``y_it = beta c_i + u_it``, with Gaussian
+    independent measurement noise.  The latent variance share is chosen so the
+    Gaussian autocorrelation matches the observed Spearman score autocorrelation
+    after the standard bivariate-normal inversion.  The loading beta is chosen
+    so the contemporaneous measured-score/outcome Spearman IC matches target in
+    population.  The raw measurement-noise innovation is independent of the fixed
+    latent outcome driver, but the cross-sectionally rank-transformed statistic is
+    nonlinear; the Monte Carlo therefore calibrates its finite-panel sampling
+    distribution rather than imposing an exact zero.
+    """
+    if n_weeks < 2 or n_names < 3:
+        raise ValueError("n_weeks must be >=2 and n_names >=3")
+    q = _gaussian_pearson_from_spearman(score_rank_autocorr)
+    if not 0.0 < q < 0.999:
+        raise ValueError("noise-static calibration requires positive autocorrelation below .999")
+    rho_s = float(np.clip(target_contemporaneous_ic, -0.95, 0.95))
+    rho_p = _gaussian_pearson_from_spearman(rho_s)
+    denom = q * max(1e-12, q - rho_p * rho_p)
+    beta = float(np.sign(rho_p) * abs(rho_p) / np.sqrt(denom)) if rho_p != 0 else 0.0
+    rng = np.random.default_rng(seed)
+    rows = []
+    for _ in range(int(n_sims)):
+        c = np.sqrt(q) * rng.normal(size=(1, n_names))
+        score = c + np.sqrt(1.0 - q) * rng.normal(size=(n_weeks, n_names))
+        outcome = beta * c + rng.normal(size=(n_weeks, n_names))
+        rows.append(_rank_panel_innovation_summary(score, outcome))
+    innov_means = np.array([r["innovation_ic_mean"] for r in rows], dtype=float)
+    return {
+        "model": (
+            "fixed Gaussian latent c with noisy measured score s=c+e; outcome depends only on c. "
+            "Measurement noise is independent across weeks. Raw linear innovation covariance is zero, "
+            "while the rank-transformed finite-panel innovation-IC distribution is Monte-Carlo calibrated."
+        ),
+        "n_weeks": int(n_weeks),
+        "n_names_per_week": int(n_names),
+        "n_sims": int(n_sims),
+        "seed": int(seed),
+        "input_score_rank_autocorrelation": float(score_rank_autocorr),
+        "implied_gaussian_score_autocorrelation": q,
+        "latent_variance_share_of_measured_score": q,
+        "measurement_noise_variance_share_of_measured_score": float(1.0 - q),
+        "target_contemporaneous_ic": rho_s,
+        "implied_gaussian_contemporaneous_pearson_ic": rho_p,
+        "implied_outcome_loading_on_latent": beta,
+        "innovation_ic_panel_mean_mean": float(np.mean(innov_means)),
+        "innovation_ic_panel_mean_median": float(np.median(innov_means)),
+        "innovation_ic_panel_mean_ci_lower": float(np.quantile(innov_means, 0.025)),
+        "innovation_ic_panel_mean_ci_upper": float(np.quantile(innov_means, 0.975)),
+        "mean_weekly_innovation_ic_dispersion": float(np.mean([r["innovation_ic_weekly_std"] for r in rows])),
+        "simulated_contemporaneous_ic_mean": float(np.mean([r["contemporaneous_ic_mean"] for r in rows])),
+        "simulated_score_rank_autocorrelation_mean": float(np.mean([r["score_rank_autocorrelation_mean"] for r in rows])),
+        "innovation_ic_panel_mean_draws": [float(x) for x in innov_means],
+    }
+
+
+def simulate_small_timing_alternative(n_weeks: int, n_names: int,
+                                      score_rank_autocorr: float,
+                                      target_contemporaneous_ic: float,
+                                      timing_variance_share: float = 0.10,
+                                      timing_ar: float = 0.50,
+                                      n_sims: int = NULL_CALIBRATION_SIMS,
+                                      seed: int = NULL_CALIBRATION_SEED + 12) -> dict:
+    """Innovation IC under an explicit small fast-timing-alpha alternative.
+
+    The measured score and outcome both load on a fixed characteristic ``c``
+    with variance share ``1-timing_variance_share`` and on a faster AR(1) timing
+    state ``tau`` with systematic variance share ``timing_variance_share`` before
+    independent outcome noise.  Independent measurement noise in the score is
+    calibrated to the observed score autocorrelation; independent outcome noise is
+    calibrated to the observed contemporaneous IC.  The default is a small but
+    non-infinitesimal timing state: 10% systematic variance share and 0.5 weekly
+    AR persistence.
+    """
+    if n_weeks < 2 or n_names < 3:
+        raise ValueError("n_weeks must be >=2 and n_names >=3")
+    v = float(timing_variance_share)
+    phi = float(timing_ar)
+    if not 0.0 < v < 1.0 or not -0.95 < phi < 0.95:
+        raise ValueError("timing share must be in (0,1) and timing_ar in (-.95,.95)")
+    a_target = _gaussian_pearson_from_spearman(score_rank_autocorr)
+    signal_acov = (1.0 - v) + phi * v
+    raw_measurement_var = signal_acov / a_target - 1.0
+    measurement_var = max(1e-9, raw_measurement_var)
+    exact_autocorr_calibration = bool(raw_measurement_var > 0)
+    score_total_var = 1.0 + measurement_var
+    rho_s = float(np.clip(target_contemporaneous_ic, -0.95, 0.95))
+    rho_p = _gaussian_pearson_from_spearman(rho_s)
+    rp2 = max(1e-8, rho_p * rho_p)
+    outcome_noise_var = max(1e-9, 1.0 / (rp2 * score_total_var) - 1.0)
+
+    rng = np.random.default_rng(seed)
+    rows = []
+    for _ in range(int(n_sims)):
+        c = rng.normal(size=(1, n_names))
+        eps_tau = rng.normal(size=(n_weeks, n_names))
+        tau = np.empty_like(eps_tau)
+        tau[0] = eps_tau[0]
+        for t in range(1, n_weeks):
+            tau[t] = phi * tau[t - 1] + np.sqrt(1.0 - phi * phi) * eps_tau[t]
+        score = (np.sqrt(1.0 - v) * c + np.sqrt(v) * tau
+                 + np.sqrt(measurement_var) * rng.normal(size=(n_weeks, n_names)))
+        outcome = (np.sqrt(1.0 - v) * c + np.sqrt(v) * tau
+                   + np.sqrt(outcome_noise_var) * rng.normal(size=(n_weeks, n_names)))
+        rows.append(_rank_panel_innovation_summary(score, outcome))
+
+    innov_means = np.array([r["innovation_ic_mean"] for r in rows], dtype=float)
+    innovation_delta_var = 2.0 * ((1.0 - phi) * v + measurement_var)
+    linear_cov = v * (1.0 - phi)
+    linear_assoc = float(linear_cov / np.sqrt(innovation_delta_var * (1.0 + outcome_noise_var)))
+    return {
+        "model": (
+            "small Gaussian timing alternative: fixed c plus AR(1) timing state tau; both score "
+            "and outcome load on c and tau; measured score has independent noise; outcome has "
+            "independent noise. Timing state variance share is deliberately fixed ex ante."
+        ),
+        "n_weeks": int(n_weeks),
+        "n_names_per_week": int(n_names),
+        "n_sims": int(n_sims),
+        "seed": int(seed),
+        "timing_variance_share": v,
+        "timing_weekly_ar": phi,
+        "input_score_rank_autocorrelation": float(score_rank_autocorr),
+        "implied_gaussian_score_autocorrelation": a_target,
+        "score_measurement_noise_variance_relative_to_signal": measurement_var,
+        "exact_autocorrelation_calibration": exact_autocorr_calibration,
+        "target_contemporaneous_ic": rho_s,
+        "implied_gaussian_contemporaneous_pearson_ic": rho_p,
+        "outcome_noise_variance_relative_to_signal": outcome_noise_var,
+        "linear_raw_innovation_association_before_ranking": linear_assoc,
+        "innovation_ic_panel_mean_mean": float(np.mean(innov_means)),
+        "innovation_ic_panel_mean_median": float(np.median(innov_means)),
+        "innovation_ic_panel_mean_ci_lower": float(np.quantile(innov_means, 0.025)),
+        "innovation_ic_panel_mean_ci_upper": float(np.quantile(innov_means, 0.975)),
+        "mean_weekly_innovation_ic_dispersion": float(np.mean([r["innovation_ic_weekly_std"] for r in rows])),
+        "simulated_contemporaneous_ic_mean": float(np.mean([r["contemporaneous_ic_mean"] for r in rows])),
+        "simulated_score_rank_autocorrelation_mean": float(np.mean([r["score_rank_autocorrelation_mean"] for r in rows])),
+        "innovation_ic_panel_mean_draws": [float(x) for x in innov_means],
+    }
+
+
+def innovation_ic_inference_calibration(pred: pd.DataFrame, innovation_probe: dict,
+                                        score_rank_autocorr: float,
+                                        target_contemporaneous_ic: float,
+                                        n_sims: int = NULL_CALIBRATION_SIMS,
+                                        seed: int = NULL_CALIBRATION_SEED) -> dict:
+    """Power and measurement-model calibration for the innovation-IC probe."""
+    dates = pd.DatetimeIndex(sorted(pd.to_datetime(pred["date"]).unique()))
+    mean_n = innovation_probe.get("mean_matched_cross_sectional_count", np.nan)
+    n_names = int(round(mean_n)) if np.isfinite(mean_n) else int(pred.groupby("date")["ticker"].size().mean())
+    stats = innovation_probe.get("innovation_ic", {})
+    observed = float(stats.get("mean", np.nan))
+    weekly_std = float(stats.get("std", np.nan))
+    n_transitions = int(innovation_probe.get("n_transitions", stats.get("n", 0)) or 0)
+    mde = minimum_detectable_weekly_ic_effect(weekly_std, n_transitions)
+    n_weeks = max(2, len(dates))
+    n_names = max(3, n_names)
+    static = simulate_noisy_static_innovation_null(
+        n_weeks=n_weeks, n_names=n_names, score_rank_autocorr=score_rank_autocorr,
+        target_contemporaneous_ic=target_contemporaneous_ic,
+        n_sims=n_sims, seed=seed + 101)
+    timing = simulate_small_timing_alternative(
+        n_weeks=n_weeks, n_names=n_names, score_rank_autocorr=score_rank_autocorr,
+        target_contemporaneous_ic=target_contemporaneous_ic,
+        n_sims=n_sims, seed=seed + 102)
+    lo = static["innovation_ic_panel_mean_ci_lower"]
+    hi = static["innovation_ic_panel_mean_ci_upper"]
+    static_contains_observed = bool(np.isfinite(observed) and lo <= observed <= hi)
+    effect = timing["innovation_ic_panel_mean_mean"]
+    timing_power = _two_sided_mean_test_power(effect, mde.get("standard_error", np.nan))
+    return {
+        "observed_innovation_ic_mean": observed,
+        "minimum_detectable_effect": mde,
+        "noisy_static_latent_model": static,
+        "small_timing_alternative": timing,
+        "observed_within_noisy_static_95pct_panel_range": static_contains_observed,
+        "small_timing_power_at_observed_precision": timing_power,
+        "small_timing_detectable_at_80pct_benchmark": bool(
+            np.isfinite(effect) and np.isfinite(mde.get("minimum_detectable_abs_mean_ic", np.nan))
+            and abs(effect) >= mde["minimum_detectable_abs_mean_ic"]),
+        "interpretation": (
+            "The innovation-IC moment is attenuated by week-over-week measurement noise and is not "
+            "a unique static-versus-timing identifier. The noisy-static calibration is near-zero "
+            "but rank/finite-sample effects are simulated explicitly; the timing alternative shows "
+            "what effect size this design could detect."
+        ),
+    }
 
 
 def simulate_static_premium_retention_null(n_weeks: int, n_names: int,
@@ -1030,13 +1299,14 @@ def simulate_static_premium_retention_null(n_weeks: int, n_names: int,
     # Spearman rho of a bivariate normal is approximately
     # (6/pi) asin(rho Pearson/2).  Invert that relation before converting the
     # Pearson coefficient into a signal-loading coefficient.
-    rho_p = 2.0 * np.sin(np.pi * rho_s / 6.0)
+    rho_p = _gaussian_pearson_from_spearman(rho_s)
     beta = float(rho_p / np.sqrt(max(1e-12, 1.0 - rho_p * rho_p)))
     rng = np.random.default_rng(seed)
     innov_std = np.sqrt(1.0 - a * a)
     ratios = []
     cont_means = []
     lag_means = []
+    score_ac_means = []
     for _ in range(int(n_sims)):
         eps = rng.normal(size=(n_weeks, n_names))
         score = np.empty_like(eps)
@@ -1047,14 +1317,16 @@ def simulate_static_premium_retention_null(n_weeks: int, n_names: int,
         # Random normals are continuous with probability one, so no-tie ranks
         # are valid inside this Monte Carlo.  Pearson correlation of those row
         # ranks is the weekly Spearman IC.
-        sr = _rank_rows_no_ties(score[:-1])
+        sr = _rank_rows_no_ties(score)
         yr = _rank_rows_no_ties(outcome)
-        cont = _rowwise_pearson(sr, yr[:-1])
-        lag = _rowwise_pearson(sr, yr[1:])
+        cont = _rowwise_pearson(sr[:-1], yr[:-1])
+        lag = _rowwise_pearson(sr[:-1], yr[1:])
+        score_ac = _rowwise_pearson(sr[:-1], sr[1:])
         cm = float(np.mean(cont))
         lm = float(np.mean(lag))
         cont_means.append(cm)
         lag_means.append(lm)
+        score_ac_means.append(float(np.mean(score_ac)))
         ratios.append(lm / cm if cm != 0.0 and np.isfinite(cm) else np.nan)
     rr = np.asarray(ratios, dtype=float)
     rr = rr[np.isfinite(rr)]
@@ -1074,6 +1346,7 @@ def simulate_static_premium_retention_null(n_weeks: int, n_names: int,
         "analytical_expected_retention_ratio": a,
         "simulated_contemporaneous_ic_mean": float(np.mean(cont_means)),
         "simulated_lagged_ic_mean": float(np.mean(lag_means)),
+        "simulated_score_rank_autocorrelation_mean": float(np.mean(score_ac_means)),
         "retention_ratio_mean": float(np.mean(rr)) if len(rr) else np.nan,
         "retention_ratio_median": float(np.median(rr)) if len(rr) else np.nan,
         "retention_ratio_std": float(np.std(rr, ddof=1)) if len(rr) > 1 else np.nan,
@@ -1094,19 +1367,44 @@ def persistence_only_null_calibration(pred: pd.DataFrame, lagged_decay: dict,
     target = lagged_decay.get("contemporaneous_ic_matched", {}).get("mean", np.nan)
     if not np.isfinite(target):
         target = lagged_decay.get("contemporaneous_ic_full_validation_sample", {}).get("mean", 0.0)
+    gaussian_ar = _gaussian_pearson_from_spearman(score_autocorr)
     sim = simulate_static_premium_retention_null(
         n_weeks=max(2, len(dates)), n_names=max(3, n_names),
-        score_autocorr=score_autocorr, target_contemporaneous_ic=target,
+        score_autocorr=gaussian_ar, target_contemporaneous_ic=target,
         n_sims=n_sims, seed=seed)
     observed = lagged_decay.get("decay_ratio", np.nan)
     draws = np.asarray(sim.get("retention_ratio_draws", []), dtype=float)
     draws = draws[np.isfinite(draws)]
+    count_ge = int(np.sum(draws >= observed)) if len(draws) and np.isfinite(observed) else 0
     frac_ge = float(np.mean(draws >= observed)) if len(draws) and np.isfinite(observed) else np.nan
+    plus_one = float((count_ge + 1) / (len(draws) + 1)) if len(draws) else np.nan
+    if len(draws) and count_ge == 0:
+        resolution_text = (
+            f"0 of {len(draws)} draws; resolution limited to approximately "
+            f"p < {1.0 / (len(draws) + 1):.3f} (plus-one correction)"
+        )
+    elif len(draws):
+        resolution_text = (
+            f"{count_ge} of {len(draws)} draws; plus-one corrected frequency {plus_one:.4f}"
+        )
+    else:
+        resolution_text = "Monte-Carlo resolution unavailable: no finite draws"
     sim.update({
+        "input_score_rank_autocorrelation": float(score_autocorr),
+        "gaussian_ar_coefficient_used": gaussian_ar,
+        "score_autocorrelation_conversion": (
+            "observed cross-sectional rank autocorrelation is Spearman; Gaussian AR coefficient "
+            "is 2*sin(pi*rho_spearman/6)"
+        ),
+        "score_rank_autocorrelation_match_error": (
+            sim.get("simulated_score_rank_autocorrelation_mean", np.nan) - float(score_autocorr)),
         "observed_retention_ratio": observed,
         "observed_minus_simulated_mean": (observed - sim["retention_ratio_mean"]
                                           if np.isfinite(observed) else np.nan),
         "fraction_simulated_retention_ge_observed": frac_ge,
+        "count_simulated_retention_ge_observed": count_ge,
+        "plus_one_corrected_fraction_ge_observed": plus_one,
+        "mc_resolution_statement": resolution_text,
         "comparison_note": (
             "If the observed retention is close to this narrow persistence-only null, high "
             "lag-1 retention is uninformative about incremental timing alpha. If it is above "
@@ -1312,6 +1610,12 @@ def persistence_probes(cfg: dict, baseline: pd.DataFrame | None = None,
         "FUND_ONLY": lagged_ic_controlling_current_score(fund, LABEL_COL),
         "PRICE_ONLY": lagged_ic_controlling_current_score(price, LABEL_COL),
     }
+    innovation_calibration = {
+        "FUND_ONLY": innovation_ic_inference_calibration(
+            fund, innovation["FUND_ONLY"], pred_ac["FUND_ONLY"]["mean"],
+            lag["FUND_ONLY"].get("contemporaneous_ic_matched", {}).get("mean", np.nan),
+            n_sims=null_sims, seed=NULL_CALIBRATION_SEED + 100),
+    }
     null_calibration = {
         "FUND_ONLY": persistence_only_null_calibration(
             fund, lag["FUND_ONLY"], pred_ac["FUND_ONLY"]["mean"],
@@ -1333,6 +1637,8 @@ def persistence_probes(cfg: dict, baseline: pd.DataFrame | None = None,
                                     "level IC is reported on the same matched rows"),
             "lagged_ic_controlling_current_score": ("lagged score rank linearly residualized on the "
                                                     "contemporaneous next-week score rank within each week"),
+            "innovation_ic_inference_calibration": ("normal-approximation MDE plus Gaussian noisy-static "
+                                                     "and small-timing-alternative Monte-Carlo calibrations"),
             "persistence_only_null": ("narrow Gaussian AR(1) observed-score null matched to FUND_ONLY "
                                       "score autocorrelation, contemporaneous IC, week count, and mean "
                                       "cross-sectional size"),
@@ -1344,6 +1650,7 @@ def persistence_probes(cfg: dict, baseline: pd.DataFrame | None = None,
         "label_and_residual_rank_autocorrelation": label_ac,
         "lagged_1w_ic_decay": lag,
         "score_innovation_probes": innovation,
+        "innovation_ic_inference_calibration": innovation_calibration,
         "lagged_ic_controlling_current_score": lag_control,
         "persistence_only_null_calibration": null_calibration,
         "turnover_metrics": turnover,
@@ -1389,39 +1696,55 @@ def fund_paradox_verdict(probes: dict) -> dict:
     null_mean = null_f.get("retention_ratio_mean", np.nan)
     null_lo = null_f.get("retention_ratio_ci_lower", np.nan)
     null_hi = null_f.get("retention_ratio_ci_upper", np.nan)
+    lab_stats = probes["label_and_residual_rank_autocorrelation"]["label_rank"]
+    lab_std = lab_stats.get("std", np.nan)
+    cal_f = probes.get("innovation_ic_inference_calibration", {}).get("FUND_ONLY", {})
+    mde_f = cal_f.get("minimum_detectable_effect", {}).get("minimum_detectable_abs_mean_ic", np.nan)
+    static_cal = cal_f.get("noisy_static_latent_model", {})
+    timing_cal = cal_f.get("small_timing_alternative", {})
+    static_lo = static_cal.get("innovation_ic_panel_mean_ci_lower", np.nan)
+    static_hi = static_cal.get("innovation_ic_panel_mean_ci_upper", np.nan)
+    static_mean = static_cal.get("innovation_ic_panel_mean_mean", np.nan)
+    timing_effect = timing_cal.get("innovation_ic_panel_mean_mean", np.nan)
+    timing_power = cal_f.get("small_timing_power_at_observed_precision", np.nan)
+    timing_detectable = cal_f.get("small_timing_detectable_at_80pct_benchmark", False)
+    static_contains_observed = cal_f.get("observed_within_noisy_static_95pct_panel_range", False)
 
-    positive_timing_support = (
-        np.isfinite(fi) and fi > 0.005 and np.isfinite(fpart) and fpart > 0.005)
-    no_positive_innovation = (not np.isfinite(fi)) or fi <= 0.005
+    positive_innovation = np.isfinite(fi) and np.isfinite(mde_f) and fi >= mde_f
     positive_partial = np.isfinite(fpart) and fpart > 0.005
-    weak_or_negative_timing = no_positive_innovation and (not positive_partial)
-    if positive_timing_support:
-        identification_reading = (
-            "The innovation and current-score-controlled lagged probes are both positive enough "
-            "to leave incremental timing information empirically open, but they still do not identify it."
-        )
-    elif no_positive_innovation and positive_partial:
-        identification_reading = (
-            "The near-zero FUND innovation IC is direct evidence against fast incremental timing. "
-            "The positive current-score-controlled lagged IC does not overturn that reading: when a "
-            "persistent latent characteristic is measured with transient noise, the lagged proxy can "
-            "still contain latent-level information after controlling for the current proxy "
-            "(errors-in-variables/attenuation). The evidence is therefore more consistent with a "
-            "static characteristic premium/level effect than with demonstrated timing alpha, while "
-            "slow-moving timing variation remains impossible to exclude."
-        )
-    elif weak_or_negative_timing:
-        identification_reading = (
-            "The innovation and current-score-controlled lagged probes do not provide positive "
-            "incremental-timing support, so the evidence tilts toward a static characteristic "
-            "premium/level interpretation rather than harvestable timing alpha. That is a tilt, "
-            "not identification."
+    eiv_note = (
+        "The residualized-lagged IC is a non-identifying diagnostic, not positive timing support: "
+        "under a noisy-static model s_t=c+e_t and y_t=beta*c+u_t, if lambda is the regression "
+        "coefficient of s_{t-1} on s_t, then Cov(s_{t-1}-lambda*s_t,y_t)="
+        "beta*(1-lambda)*Var(c)>0. It is therefore consistent with both timing and noisy-static "
+        "level effects."
+    )
+    if positive_innovation:
+        innovation_note = (
+            "The positive FUND innovation IC exceeds the approximate 80%-power MDE, so a fast "
+            "linear rank-innovation channel remains open, but this moment still does not identify "
+            "timing alpha apart from level or measurement structure."
         )
     else:
-        identification_reading = (
-            "The innovation and current-score-controlled lagged probes are mixed, so the static-"
-            "premium versus incremental-timing interpretation remains genuinely unresolved."
+        innovation_note = (
+            f"The FUND innovation IC is below the approximate 80%-power minimum detectable absolute "
+            f"effect ({_fmt(mde_f)}), so the data do not demonstrate a fast linear rank-innovation "
+            "timing channel; this is a precision-limited non-detection, not proof that no such "
+            "channel exists."
         )
+    if positive_partial:
+        partial_note = "The positive current-score-controlled lagged IC adds no identifying timing support. " + eiv_note
+    else:
+        partial_note = "The current-score-controlled lagged IC is also non-identifying. " + eiv_note
+    identification_reading = (
+        f"{innovation_note} {partial_note} The calibrated noisy-static model produces mean "
+        f"innovation IC {_fmt(static_mean)} with 95% panel range [{_fmt(static_lo)}, {_fmt(static_hi)}]; "
+        f"observed {_fmt(fi)} is inside that range: {static_contains_observed}. The ex-ante small "
+        f"timing alternative (10% systematic variance share, weekly AR 0.5) produces expected "
+        f"innovation IC {_fmt(timing_effect)}; "
+        f"approximate power at the observed precision is {_fmt(timing_power, 2)}, and the 80%-power "
+        f"benchmark detectability flag is {timing_detectable}."
+    )
 
     return {
         "fund_prediction_rank_autocorr_mean": fp,
@@ -1439,6 +1762,12 @@ def fund_paradox_verdict(probes: dict) -> dict:
         "price_lagged_ic_controlling_current_score_mean": ppart,
         "fund_persistence_only_null_retention_mean": null_mean,
         "fund_persistence_only_null_retention_ci": [null_lo, null_hi],
+        "fund_innovation_ic_minimum_detectable_abs_effect_80pct": mde_f,
+        "fund_noisy_static_expected_innovation_ic_mean": static_mean,
+        "fund_noisy_static_expected_innovation_ic_95pct_range": [static_lo, static_hi],
+        "fund_small_timing_expected_innovation_ic_mean": timing_effect,
+        "fund_small_timing_power_at_observed_precision": timing_power,
+        "fund_small_timing_detectable_at_80pct_benchmark": timing_detectable,
         "fund_middle6_ic_mean": mid,
         "fund_tail_combined_ic_mean": tails,
         "fund_lower_tail_ic_mean": low,
@@ -1446,28 +1775,33 @@ def fund_paradox_verdict(probes: dict) -> dict:
         "verdict": (
             "FUND_ONLY score persistence is mechanical slow-feature persistence: its predictions and "
             "the pure fundamental inputs are highly week-to-week rank persistent, while rev_1w is not. "
-            "Label_rank and the corrected dollar residuals are near-zero persistent, so one narrow "
-            "mechanical channel—joint label-persistence—is ruled out: persistent scores are not merely "
-            "being matched to persistent weekly outcomes. However, the high lag-1 IC retention is only "
-            "a descriptive validation-window ordinal association; it is **not** identified as multi-week "
-            "incremental alpha. The unresolved alternative is a static characteristic premium (level "
-            "effect) versus incremental timing information. "
+            f"No large realized weekly label-rank persistence is detected (mean {_fmt(lab)}, weekly "
+            f"dispersion {_fmt(lab_std)} — measurement noise-dominated); small persistent conditional-mean "
+            "components cannot be ruled out. Thus persistent scores are not demonstrated to be merely "
+            "matched to highly persistent weekly outcomes, but this is a power-aware negative result "
+            "rather than a structural exclusion. The high lag-1 IC retention is only a descriptive "
+            "validation-window ordinal association; it is **not** identified as multi-week incremental "
+            "alpha. "
             f"For FUND_ONLY, level IC is {_fmt(f_level)} versus innovation IC {_fmt(fi)}, and the "
             f"current-score-controlled lagged IC is {_fmt(fpart)}; for PRICE_ONLY the corresponding "
             f"innovation/control values are {_fmt(pi)} and {_fmt(ppart)}. Under the narrow AR(1) "
             f"persistence-only calibration, expected FUND retention is {_fmt(null_mean, 3)} with Monte-"
             f"Carlo 95% range {_ci_text({'ci_lower': null_lo, 'ci_upper': null_hi}, 3)} versus observed "
             f"{_fmt(fl['decay_ratio'], 3)}. {identification_reading} "
+            "Net inference: the data do not demonstrate fast linear rank-innovation timing alpha; "
+            "static level effects and several timing alternatives—including slow, nonlinear, "
+            "horizon-mismatched, and small/noise-attenuated fast timing—remain unresolved. "
             "The positive middle-six IC shows broad validation-window ordering, while combined-tail IC is "
             "larger and upper-tail ordering is stronger than lower-tail ordering. Extreme-dollar economic "
             "expression remains weak/uncertain under the unadjusted bootstrap intervals."
         ),
         "caveat": (
-            "These are descriptive validation-window diagnostics, not causal identification. Innovation "
-            "IC, rank-residual controls, and the stylized persistence-only null do not include nonlinear "
-            "interactions, latent fixed characteristics, errors-in-variables corrections, characteristic-"
-            "spanning controls, or a full cross-sectional dependence model; middle/tail subset ICs are "
-            "not additive decompositions."
+            "These are descriptive validation-window diagnostics, not causal identification. The innovation-IC "
+            "power calculations use an independent-weeks normal benchmark and Gaussian calibration models; "
+            "rank-residual controls are errors-in-variables moments; and the stylized persistence-only null "
+            "does not include nonlinear interactions, latent fixed characteristics beyond the explicitly "
+            "simulated measurement models, characteristic-spanning controls, or a full cross-sectional "
+            "dependence model. Middle/tail subset ICs are not additive decompositions."
         ),
     }
 
@@ -1705,7 +2039,7 @@ def write_markdown(path: Path, report: dict) -> None:
         "",
         "### Score-level versus score-innovation IC",
         "",
-        "Score innovation is `rank_pct(score_t) - rank_pct(score_t-1)` for the same ticker. Static premia can live in persistent score levels; incremental timing information, if present, should appear in innovations. The matched level column is recomputed only on rows with non-missing innovations; the full-sample level IC is shown beside it.",
+        "Score innovation is `rank_pct(score_t) - rank_pct(score_t-1)` for the same ticker. Static premia can live in persistent score levels. A fast linear timing channel could appear in weekly innovations, but slow, nonlinear, horizon-mismatched, or noise-attenuated timing need not; this moment is descriptive rather than identifying. The matched level column is recomputed only on rows with non-missing innovations; the full-sample level IC is shown beside it.",
         "",
         "| model | full-sample level IC | matched level IC | innovation IC | innovation weekly t (unadj.) | transitions |",
         "|---|---:|---:|---:|---:|---:|",
@@ -1716,13 +2050,48 @@ def write_markdown(path: Path, report: dict) -> None:
             f"{_fmt(z.get('level_ic_matched_innovation_sample', {}).get('mean'))} | "
             f"{_fmt(z.get('innovation_ic', {}).get('mean'))} | "
             f"{_fmt(z.get('innovation_ic', {}).get('t'), 2)} | {z.get('n_transitions', 0)} |")
+    iccal = pers.get("innovation_ic_inference_calibration", {}).get("FUND_ONLY", {})
+    icmde = iccal.get("minimum_detectable_effect", {})
+    icstatic = iccal.get("noisy_static_latent_model", {})
+    ictiming = iccal.get("small_timing_alternative", {})
     lines += [
         "",
-        "This side-by-side comparison is deliberately descriptive. A near-zero innovation IC with positive level IC is consistent with a static/level premium; a positive innovation IC would be necessary but not sufficient evidence of incremental timing alpha.",
+        "This side-by-side comparison is deliberately descriptive and non-identifying. A near-zero innovation IC with positive level IC is consistent with a static/level premium, but the innovation moment is attenuated by measurement noise and does not rule out slow, nonlinear, horizon-mismatched, or small fast timing effects.",
+        "",
+        "### Innovation-IC power and measurement-model calibration",
+        "",
+        (
+            f"Using observed weekly innovation-IC dispersion {_fmt(icmde.get('weekly_ic_std'))} over "
+            f"{icmde.get('n_weeks', 'NA')} transitions, the normal/independent-weeks approximation gives "
+            f"standard error {_fmt(icmde.get('standard_error'))} and an 80%-power, two-sided 5% minimum "
+            f"detectable absolute mean IC of {_fmt(icmde.get('minimum_detectable_abs_mean_ic'))}. "
+            "This is a benchmark, not exact inference, because weekly ICs need not be independent."
+        ),
+        "",
+        (
+            f"The calibrated noisy-static latent model produces mean innovation IC "
+            f"{_fmt(icstatic.get('innovation_ic_panel_mean_mean'))} with 95% Monte-Carlo panel range "
+            f"[{_fmt(icstatic.get('innovation_ic_panel_mean_ci_lower'))}, {_fmt(icstatic.get('innovation_ic_panel_mean_ci_upper'))}]; "
+            f"the observed FUND value {_fmt(iccal.get('observed_innovation_ic_mean'))} lies within that range: "
+            f"{iccal.get('observed_within_noisy_static_95pct_panel_range', 'NA')}. Its achieved simulated "
+            f"score rank autocorrelation is {_fmt(icstatic.get('simulated_score_rank_autocorrelation_mean'))} "
+            f"and contemporaneous IC is {_fmt(icstatic.get('simulated_contemporaneous_ic_mean'))}."
+        ),
+        "",
+        (
+            f"The ex-ante small timing alternative assigns {_fmt(100.0 * ictiming.get('timing_variance_share', np.nan), 1)}% "
+            f"systematic variance share (before independent outcome noise) to an AR({_fmt(ictiming.get('timing_weekly_ar'), 2)}) "
+            "timing state in both score and outcome. "
+            f"It produces expected innovation IC {_fmt(ictiming.get('innovation_ic_panel_mean_mean'))}; approximate power "
+            f"at the observed precision is {_fmt(iccal.get('small_timing_power_at_observed_precision'), 2)}, with 80%-power "
+            f"benchmark detectability {iccal.get('small_timing_detectable_at_80pct_benchmark', 'NA')}. Its raw pre-rank "
+            f"linear innovation association is {_fmt(ictiming.get('linear_raw_innovation_association_before_ranking'))}, "
+            "illustrating measurement-noise attenuation."
+        ),
         "",
         "### Lagged IC controlling for the contemporaneous next-week score",
         "",
-        "Within each next-week cross-section, the lagged score rank is linearly residualized on the contemporaneous next-week score rank. The residual's Pearson correlation with the next-week label rank is a transparent rank-residual/partial-Spearman control; it is not a nonlinear or characteristic-spanning identification regression.",
+        "Within each next-week cross-section, the lagged score rank is linearly residualized on the contemporaneous next-week score rank. The residual's Pearson correlation with the next-week label rank is a transparent rank-residual/partial-Spearman diagnostic. It is non-identifying: under a noisy-static level model, if s_t=c+e_t, y_t=beta*c+u_t, and lambda is the regression coefficient of s_{t-1} on s_t, then Cov(s_{t-1}-lambda*s_t,y_t)=beta*(1-lambda)*Var(c)>0 mechanically. A positive value is therefore consistent with both timing and noisy-static level effects.",
         "",
         "| model | raw lagged IC (matched) | residualized lagged IC | residualized weekly t (unadj.) | current-score IC | mean count |",
         "|---|---:|---:|---:|---:|---:|",
@@ -1740,14 +2109,18 @@ def write_markdown(path: Path, report: dict) -> None:
         "### Persistence-only null calibration for the 98.6% FUND lag-1 retention",
         "",
         (
-            f"The narrow Gaussian AR(1) observed-score null is matched to FUND_ONLY score autocorrelation "
-            f"{_fmt(nc.get('score_autocorrelation'), 3)}, contemporaneous IC {_fmt(nc.get('target_contemporaneous_ic'))}, "
-            f"{nc.get('n_weeks', 'NA')} weeks, and mean cross-section {nc.get('n_names_per_week', 'NA')}. "
-            f"Its analytical expected retention is {_fmt(nc.get('analytical_expected_retention_ratio'), 3)}; "
-            f"Monte-Carlo mean is {_fmt(nc.get('retention_ratio_mean'), 3)} with 95% simulation range "
+            f"The narrow Gaussian AR(1) observed-score null starts from the observed FUND_ONLY Spearman "
+            f"score-rank autocorrelation {_fmt(nc.get('input_score_rank_autocorrelation'), 3)} and uses the "
+            f"bivariate-normal inversion to set Gaussian AR coefficient {_fmt(nc.get('gaussian_ar_coefficient_used'), 3)}. "
+            f"The achieved simulated mean rank autocorrelation is {_fmt(nc.get('simulated_score_rank_autocorrelation_mean'), 3)} "
+            f"(match error {_fmt(nc.get('score_rank_autocorrelation_match_error'), 4)}). Other calibration targets are "
+            f"contemporaneous IC {_fmt(nc.get('target_contemporaneous_ic'))}, {nc.get('n_weeks', 'NA')} weeks, and mean "
+            f"cross-section {nc.get('n_names_per_week', 'NA')}. Its analytical expected retention is "
+            f"{_fmt(nc.get('analytical_expected_retention_ratio'), 3)}; Monte-Carlo mean is "
+            f"{_fmt(nc.get('retention_ratio_mean'), 3)} with 95% simulation range "
             f"{_ci_text({'ci_lower': nc.get('retention_ratio_ci_lower', np.nan), 'ci_upper': nc.get('retention_ratio_ci_upper', np.nan)}, 3)}. "
-            f"Observed retention is {_fmt(nc.get('observed_retention_ratio'), 3)}; the fraction of simulations at or above it is "
-            f"{_fmt(nc.get('fraction_simulated_retention_ge_observed'), 3)}."
+            f"Observed retention is {_fmt(nc.get('observed_retention_ratio'), 3)}; simulations at or above it: "
+            f"{nc.get('mc_resolution_statement', 'NA')}."
         ),
         "",
         nc.get("comparison_note", ""),

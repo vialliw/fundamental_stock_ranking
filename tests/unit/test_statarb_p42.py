@@ -18,11 +18,16 @@ from stock_fundamental.statarb.decomp42 import (
     feature_subsets,
     industry_median_residual,
     feature_variant_dollar_null_statement,
+    innovation_ic_inference_calibration,
     lagged_ic_controlling_current_score,
     lagged_ic_decay,
     market_beta_residual,
+    minimum_detectable_weekly_ic_effect,
+    persistence_only_null_calibration,
     score_innovation_ic,
     score_turnover_metrics,
+    simulate_noisy_static_innovation_null,
+    simulate_small_timing_alternative,
     simulate_static_premium_retention_null,
     week_to_week_rank_autocorrelation,
     with_disp,
@@ -303,6 +308,74 @@ def test_static_premium_null_calibration_machinery_ar1():
     assert np.isclose(out["analytical_expected_retention_ratio"], 0.9)
     assert abs(out["retention_ratio_mean"] - 0.9) < 0.08
     assert abs(out["simulated_contemporaneous_ic_mean"] - 0.05) < 0.02
+
+
+def test_innovation_ic_minimum_detectable_effect_math():
+    out = minimum_detectable_weekly_ic_effect(0.0404, 415)
+    assert np.isclose(out["standard_error"], 0.0404 / np.sqrt(415))
+    assert np.isclose(out["minimum_detectable_abs_mean_ic"], 0.005555986144824555)
+    assert "independent weekly" in out["assumption"]
+
+
+def test_noisy_static_innovation_calibration_is_zero_centered_and_matched():
+    out = simulate_noisy_static_innovation_null(
+        n_weeks=80, n_names=150, score_rank_autocorr=0.9,
+        target_contemporaneous_ic=0.05, n_sims=5, seed=33)
+    assert out["n_sims"] == 5
+    assert abs(out["innovation_ic_panel_mean_mean"]) < 0.01
+    assert out["innovation_ic_panel_mean_ci_lower"] < 0.0 < out["innovation_ic_panel_mean_ci_upper"]
+    assert abs(out["simulated_score_rank_autocorrelation_mean"] - 0.9) < 0.02
+    assert abs(out["simulated_contemporaneous_ic_mean"] - 0.05) < 0.015
+    assert 0.0 < out["measurement_noise_variance_share_of_measured_score"] < 0.2
+
+
+def test_small_timing_alternative_calibration_positive_and_attenuated():
+    out = simulate_small_timing_alternative(
+        n_weeks=80, n_names=150, score_rank_autocorr=0.9,
+        target_contemporaneous_ic=0.05, n_sims=5, seed=34)
+    assert out["timing_variance_share"] == 0.10
+    assert out["innovation_ic_panel_mean_mean"] > 0.0
+    assert out["linear_raw_innovation_association_before_ranking"] > 0.0
+    assert out["score_measurement_noise_variance_relative_to_signal"] > 0.0
+    assert abs(out["simulated_score_rank_autocorrelation_mean"] - 0.9) < 0.02
+    assert abs(out["simulated_contemporaneous_ic_mean"] - 0.05) < 0.015
+
+
+def test_innovation_ic_inference_calibration_combines_mde_and_models():
+    rng = np.random.default_rng(2)
+    n_weeks, n_names = 12, 30
+    c = rng.normal(size=n_names)
+    rows = []
+    for w in range(n_weeks):
+        d = pd.Timestamp("2020-01-03") + pd.Timedelta(days=7 * w)
+        score = c + rng.normal(scale=0.35, size=n_names)
+        label = 0.2 * c + rng.normal(size=n_names)
+        for i in range(n_names):
+            rows.append({"date": d, "ticker": f"T{i}", "pred": score[i],
+                         "label_rank": label[i]})
+    pred = pd.DataFrame(rows)
+    probe = score_innovation_ic(pred, min_n=20)
+    out = innovation_ic_inference_calibration(
+        pred, probe, score_rank_autocorr=0.8, target_contemporaneous_ic=0.1,
+        n_sims=2, seed=44)
+    assert out["observed_innovation_ic_mean"] == probe["innovation_ic"]["mean"]
+    assert out["minimum_detectable_effect"]["n_weeks"] == probe["n_transitions"]
+    assert out["noisy_static_latent_model"]["n_sims"] == 2
+    assert out["small_timing_alternative"]["n_sims"] == 2
+    assert "small_timing_power_at_observed_precision" in out
+
+
+def test_retention_null_converts_spearman_autocorr_and_reports_resolution():
+    pred = small_prediction_frame(n_weeks=3)
+    lag = lagged_ic_decay(pred)
+    out = persistence_only_null_calibration(pred, lag, 0.9, n_sims=2, seed=8)
+    expected = 2.0 * np.sin(np.pi * 0.9 / 6.0)
+    assert np.isclose(out["input_score_rank_autocorrelation"], 0.9)
+    assert np.isclose(out["gaussian_ar_coefficient_used"], expected)
+    assert np.isclose(out["score_autocorrelation"], expected)
+    assert "simulated_score_rank_autocorrelation_mean" in out
+    assert "score_rank_autocorrelation_match_error" in out
+    assert "of 2 draws" in out["mc_resolution_statement"]
 
 
 def test_score_turnover_metrics_zero_for_perfectly_persistent_scores():
