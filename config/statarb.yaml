@@ -80,7 +80,7 @@ statarb:
     gross: 2.0                     # 100% per side
     cohorts_20d: 4
     rank_change_threshold: 0.05    # trade-in gate vs existing position (legacy book only)
-    cost_bps_per_side: 10          # applied to turnover; verify reports 1x and 2x
+    cost_bps_per_side: 10          # legacy institutional flat-cost counterfactual; retail primary uses AM21 section below
     mode: "score_weighted"         # legacy_deciles | score_weighted (P4.1 R3)
     # P4.1 R3 — score-proportional weighting
     sw_vol_window: 20              # trailing vol for inverse-vol scaling
@@ -119,10 +119,26 @@ statarb:
   label_primary: "label_rank"      # label_rank | label_rank_volscaled
   label_vol_window: 20             # trailing idio vol for vol-scaled label
 
-  # P4.1 R2.5/R5 — ADV-scaled cost model: cost_bps = base + k/adv_millions
+  # P4.1 R2.5/R5 — legacy institutional ADV-scaled cost model, retained as
+  # the counterfactual comparison for report41's dual-cost-model presentation.
+  # AM21 makes the retail model the primary gate accounting.
   cost_model:
+    model: retail                  # retail | institutional
     base_bps: 5.0
-    k_bps_adv_millions: 50.0       # cost_bps = base + k / ADV($M)
+    k_bps_adv_millions: 50.0       # institutional: cost_bps = base + k / ADV($M)
+
+  # P4.1 AM21 — personal-retail cost model.  Commission uses exact share
+  # counts at raw executable prices: min(max($1, $0.005/shares), 1% of trade
+  # value).  SEC/TAF are sell-side pass-throughs, CAT is both-side; impact is zero and audited.
+  retail:
+    enabled: true
+    book_size_dollars: 250000
+    spread_s0: 0.5                 # half-spread bps intercept per side
+    spread_s1: 17.0                # half-spread bps x sqrt(ADV $M) slope
+    sec_fee_rate: 0.0000206        # sell-side SEC pass-through, dollars per dollar
+    taf_per_share: 0.000166        # sell-side FINRA TAF, dollars per share
+    cat_per_share: 0.000003        # CAT pass-through, dollars per share, both sides
+    sensitivity_book_sizes_dollars: [100000, 250000, 500000]
 
   # P4.1 R4 — PIT hardening
   pit_hardening:

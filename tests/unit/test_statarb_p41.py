@@ -2103,3 +2103,358 @@ _write_json_artifact(cfg, "knowledge_lag_sensitivity.json", {
     assert payload["backtest_validation_table"][0]["n_rows_dropped_holdout_boundary"] == 1
     assert payload["knowledge_lag_sensitivity"]["ic_delta_shifted_minus_baseline"] == pytest.approx(-0.005)
     assert payload["methodological_caveats"]["acceptance_time_uncertainty"] == "synthetic acceptance-time uncertainty"
+
+
+# ---------- P41-T31 — v13/v13.1 AM21 retail cost model regression tests ----------
+
+def test_am21_tsm_pattern_exact_commission_and_sell_side_fee_anchor():
+    """AM21 retail anchor: 10-share TSM buy @374.12 pays exactly the $1 IBKR
+    minimum (2.67bps); an 80-share sale @340 carries $1 commission plus SEC/TAF."""
+    from stock_fundamental.statarb.experiments import (ibkr_fixed_commission,
+                                                       retail_event_cost_details)
+    comm, shares = ibkr_fixed_commission(10 * 374.12, 374.12)
+    assert shares == pytest.approx(10.0, rel=0, abs=1e-12)
+    assert comm == pytest.approx(1.00, rel=0, abs=1e-12)
+    buy = retail_event_cost_details(10 * 374.12 / 250000.0, 374.12, 1000.0,
+                                    {"book_size_dollars": 250000.0,
+                                     "spread_s0": 0.0, "spread_s1": 0.0})
+    assert buy["shares"] == pytest.approx(10.0, rel=0, abs=1e-12)
+    assert buy["commission_usd"] == pytest.approx(1.00, rel=0, abs=1e-12)
+    assert buy["commission_bps"] == pytest.approx(2.672939164, rel=1e-6)
+    assert buy["sec_fee_usd"] == 0.0 and buy["taf_usd"] == 0.0
+    assert buy["cat_fee_usd"] == pytest.approx(10 * 0.000003, rel=1e-12)
+    # AM21's live-fill anchors are ±$0.03; pure continuous CAT gives $1.00003 here.
+    assert abs(buy["total_usd"] - 1.0003) <= 0.03
+
+    sell = retail_event_cost_details(-(80 * 340.0) / 250000.0, 340.0, 1000.0,
+                                     {"book_size_dollars": 250000.0,
+                                      "spread_s0": 0.0, "spread_s1": 0.0})
+    assert sell["shares"] == pytest.approx(80.0, rel=0, abs=1e-12)
+    assert sell["commission_usd"] == pytest.approx(1.00, rel=0, abs=1e-12)
+    assert sell["sec_fee_usd"] == pytest.approx(0.56032, rel=1e-9)
+    assert sell["taf_usd"] == pytest.approx(0.01328, rel=1e-9)
+    assert sell["cat_fee_usd"] == pytest.approx(80 * 0.000003, rel=1e-12)
+    assert sell["total_usd"] == pytest.approx(1.57384, rel=1e-9)
+    assert abs(sell["total_usd"] - 1.56) <= 0.03
+
+
+def test_am21_ibkr_minimum_vs_per_share_boundary():
+    """The $1 minimum and $0.005/share schedules cross at exactly 200 shares
+    (when the 1%-of-value cap is not binding)."""
+    from stock_fundamental.statarb.experiments import ibkr_fixed_commission
+    c199, s199 = ibkr_fixed_commission(199 * 100.0, 100.0)
+    c200, s200 = ibkr_fixed_commission(200 * 100.0, 100.0)
+    c201, s201 = ibkr_fixed_commission(201 * 100.0, 100.0)
+    assert (s199, c199) == (pytest.approx(199.0), pytest.approx(1.00))
+    assert (s200, c200) == (pytest.approx(200.0), pytest.approx(1.00))
+    assert (s201, c201) == (pytest.approx(201.0), pytest.approx(1.005))
+    # 1%-of-trade-value cap binds below the $1 minimum for very small tickets.
+    cap_comm, cap_shares = ibkr_fixed_commission(50.0, 100.0)
+    assert cap_shares == pytest.approx(0.5)
+    assert cap_comm == pytest.approx(0.50)
+
+
+def test_am21_book_size_sensitivity_same_weight_different_bps():
+    """Same 0.1% portfolio weight at $100k vs $500k produces nonlinear bps:
+    the small trade is a one-share $100 ticket dominated by the $1 minimum."""
+    from stock_fundamental.statarb.experiments import retail_cost_for_trades_detailed
+    detail = {"A": {"signed_change": 0.001, "previous_weight": 0.0,
+                    "new_weight": 0.001, "target_weight": 0.001,
+                    "trade_type": "entry"}}
+    common = dict(price={"A": 100.0}, adv_millions={"A": 100.0},
+                  retail_cfg={"spread_s0": 0.0, "spread_s1": 0.0},
+                  traded_detail=detail, positions={"A": 0.001})
+    _c100, a100 = retail_cost_for_trades_detailed({"A": 0.001}, **common,
+                                                  book_size_dollars=100000.0)
+    _c500, a500 = retail_cost_for_trades_detailed({"A": 0.001}, **common,
+                                                  book_size_dollars=500000.0)
+    t100 = a100["trades"][0]
+    t500 = a500["trades"][0]
+    assert t100["notional_usd"] == pytest.approx(100.0)
+    assert t500["notional_usd"] == pytest.approx(500.0)
+    assert t100["commission_bps"] == pytest.approx(100.0, rel=1e-12)
+    assert t500["commission_bps"] == pytest.approx(20.0, rel=1e-12)
+    assert t100["total_bps"] > t500["total_bps"]
+
+
+def test_am21_half_spread_proxy_anchors():
+    """Documented spread anchors: ADV $1B ~=1bp/side and ADV $0.5mm ~=24.5bp/side
+    with defaults s0=0.5, s1=17."""
+    from stock_fundamental.statarb.experiments import half_spread_bps
+    assert half_spread_bps(1000.0) == pytest.approx(1.0376, abs=0.02)
+    assert half_spread_bps(100.0) == pytest.approx(2.2, abs=0.02)
+    assert half_spread_bps(5.0) == pytest.approx(8.1027, abs=0.02)
+    assert half_spread_bps(0.5) == pytest.approx(24.5416, abs=0.02)
+
+
+def test_am21_participation_audit_and_commission_decomposition():
+    """Position-dollar participation is audited against ADV dollars, and the
+    $1-commission decomposition separates partial adjustments from lifecycle trades."""
+    from stock_fundamental.statarb.experiments import retail_cost_for_trades_detailed
+    traded = {"A": 0.001, "B": 0.001}
+    detail = {
+        "A": {"signed_change": 0.001, "previous_weight": 0.002, "new_weight": 0.003,
+              "target_weight": 0.003, "trade_type": "partial_adjustment"},
+        "B": {"signed_change": 0.001, "previous_weight": 0.0, "new_weight": 0.001,
+              "target_weight": 0.001, "trade_type": "entry"},
+    }
+    _cost, audit = retail_cost_for_trades_detailed(
+        traded, {"A": 100.0, "B": 100.0}, {"A": 100.0, "B": 100.0},
+        {"book_size_dollars": 500000.0, "spread_s0": 0.0, "spread_s1": 0.0},
+        positions={"A": 0.003, "B": 0.001}, traded_detail=detail)
+    assert audit["participation_pass"]
+    assert audit["max_participation"] == pytest.approx(1.5e-5, rel=1e-12)  # $1.5k / $100mm
+    assert audit["commission_by_type_usd"]["partial_adjustment"] == pytest.approx(1.0)
+    assert audit["commission_by_type_usd"]["entry"] == pytest.approx(1.0)
+    assert audit["commission_share_partial_adjustment"] == pytest.approx(0.5)
+    assert audit["commission_share_full_rebalance"] == pytest.approx(0.5)
+
+
+def test_am21_apply_book_cost_model_uses_exact_cost_2x_components():
+    """Retail 2x sensitivity doubles commission+spread but keeps fixed SEC/TAF/CAT
+    pass-throughs at 1x, per AM21's 'commission+spread, not impact' wording."""
+    from stock_fundamental.statarb.experiments import apply_book_cost_model
+    d = pd.Timestamp("2024-01-05")
+    weekly = pd.DataFrame([{"date": d, "ret": 0.0, "ret_gross": 0.0, "cost": 0.0,
+                            "turnover": 0.001, "n_positions": 1,
+                            "traded_notional": {"A": 0.001},
+                            "traded_detail": {"A": {"signed_change": -0.001,
+                                                    "previous_weight": 0.001,
+                                                    "new_weight": 0.0,
+                                                    "target_weight": 0.0,
+                                                    "trade_type": "exit"}},
+                            "positions": {"A": 0.0}}])
+    px = pd.DataFrame({"A": [100.0]}, index=[d])
+    dv = pd.DataFrame({"A": [100e6]}, index=[d])
+    cfg = {"portfolio": {"cost_bps_per_side": 10.0},
+           "retail": {"enabled": True, "book_size_dollars": 250000.0,
+                      "spread_s0": 0.0, "spread_s1": 0.0,
+                      "sec_fee_rate": 0.0000206, "taf_per_share": 0.000166,
+                      "cat_per_share": 0.000003}}
+    out, audit = apply_book_cost_model(weekly, px, dv, cfg, model="retail")
+    # $250 trade, 2.5 shares: $1 commission + fixed SEC/TAF/CAT; 2x adds only another $1 commission.
+    assert audit["commission_usd"] == pytest.approx(1.0)
+    assert audit["cat_fee_usd"] == pytest.approx(2.5 * 0.000003, rel=1e-12)
+    assert out.loc[0, "cost"] == pytest.approx((1.0 + 0.00515 + 0.000415 + 0.0000075) / 250000.0, rel=1e-9)
+    assert out.loc[0, "cost_2x"] == pytest.approx((2.0 + 0.00515 + 0.000415 + 0.0000075) / 250000.0, rel=1e-9)
+
+
+def test_am21_ou_reprice_retail_uses_position_weight_and_exact_prices():
+    """Experiment B retail repricing uses exact raw-price share counts at the
+    explicit per-name weight assumption rather than institutional ADV impact."""
+    from stock_fundamental.statarb.experiments import simulate_ou_trades, reprice_ou_trades_retail
+    fridays = pd.date_range("2024-01-05", periods=2, freq="7D")
+    ss = pd.DataFrame({"A": [-2.0, 0.0]}, index=fridays)
+    lab = pd.DataFrame({"date": fridays, "ticker": "A", "fwd_ret": [0.0, 0.0]})
+    dv = pd.DataFrame({"A": [1e9, 1e9]}, index=fridays)
+    px = pd.DataFrame({"A": [374.12, 374.12]}, index=fridays)
+    trades, weekly = simulate_ou_trades(
+        fridays, ss, lab, dv, {"base_bps": 0.0, "k_bps_adv_millions": 0.0},
+        1.5, prices=px, position_weight=0.0149648)
+    tr, wk, audit = reprice_ou_trades_retail(
+        trades, weekly, {"book_size_dollars": 250000.0, "spread_s0": 0.0, "spread_s1": 0.0},
+        position_weight=0.0149648)
+    assert tr.loc[0, "entry_commission_usd"] == pytest.approx(1.0, rel=1e-6)
+    assert tr.loc[0, "exit_commission_usd"] == pytest.approx(1.0, rel=1e-6)
+    assert tr.loc[0, "entry_cost_bps"] == pytest.approx((1.0 + 10 * 0.000003) / (250000.0 * 0.0149648) * 1e4, rel=1e-9)
+    assert audit["position_weight_assumption"] == pytest.approx(0.0149648)
+    assert audit["max_participation"] < 0.01
+    assert "cost_2x" in wk.columns
+
+
+def test_am21_report41_dual_cost_model_verdict_section(tmp_path):
+    """report41 presents both retail and institutional gate/verdict interpretations
+    plus the divergence/proxy disclosure in markdown and machine JSON."""
+    import json
+    from stock_fundamental.statarb.report41 import write_report41
+    gate_a = {"gate_pass": False, "ic_mean": 0.01, "net_sharpe_2x": -0.1, "n_weeks": 120}
+    gate_b = {"gate_pass": False, "ratio": 1.0, "n_trades": 400}
+    gate_c = {"gate_pass": False, "passing_terciles": []}
+    cresults = {"gate": gate_c, "tercile_stats": [], "cost_audit": {}}
+    exp = {
+        "A": {"gate": gate_a, "cost_model_results": {"retail": {"gate": gate_a}, "institutional": {"gate": gate_a}}},
+        "B": {"gate": gate_b, "cost_model_results": {"retail": {"gate": gate_b}, "institutional": {"gate": gate_b}}},
+        "C": {"gate": gate_c, "cost_model_results": {"retail": cresults, "institutional": cresults}},
+        "selection": {"selected": None, "touch_holdout": False, "c_enrichment": False},
+        "holdout": None,
+        "cost_model_comparison": {
+            "primary_model": "retail",
+            "retail_config": {"book_size_dollars": 250000, "spread_s0": 0.5, "spread_s1": 17.0,
+                              "sec_fee_rate": 0.0000206, "taf_per_share": 0.000166,
+                              "cat_per_share": 0.000003},
+            "selections": {"retail": {"selected": None, "touch_holdout": False, "c_enrichment": False},
+                           "institutional": {"selected": None, "touch_holdout": False, "c_enrichment": False}},
+            "retail_audit": {"max_participation": 0.002, "participation_pass": True,
+                             "commission_usd": 10.0, "spread_usd": 2.0, "sec_fee_usd": 0.1,
+                             "taf_usd": 0.01, "cat_fee_usd": 0.001,
+                             "price_fallback_counts": {"current": 10, "last_known_own_price": 0,
+                                                        "unavailable_price_conservative_cap": 0},
+                             "fallback_uses": 0,
+                             "commission_share_partial_adjustment": 0.7,
+                             "commission_share_full_rebalance": 0.3,
+                             "commission_decomposition_definition": "synthetic decomposition",
+                             "aggregation_disclosure": "synthetic mutually-exclusive aggregate caveat"},
+            "divergence": {"explanation": "synthetic divergence explanation", "gate_differences": []},
+        },
+    }
+    cfg = {"paths": {"out_dir": str(tmp_path)}}
+    out = write_report41(cfg, {"experiments": exp})
+    txt = out.read_text(encoding="utf-8")
+    payload = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))
+    assert "AM21 retail cost model — dual-cost presentation" in txt
+    assert "| retail (primary) | FAIL | FAIL | FAIL | None | NEGATIVE-RESULT |" in txt
+    assert "| institutional | FAIL | FAIL | FAIL | None | NEGATIVE-RESULT |" in txt
+    assert "half-spread is an ADV-calibrated proxy" in txt
+    assert "commission share partial-adjustment" in txt
+    assert "CAT" in txt and "price fallback counts" in txt
+    assert "mutually-exclusive aggregate caveat" in txt
+    assert payload["cost_model_verdicts"]["retail"]["verdict"] == "NEGATIVE-RESULT"
+    assert payload["cost_model_verdicts"]["institutional"]["verdict"] == "NEGATIVE-RESULT"
+
+
+def test_am21_execution_price_is_next_session_raw_open_aligned_to_decision_date():
+    """AM21 'price at trade time': the label/book execution convention is the
+    next session open; raw open is reconstructed with the same-day raw/adjusted close ratio."""
+    from stock_fundamental.statarb.pipeline41 import execution_open_prices_by_decision_date
+    days = pd.bdate_range("2024-01-05", periods=2)
+    panel = pd.DataFrame([
+        {"Date": days[0], "Ticker": "A", "Open": 50.0, "Close": 100.0, "RawClose": 200.0, "Volume": 1e6},
+        {"Date": days[1], "Ticker": "A", "Open": 60.0, "Close": 120.0, "RawClose": 240.0, "Volume": 1e6},
+    ])
+    px = execution_open_prices_by_decision_date(panel)
+    # Next-day raw open = 60 * (240/120) = 120, aligned to the prior decision date.
+    assert px.loc[days[0], "A"] == pytest.approx(120.0, rel=1e-12)
+    assert not np.isfinite(px.loc[days[1], "A"])
+
+
+def test_am21_cost_model_selector_default_retail_and_legacy_available():
+    from stock_fundamental.statarb.experiments import selected_cost_model
+    assert selected_cost_model({"cost_model": {"model": "retail"}, "retail": {"enabled": True}}) == "retail"
+    assert selected_cost_model({"cost_model": {"model": "institutional"}, "retail": {"enabled": True}}) == "institutional"
+    assert selected_cost_model({"retail": {"enabled": True}}) == "retail"
+    assert selected_cost_model({"cost_model": {"base_bps": 5.0}}) == "institutional"
+
+
+def test_am21_experiment_c_retail_cost_study_integration_synthetic():
+    """Production Experiment-C loop is executable in retail mode and returns
+    exact-cost, participation, fallback, and commission-decomposition artifacts."""
+    from stock_fundamental.statarb.pipeline41 import experiment_c_cost_study
+    rng = np.random.default_rng(7)
+    dates = pd.date_range("2024-01-05", periods=3, freq="7D")
+    tickers = [f"T{i}" for i in range(90)]
+    preds = pd.DataFrame([(d, t, rng.normal()) for d in dates for t in tickers],
+                         columns=["date", "ticker", "pred"])
+    lab = preds[["date", "ticker"]].copy()
+    lab["fwd_ret"] = rng.normal(0, 0.01, len(lab))
+    key = pd.MultiIndex.from_frame(preds[["date", "ticker"]])
+    groups = pd.Series("G", index=key)
+    vol = pd.Series(0.02, index=key)
+    beta = pd.Series(0.0, index=key)
+    cfg0 = {"portfolio": {"name_cap": 0.02, "gross": 2.0, "lambda_adjust": 1.0,
+                          "ema_half_life_weeks": 0.0, "ema_reset_gap_weeks": 4,
+                          "cost_bps_per_side": 0.0, "entry_pct": 0.2, "exit_pct": 0.35,
+                          "sw_cap_iterations": 25, "sw_neutrality_tol": 1e-6,
+                          "sw_gross_tol": 1e-9}}
+    adv_row = np.linspace(1e6, 90e6, len(tickers))
+    dv = pd.DataFrame(np.tile(adv_row, (len(dates), 1)), index=dates, columns=tickers)
+    px = pd.DataFrame(np.tile(np.linspace(10, 200, len(tickers)), (len(dates), 1)),
+                      index=dates, columns=tickers)
+    rows, audit = experiment_c_cost_study(
+        preds, lab, groups, vol, beta, cfg0, dv,
+        {"base_bps": 5.0, "k_bps_adv_millions": 50.0},
+        prices=px, cost_model="retail",
+        retail_cfg={"book_size_dollars": 250000.0, "spread_s0": 0.5, "spread_s1": 17.0})
+    assert len(rows) == 3
+    assert all("retail per-trade IBKR" in r["cost_model"] for r in rows)
+    assert sum(r.get("exact_cost_mean", 0.0) for r in rows) > 0.0
+    ra = audit["retail"]
+    assert ra["participation_pass"] and ra["max_participation"] < 0.01
+    assert ra["fallback_uses"] == 0
+    assert ra["n_ambiguous_sign_conservative_sell"] == 0
+    assert ra["price_fallback_counts"]["unavailable_price_conservative_cap"] == 0
+    assert "commission_share_partial_adjustment" in ra
+    assert "commission_share_full_rebalance" in ra
+
+
+def test_am21_retail_missing_adv_uses_same_last_known_hierarchy():
+    from stock_fundamental.statarb.experiments import retail_cost_for_trades_detailed
+    detail = {"X": {"signed_change": -0.001, "previous_weight": 0.001,
+                    "new_weight": 0.0, "target_weight": 0.0, "trade_type": "exit"}}
+    _cost, audit = retail_cost_for_trades_detailed(
+        {"X": 0.001}, {"X": 100.0}, {"U0": 5.0, "U1": 10.0},
+        {"book_size_dollars": 250000.0, "spread_s0": 0.5, "spread_s1": 17.0},
+        last_known_adv={"X": 0.2}, traded_detail=detail, positions={"X": 0.0})
+    tr = audit["trades"][0]
+    assert tr["adv_millions"] == pytest.approx(0.2)
+    assert tr["adv_source"] == "last_known_own_adv"
+    assert audit["fallback_counts"]["last_known_own_adv"] == 1
+    assert tr["spread_bps"] == pytest.approx(0.5 + 17.0 / np.sqrt(0.2), rel=1e-12)
+
+
+def test_am21_v132_fill_anchor_grid_and_bmnr_open_item():
+    """v13.2 paper-fill grid: continuous SEC/TAF/CAT model matches all anchors
+    within the spec's ±$0.03 tolerance except the explicitly disclosed BMNR-sell
+    residual, whose prediction remains near the spec's $1.63 value."""
+    from stock_fundamental.statarb.experiments import retail_event_cost_details
+    book = 250000.0
+    cfg = {"book_size_dollars": book, "spread_s0": 0.0, "spread_s1": 0.0}
+
+    def total(side, shares, price):
+        return retail_event_cost_details(side * shares * price / book, price, 1000.0, cfg)["total_usd"]
+
+    anchors = [
+        (+1, 40, 340.97, 1.0001),   # AVGO BOT
+        (-1, 80, 340.00, 1.56),     # AVGO SLD
+        (+1, 10, 374.12, 1.0003),   # TSM BOT (continuous CAT = $0.00003)
+        (+1, 20, 60.82, 1.00006),   # INTC BOT
+        (-1, 20, 60.82, 1.03),      # INTC SLD
+        (+1, 300, 12.94, 1.50),     # BMNR BOT: exact per-share regime
+    ]
+    for side, shares, price, observed in anchors:
+        assert abs(total(side, shares, price) - observed) <= 0.03
+    bmnr_sell = total(-1, 300, 12.83)
+    assert bmnr_sell == pytest.approx(1.6299894, rel=1e-8)
+    assert abs(bmnr_sell - 1.58) == pytest.approx(0.0499894, rel=1e-8)  # disclosed open item
+
+
+def test_am21_commission_decomposition_sign_reversal_is_full_rebalance():
+    """A cross-zero target flip is a lifecycle reversal, not an EMA/partial smoothing trade."""
+    from stock_fundamental.statarb.experiments import retail_cost_for_trades_detailed
+    detail = {"R": {"signed_change": -0.02, "previous_weight": 0.01,
+                    "new_weight": -0.01, "target_weight": -0.01}}
+    _cost, audit = retail_cost_for_trades_detailed(
+        {"R": 0.02}, {"R": 100.0}, {"R": 100.0},
+        {"book_size_dollars": 250000.0, "spread_s0": 0.0, "spread_s1": 0.0},
+        traded_detail=detail, positions={"R": -0.01})
+    assert audit["trades"][0]["trade_type"] == "reversal"
+    assert audit["commission_share_partial_adjustment"] == pytest.approx(0.0)
+    assert audit["commission_share_full_rebalance"] == pytest.approx(1.0)
+
+
+def test_am21_ambiguous_absolute_weight_fails_closed_to_sell_side_fees():
+    """The legacy absolute turnover map has no side information; missing signed
+    detail must not silently omit sell-side regulatory pass-throughs."""
+    from stock_fundamental.statarb.experiments import retail_cost_for_trades_detailed
+    _cost, audit = retail_cost_for_trades_detailed(
+        {"X": 0.001}, {"X": 100.0}, {"X": 100.0},
+        {"book_size_dollars": 250000.0, "spread_s0": 0.0, "spread_s1": 0.0})
+    tr = audit["trades"][0]
+    assert audit["n_ambiguous_sign_conservative_sell"] == 1
+    assert tr["sign_source"] == "ambiguous_absolute_weight_conservative_sell"
+    assert tr["sec_fee_usd"] > 0.0 and tr["taf_usd"] > 0.0
+
+
+def test_ou_terminal_force_close_cost_event_included_in_weekly_cost():
+    """Terminal liquidation is a real trade: it appears in both the round-trip
+    tape and the final weekly cost-event approximation used for Sharpe."""
+    from stock_fundamental.statarb.experiments import simulate_ou_trades
+    fridays = pd.date_range("2024-01-05", periods=2, freq="7D")
+    ss = pd.DataFrame({"A": [-2.0, -2.0]}, index=fridays)  # remains open until terminal liquidation
+    lab = pd.DataFrame({"date": fridays, "ticker": "A", "fwd_ret": [0.0, 0.0]})
+    dv = pd.DataFrame({"A": [1e6, 1e6]}, index=fridays)
+    trades, weekly = simulate_ou_trades(
+        fridays, ss, lab, dv, {"base_bps": 50.0, "k_bps_adv_millions": 0.0}, 1.5)
+    assert len(trades) == 1 and trades.loc[0, "cost_bps"] == pytest.approx(100.0)
+    assert len(weekly.loc[1, "cost_events"]) == 1
+    assert weekly.loc[1, "cost"] == pytest.approx(50.0 / 1e4)
+    assert weekly.loc[1, "cost_2x"] == pytest.approx(100.0 / 1e4)

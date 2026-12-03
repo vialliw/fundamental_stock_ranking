@@ -327,6 +327,7 @@ def write_report41(cfg: dict, results: dict) -> Path:
                   ""]
 
     # experiments + computed verdict (R5.4/R5.5 — no hard-coded outcome)
+    cost_model_verdicts = {}
     exp = results.get("experiments") or {}
     if exp:
         lines += ["## R5 experiments — pre-registered gates (validation folds only)", ""]
@@ -343,6 +344,113 @@ def write_report41(cfg: dict, results: dict) -> Path:
                 if name == "C" and "construction" in exp[name]:
                     lines.append(f"construction: {exp[name]['construction']}")
                 lines.append("")
+        cmc = exp.get("cost_model_comparison") or {}
+        if cmc:
+            primary = cmc.get("primary_model", exp.get("cost_model", "retail"))
+            lines += ["## AM21 retail cost model — dual-cost presentation", ""]
+            rcfg = cmc.get("retail_config") or {}
+            lines += [
+                f"- primary cost model: `{primary}` (config `cost_model.model`)",
+                f"- retail book size: ${float(rcfg.get('book_size_dollars', 250000.0)):,.0f}",
+                "- commission: exact IBKR Fixed per trade, `min(max($1.00, $0.005 x shares), 1% x trade value)`, shares = notional/raw executable price; production prices are next-session raw opens aligned to the decision date",
+                f"- pass-throughs: SEC rate {rcfg.get('sec_fee_rate')} x notional (sell-side) + TAF {rcfg.get('taf_per_share')} x shares (sell-side) + CAT {rcfg.get('cat_per_share')} x shares (both sides)",
+                f"- half-spread proxy: {rcfg.get('spread_s0')} + {rcfg.get('spread_s1')} / sqrt(ADV $mm) bps per side",
+                "- market impact: zero at retail scale, audited by position/ADV participation rather than assumed",
+                "- 2x sensitivity: commission+spread doubled; fixed SEC/TAF/CAT pass-throughs remain at their actual 1x amount",
+                "",
+                "**Residual limitation:** no quote data exists in the dataset, so the half-spread is an ADV-calibrated proxy rather than measured bid/offer spread. SEC/TAF/CAT pass-throughs are modeled continuously without per-trade cent rounding or SEC-rate vintage changes; AM21 notes the BMNR sell residual (~$0.05, ~1bp) as an immaterial open item.",
+                "",
+            ]
+            ra = cmc.get("retail_audit") or {}
+            lines += [
+                "### retail zero-impact and commission decomposition audit", "",
+                f"- maximum position/ADV participation across costed trades: {_fmt(ra.get('max_participation'), pct=True)} "
+                f"({'PASS <1%' if ra.get('participation_pass') else 'FAIL >=1%'}); "
+                f"max across 100k/250k/500k sensitivity: {_fmt(ra.get('max_participation_at_sensitivity_book_sizes'), pct=True)}",
+                f"- total commission/spread/SEC/TAF/CAT dollars: {_fmt(ra.get('commission_usd'))} / "
+                f"{_fmt(ra.get('spread_usd'))} / {_fmt(ra.get('sec_fee_usd'))} / {_fmt(ra.get('taf_usd'))} / {_fmt(ra.get('cat_fee_usd'))}",
+                f"- commission share partial-adjustment vs full-rebalance/lifecycle: "
+                f"{_fmt(ra.get('commission_share_partial_adjustment'), pct=True)} vs "
+                f"{_fmt(ra.get('commission_share_full_rebalance'), pct=True)}",
+                f"- price fallback counts (current/trailing/conservative-cap): "
+                f"{(ra.get('price_fallback_counts') or {}).get('current', 0)} / "
+                f"{(ra.get('price_fallback_counts') or {}).get('last_known_own_price', 0)} / "
+                f"{(ra.get('price_fallback_counts') or {}).get('unavailable_price_conservative_cap', 0)}; "
+                f"ADV fallback uses: {ra.get('fallback_uses')}",
+                f"- decomposition definition: {ra.get('commission_decomposition_definition')}",
+                f"- aggregation caveat: {ra.get('aggregation_disclosure')}",
+                "",
+            ]
+            comp_rows = []
+            for comp_name in ["A", "B", "C"]:
+                compx = (ra.get("components") or {}).get(comp_name) or {}
+                if compx:
+                    comp_rows.append(
+                        f"| {comp_name} | {_fmt(compx.get('commission_usd'))} | "
+                        f"{_fmt(compx.get('commission_share_partial_adjustment'), pct=True)} / "
+                        f"{_fmt(compx.get('commission_share_full_rebalance'), pct=True)} | "
+                        f"{_fmt(compx.get('max_participation'), pct=True)} |")
+            if comp_rows:
+                lines += ["| experiment | commission dollars | partial/full commission share | max participation |",
+                          "|---|---|---|---|"] + comp_rows + [""]
+            comp = (ra.get("components") or {}).get("B") or {}
+            if comp.get("position_sizing_disclosure"):
+                lines += [f"- experiment-B sizing disclosure: {comp.get('position_sizing_disclosure')}", ""]
+            # Cost-model-specific views replace only the cost-dependent gates.
+            # The locked-holdout one-shot discipline remains primary-model only;
+            # alternate-model continuations are explicitly counterfactual and
+            # therefore not falsely certified as completed final verdicts.
+            for m in ["retail", "institutional"]:
+                em = dict(exp)
+                for name in ["A", "B", "C"]:
+                    node = dict(exp.get(name) or {})
+                    res = (node.get("cost_model_results") or {}).get(m) or {}
+                    if res.get("gate") is not None:
+                        node["gate"] = res["gate"]
+                    em[name] = node
+                em["selection"] = (cmc.get("selections") or {}).get(m) or {}
+                if m != primary:
+                    em["holdout"] = None
+                    em["holdout_access_log"] = {
+                        "reason": "counterfactual cost-model comparison only; one-shot holdout is reserved for the primary retail/selected cost model"}
+                vv_m = compute_verdict(em)
+                if m != primary and ((cmc.get("selections") or {}).get(m) or {}).get("touch_holdout"):
+                    # The alternate model is a counterfactual comparison: its validation
+                    # selection is shown, but the single locked-holdout touch is reserved
+                    # for the primary pre-registered cost model and must not be cloned.
+                    vv_m = dict(vv_m)
+                    vv_m["verdict"] = "COUNTERFACTUAL-SELECTION-NOT-CERTIFIED"
+                    vv_m["body"] = (vv_m.get("body", "") +
+                                    " Alternate-cost-model validation selection is reported, but no alternate holdout "
+                                    "evaluation was performed or implied; the one-shot holdout is primary-model only.")
+                cost_model_verdicts[m] = vv_m
+            lines += ["### cost-model verdict comparison", "",
+                      "| cost model | A gate | B gate | C gate | selection | verdict interpretation |",
+                      "|---|---|---|---|---|---|"]
+            for m in ["retail", "institutional"]:
+                selm = (cmc.get("selections") or {}).get(m) or {}
+                gates = []
+                for name in ["A", "B", "C"]:
+                    node = exp.get(name) or {}
+                    res = (node.get("cost_model_results") or {}).get(m) or {}
+                    gate = res.get("gate") or (node.get("gate") if node.get("cost_model") == m else {}) or {}
+                    gates.append("PASS" if gate.get("gate_pass") else "FAIL")
+                vv = cost_model_verdicts[m]
+                interp = vv["verdict"]
+                if m != primary and (selm or {}).get("touch_holdout"):
+                    interp += " (counterfactual — alternate-model holdout not evaluated)"
+                lines.append(f"| {m}{' (primary)' if m == primary else ''} | {gates[0]} | {gates[1]} | {gates[2]} | "
+                             f"{selm.get('selected')} | {interp} |")
+            div = (cmc.get("divergence") or {})
+            lines += ["",
+                      f"- divergence explanation: {div.get('explanation')}",
+                      f"- observed gate/selection differences: {div.get('gate_differences') or 'none'}",
+                      ""]
+            for name in ["A", "B", "C"]:
+                sens = (exp.get(name) or {}).get("retail_book_size_sensitivity") or []
+                if sens:
+                    lines += [f"#### experiment {name} retail book-size sensitivity", "", "```json",
+                              json.dumps(sens, indent=2, default=str)[:1800], "```", ""]
         sel = exp.get("selection") or {}
         lines += ["### R5.5 selection", "",
                   f"- selected: {sel.get('selected')}",
@@ -445,6 +553,7 @@ def write_report41(cfg: dict, results: dict) -> Path:
         "portfolio": pf_json,
         "oracle": oc or {},
         "experiments": results.get("experiments", {}),
+        "cost_model_verdicts": cost_model_verdicts,
         "verdict": (compute_verdict(results["experiments"]) if results.get("experiments")
                     else {"verdict": "INCOMPLETE"}),
     }

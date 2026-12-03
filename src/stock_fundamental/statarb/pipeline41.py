@@ -770,9 +770,20 @@ def _holdout_eval_a(cfg: dict, cfg_a: dict, panel: pd.DataFrame,
     pred["pred"] = p
     pred["date"] = pd.to_datetime(pred["date"]).astype("datetime64[ns]")
     ic = weekly_ic(pred)
-    weekly, diag = simulate_sw(pred[["date", "ticker", "pred"]], lab5, groups, vol20, beta, cfg,
-                               rebalance_every=cfg["experiments"]["a_rebalance_weeks"])
-    from .experiments import validation_sharpe_2x
+    from .experiments import apply_book_cost_model, selected_cost_model, simulate_sw_with_trades, validation_sharpe_2x
+    cost_model = selected_cost_model(cfg)
+    if cost_model == "retail":
+        from .prices import pivot
+        raw_close = pivot(panel, "RawClose") if "RawClose" in panel.columns else pivot(panel, "Close")
+        dv_h = (raw_close * pivot(panel, "Volume")).rolling(20, min_periods=20).median()
+        weekly0, diag = simulate_sw_with_trades(
+            pred[["date", "ticker", "pred"]], lab5, groups, vol20, beta, cfg,
+            rebalance_every=cfg["experiments"]["a_rebalance_weeks"])
+        weekly, _cost_audit = apply_book_cost_model(
+            weekly0, execution_open_prices_by_decision_date(panel), dv_h, cfg, model="retail")
+    else:
+        weekly, diag = simulate_sw(pred[["date", "ticker", "pred"]], lab5, groups, vol20, beta, cfg,
+                                   rebalance_every=cfg["experiments"]["a_rebalance_weeks"])
     r = weekly["ret"].astype(float)
     sharpe1 = float(r.mean() / r.std() * np.sqrt(52)) if len(r) > 4 and r.std() > 0 else np.nan
     sharpe2 = validation_sharpe_2x(weekly) if len(weekly) > 4 else np.nan
@@ -802,7 +813,16 @@ def _holdout_eval_b(cfg: dict, panel: pd.DataFrame, holdout_start: pd.Timestamp,
     fridays = fridays[fridays >= holdout_start]
     thr = cfg["experiments"]["b_s_entry"]
     ss_fri = s_score.reindex(fridays, method="ffill", limit=5)
-    trades_df, _weekly = simulate_ou_trades(fridays, ss_fri, lab5, dv, cm, thr)
+    from .experiments import reprice_ou_trades_retail, retail_settings, selected_cost_model
+    from .prices import pivot
+    raw_close = pivot(panel, "RawClose") if "RawClose" in panel.columns else pivot(panel, "Close")
+    pos_w = float(cfg.get("portfolio", {}).get("name_cap", 0.01))
+    trades_df, weekly_b = simulate_ou_trades(
+        fridays, ss_fri, lab5, dv, cm, thr,
+        prices=execution_open_prices_by_decision_date(panel), position_weight=pos_w)
+    if selected_cost_model(cfg) == "retail":
+        trades_df, weekly_b, _retail_audit = reprice_ou_trades_retail(
+            trades_df, weekly_b, retail_settings(cfg), position_weight=pos_w)
     stats = per_trade_expectancy(trades_df) if len(trades_df) else {"n_trades": 0}
     stats["summary"] = (f"holdout trades={stats.get('n_trades', 0)} "
                         f"ratio={stats.get('ratio', float('nan')):.2f} "
@@ -810,11 +830,43 @@ def _holdout_eval_b(cfg: dict, panel: pd.DataFrame, holdout_start: pd.Timestamp,
     return stats
 
 
+def execution_open_prices_by_decision_date(panel: pd.DataFrame) -> pd.DataFrame:
+    """Raw executable next-session open aligned to each decision/formation date.
+
+    Labels and the book contract enter at the first trading session after D.
+    The price service stores total-return-adjusted Open/Close plus raw Close;
+    raw open is therefore reconstructed as ``Open * RawClose / Close`` (the
+    standard same-day corporate-action adjustment ratio), then shifted back one
+    observed trading session so row D contains the executable open at which
+    D's trade is modeled.  If the ratio is unavailable, raw close is the
+    fallback before alignment; final-session holes remain NaN and are audited
+    by the cost layer's conservative cap fallback.
+    """
+    from .prices import pivot
+    close = pivot(panel, "Close")
+    raw_close = pivot(panel, "RawClose") if "RawClose" in panel.columns else close
+    if "Open" in panel.columns:
+        op = pivot(panel, "Open")
+        ratio = (raw_close / close).replace([np.inf, -np.inf], np.nan)
+        raw_open = op * ratio
+        raw_open = raw_open.where(np.isfinite(raw_open) & (raw_open > 0), raw_close)
+    else:
+        raw_open = raw_close
+    return raw_open.shift(-1)
+
+
 def experiment_c_week_costs(dv_d: pd.Series, tercile: int,
                             traded_notional: dict[str, float], turnover: float,
                             cost_cfg: dict,
                             last_known_adv: dict[str, float] | pd.Series | None = None,
-                            fallback_counts: dict[str, int] | None = None) -> tuple[float, float]:
+                            fallback_counts: dict[str, int] | None = None,
+                            cost_model: str = "institutional",
+                            retail_cfg: dict | None = None,
+                            price_d: pd.Series | dict | None = None,
+                            last_known_price: dict[str, float] | pd.Series | None = None,
+                            positions: dict[str, float] | pd.Series | None = None,
+                            traded_detail: dict[str, dict] | None = None,
+                            retail_audit: dict | None = None) -> tuple[float, float]:
     """Experiment C exact/audit cost for one week.
 
     Exact cost uses the traded name's own contemporaneous ADV for every
@@ -835,6 +887,26 @@ def experiment_c_week_costs(dv_d: pd.Series, tercile: int,
                                      (bucket_adv_millions > 0)]
     bucket_min = float(bucket_pos.min()) if len(bucket_pos) else None
 
+    if str(cost_model).lower() == "retail":
+        from .experiments import half_spread_bps, retail_cost_for_trades_detailed
+        exact_cost, raudit = retail_cost_for_trades_detailed(
+            traded_notional or {}, price_d if price_d is not None else {},
+            universe_adv_millions, retail_cfg or {}, fallback_adv=bucket_min,
+            last_known_adv=last_known_adv, last_known_price=last_known_price,
+            positions=positions, traded_detail=traded_detail)
+        if retail_audit is not None:
+            retail_audit.clear()
+            retail_audit.update(raudit)
+        if fallback_counts is not None:
+            for key, val in raudit["fallback_counts"].items():
+                fallback_counts[key] = int(fallback_counts.get(key, 0)) + int(val)
+        adv_mean = bucket_adv_millions.mean()
+        adv_mean = adv_mean if np.isfinite(adv_mean) and adv_mean > 0 else 0.1
+        # Weight-level spread-only mean is retained solely as an audit of the
+        # old approximation class; the gate uses exact per-trade cost above.
+        mean_rate = half_spread_bps(adv_mean, retail_cfg or {}) / 1e4
+        return float(exact_cost), float(turnover) * mean_rate
+
     exact_cost, adv_audit = adv_cost_for_trades_detailed(
         traded_notional or {}, universe_adv_millions, cost_cfg,
         fallback_adv=bucket_min, last_known_adv=last_known_adv)
@@ -851,7 +923,11 @@ def experiment_c_week_costs(dv_d: pd.Series, tercile: int,
 
 def experiment_c_cost_study(preds5: pd.DataFrame, lab5: pd.DataFrame,
                             groups: pd.Series, vol20: pd.Series, beta: pd.Series,
-                            cfg0: dict, dv: pd.DataFrame, cm: dict) -> tuple[list[dict], dict]:
+                            cfg0: dict, dv: pd.DataFrame, cm: dict,
+                            prices: pd.DataFrame | None = None,
+                            cost_model: str = "institutional",
+                            retail_cfg: dict | None = None,
+                            book_cache: dict | None = None) -> tuple[list[dict], dict]:
     """Run the production Experiment C tercile loop with exact ADV costs.
 
     This is deliberately a separately testable integration boundary: synthetic
@@ -869,8 +945,10 @@ def experiment_c_cost_study(preds5: pd.DataFrame, lab5: pd.DataFrame,
     # current row, so a suspended/missing current observation can never use
     # future information.
     dv_prior_known = dv.ffill().shift(1) / 1e6
+    price_prior_known = prices.ffill().shift(1) if prices is not None else None
     zero_counts = lambda: {key: 0 for key in ADV_FALLBACK_COUNT_KEYS}
     total_counts = zero_counts()
+    retail_week_audits = []
     terc_rows = []
     for terc in [1, 2, 3]:
         tparts = []
@@ -893,7 +971,12 @@ def experiment_c_cost_study(preds5: pd.DataFrame, lab5: pd.DataFrame,
                               "missing_adv_fallback_uses": 0})
             continue
         pt = pd.concat(tparts)
-        wt, _diagt = simulate_sw_with_trades(pt, lab5, groups, vol20, beta, cfg0)
+        if book_cache is not None and terc in book_cache:
+            wt, _diagt = book_cache[terc]
+        else:
+            wt, _diagt = simulate_sw_with_trades(pt, lab5, groups, vol20, beta, cfg0)
+            if book_cache is not None:
+                book_cache[terc] = (wt, _diagt)
         rows = []
         for _, wrow in wt.iterrows():
             d = pd.Timestamp(wrow["date"])
@@ -913,9 +996,33 @@ def experiment_c_cost_study(preds5: pd.DataFrame, lab5: pd.DataFrame,
             # Exact cost uses the full contemporaneous universe ADV map, so a
             # holdover that migrated out of this tercile is still charged its
             # own ADV.  The mean-rate number is audit-only and never gated.
+            detail = wrow.get("traded_detail", {})
+            if not isinstance(detail, dict):
+                detail = {}
+            posmap = wrow.get("positions", {})
+            if not isinstance(posmap, dict):
+                posmap = {}
+            px_row = None
+            lp = {}
+            if prices is not None:
+                try:
+                    px_row = prices.loc[d]
+                except Exception:
+                    px_row = pd.Series(dtype=float)
+                if price_prior_known is not None:
+                    try:
+                        lp = price_prior_known.loc[d].to_dict()
+                    except Exception:
+                        lp = {}
+            raudit = {}
             exact_cost, mean_cost_audit = experiment_c_week_costs(
                 dv_d, terc, traded, wrow["turnover"], cm,
-                last_known_adv=last_known, fallback_counts=fallback_counts)
+                last_known_adv=last_known, fallback_counts=fallback_counts,
+                cost_model=cost_model, retail_cfg=retail_cfg or cfg0.get("retail", {}),
+                price_d=px_row, last_known_price=lp, positions=posmap,
+                traded_detail=detail, retail_audit=raudit)
+            if raudit:
+                retail_week_audits.append(dict(raudit))
             net = wrow["ret_gross"] - exact_cost
             if np.isfinite(net):
                 rows.append({"date": d, "net": float(net), "cost": float(exact_cost),
@@ -934,7 +1041,9 @@ def experiment_c_cost_study(preds5: pd.DataFrame, lab5: pd.DataFrame,
                               "n_weeks": int(len(r)),
                               "exact_cost_mean": float(costs.mean()),
                               "mean_adv_cost_audit_mean": float(audit_costs.mean()),
-                              "cost_model": "sum_i traded_i x (base + k / ADV_i)",
+                              "cost_model": ("retail per-trade IBKR commission + regulatory pass-throughs + half-spread"
+                                             if str(cost_model).lower() == "retail" else
+                                             "sum_i traded_i x (base + k / ADV_i)"),
                               "missing_adv_fallbacks": dict(fallback_counts),
                               "missing_adv_fallback_uses": fallback_uses})
         else:
@@ -945,6 +1054,7 @@ def experiment_c_cost_study(preds5: pd.DataFrame, lab5: pd.DataFrame,
     audit = {
         "fallback_counts": total_counts,
         "fallback_uses": int(sum(total_counts.values())),
+        "cost_model": str(cost_model).lower(),
         "policy": {
             "order": ["traded name's last-known own ADV (strictly trailing, no lookahead)",
                       "current Experiment-C tercile minimum positive ADV",
@@ -954,6 +1064,9 @@ def experiment_c_cost_study(preds5: pd.DataFrame, lab5: pd.DataFrame,
             "adv_units": "millions of dollars",
         },
     }
+    if str(cost_model).lower() == "retail":
+        from .experiments import summarize_retail_cost_audits
+        audit["retail"] = summarize_retail_cost_audits(retail_week_audits)
     return terc_rows, audit
 
 
@@ -969,12 +1082,14 @@ def run_experiments(cfg: dict, panel: pd.DataFrame) -> dict:
     """
     from .backtest import run_backtest, _load_matrix
     from .book import simulate_sw
-    from .experiments import (artifact_hashes, claim_holdout_once, gate_a, gate_c,
-                              holdout_selection, holdout_start_date, ou_sscores,
-                              pca_residuals, per_trade_expectancy,
+    from .experiments import (apply_book_cost_model, artifact_hashes, claim_holdout_once,
+                              gate_a, gate_c, holdout_selection, holdout_start_date,
+                              ou_sscores, pca_residuals, per_trade_expectancy,
                               preholdout_feat_mask, record_holdout_result,
-                              simulate_ou_trades, simulate_sw_with_trades,
-                              validation_fold_years, validation_sharpe_2x)
+                              reprice_ou_trades_retail, retail_settings,
+                              selected_cost_model, simulate_ou_trades,
+                              simulate_sw_with_trades, validation_fold_years,
+                              validation_sharpe_2x)
     from .groups import resolve_groups
     from .residuals import load_sic_classification
     from .verify import nw_tstat, weekly_ic
@@ -992,6 +1107,19 @@ def run_experiments(cfg: dict, panel: pd.DataFrame) -> dict:
     vol20.index.names = ["date", "ticker"]
     lab5 = pd.read_parquet(_out(cfg, cfg["paths"]["labels_5d"]))
     lab5["date"] = pd.to_datetime(lab5["date"]).astype("datetime64[ns]")
+    from .prices import pivot
+    raw_close = pivot(panel, "RawClose") if "RawClose" in panel.columns else pivot(panel, "Close")
+    exec_prices = execution_open_prices_by_decision_date(panel)
+    dv = (raw_close * pivot(panel, "Volume")).rolling(20, min_periods=20).median()
+    primary_cost_model = selected_cost_model(cfg)
+    retail_cfg = retail_settings(cfg)
+    cost_model_comparison = {
+        "primary_model": primary_cost_model,
+        "selector": "cost_model.model",
+        "retail_config": retail_cfg,
+        "book_size_sensitivity_dollars": (cfg.get("retail", {}) or {}).get(
+            "sensitivity_book_sizes_dollars", [100000, 250000, 500000]),
+    }
     min_weeks = cfg.get("experiments", {}).get("min_ic_weeks", 100)
 
     trading_days = pd.DatetimeIndex(sorted(panel["Date"].unique()))
@@ -1025,15 +1153,47 @@ def run_experiments(cfg: dict, panel: pd.DataFrame) -> dict:
           f"whose 20d label window enters the holdout")
     ic_a = weekly_ic(pred_a)
     preds_a = pred_a[["date", "ticker", "pred"]]
-    weekly_a, diag_a = simulate_sw(preds_a, lab5, groups, vol20, beta, cfg,
-                                   rebalance_every=cfg["experiments"]["a_rebalance_weeks"])
-    if holdout_start is not None and len(weekly_a):
-        wm = preholdout_feat_mask(weekly_a["date"], 5, trading_days, holdout_start)
-        weekly_a = weekly_a[wm.to_numpy()]
-    sharpe_a_2x = validation_sharpe_2x(weekly_a)
-    ga = gate_a(ic_a, sharpe_a_2x, min_weeks)
-    out["A"] = {"gate": ga, "n_infeasible": diag_a["n_infeasible_rebalances"]}
-    print(f"  exp A: IC={ga['ic_mean']:.4f} sharpe2x={sharpe_a_2x:.2f} gate={ga['gate_pass']}")
+    # Positions are independent of the cost model, so one trade-exposing book
+    # simulation is repriced under both institutional and AM21 retail costs.
+    weekly_a_base, diag_a = simulate_sw_with_trades(
+        preds_a, lab5, groups, vol20, beta, cfg,
+        rebalance_every=cfg["experiments"]["a_rebalance_weeks"])
+    if holdout_start is not None and len(weekly_a_base):
+        wm = preholdout_feat_mask(weekly_a_base["date"], 5, trading_days, holdout_start)
+        weekly_a_base = weekly_a_base[wm.to_numpy()].reset_index(drop=True)
+    a_cost = {}
+    for model in ["institutional", "retail"]:
+        wk, audit = apply_book_cost_model(weekly_a_base, exec_prices, dv, cfg, model=model)
+        sh = validation_sharpe_2x(wk)
+        gate = gate_a(ic_a, sh, min_weeks)
+        a_cost[model] = {"weekly": wk, "audit": audit, "sharpe_2x": sh, "gate": gate}
+    weekly_a = a_cost[primary_cost_model]["weekly"]
+    sharpe_a_2x = a_cost[primary_cost_model]["sharpe_2x"]
+    ga = a_cost[primary_cost_model]["gate"]
+    # AM21 book-size sensitivity is cheap here because positions are unchanged;
+    # only exact commission/share-count economics move with book size.
+    a_size_sensitivity = []
+    for bs in cost_model_comparison["book_size_sensitivity_dollars"]:
+        cfg_bs = dict(cfg)
+        cfg_bs["retail"] = dict(cfg.get("retail", {}) or {})
+        cfg_bs["retail"]["book_size_dollars"] = float(bs)
+        wk_bs, audit_bs = apply_book_cost_model(weekly_a_base, exec_prices, dv, cfg_bs, model="retail")
+        sh_bs = validation_sharpe_2x(wk_bs)
+        a_size_sensitivity.append({"book_size_dollars": float(bs),
+                                   "net_sharpe_2x": sh_bs,
+                                   "gate_pass": bool(gate_a(ic_a, sh_bs, min_weeks)["gate_pass"]),
+                                   "mean_cost_bps_book": float(wk_bs["cost"].mean() * 1e4) if len(wk_bs) else np.nan,
+                                   "participation_max": audit_bs.get("max_participation"),
+                                   "commission_share_partial_adjustment": audit_bs.get("commission_share_partial_adjustment"),
+                                   "commission_share_full_rebalance": audit_bs.get("commission_share_full_rebalance")})
+    out["A"] = {"gate": ga, "n_infeasible": diag_a["n_infeasible_rebalances"],
+                "cost_model": primary_cost_model,
+                "cost_model_results": {m: {"gate": a_cost[m]["gate"],
+                                           "net_sharpe_2x": a_cost[m]["sharpe_2x"],
+                                           "cost_audit": a_cost[m]["audit"]}
+                                       for m in a_cost},
+                "retail_book_size_sensitivity": a_size_sensitivity}
+    print(f"  exp A ({primary_cost_model}): IC={ga['ic_mean']:.4f} sharpe2x={sharpe_a_2x:.2f} gate={ga['gate_pass']}")
 
     # R5.1 — 60d horizon reported but NOT gated
     p60 = _out(cfg, cfg["paths"].get("labels_60d", "labels_60d.parquet"))
@@ -1094,18 +1254,66 @@ def run_experiments(cfg: dict, panel: pd.DataFrame) -> dict:
     # week; NEW entries are strictly valid pre-holdout rows under AM18, while
     # the simulation timeline may include the boundary realization Friday so
     # their valid final pre-holdout week is not dropped.
-    trades_df, weekly_b = simulate_ou_trades(fridays, ss_fri, lab5, dv, cm, thr,
-                                             groups=groups, entry_dates=entry_fridays)
-    exp_b = per_trade_expectancy(trades_df) if len(trades_df) else {"n_trades": 0, "gate_pass": False}
-    exp_b["gate_pass"] = bool(exp_b.get("gate_pass") and exp_b["n_trades"] >= cfg["experiments"]["b_min_trades"])
-    sharpe_b_2x = validation_sharpe_2x(weekly_b) if len(weekly_b) > 8 else np.nan
+    b_position_weight = float(cfg.get("portfolio", {}).get("name_cap", 0.01))
+    trades_inst, weekly_b_inst = simulate_ou_trades(
+        fridays, ss_fri, lab5, dv, cm, thr,
+        groups=groups, entry_dates=entry_fridays,
+        prices=exec_prices, position_weight=b_position_weight)
+    trades_ret, weekly_b_ret, retail_b_audit = reprice_ou_trades_retail(
+        trades_inst, weekly_b_inst, retail_cfg, position_weight=b_position_weight)
+
+    def _b_gate_eval(trades_x, n_boot: int = 500):
+        res = (per_trade_expectancy(trades_x, n_boot=n_boot) if len(trades_x)
+               else {"n_trades": 0, "gate_pass": False})
+        res["gate_pass"] = bool(res.get("gate_pass") and res.get("n_trades", 0) >= cfg["experiments"]["b_min_trades"])
+        return res
+
+    b_cost = {
+        "institutional": {
+            "trades": trades_inst, "weekly": weekly_b_inst,
+            "gate": _b_gate_eval(trades_inst),
+            "sharpe_2x": validation_sharpe_2x(weekly_b_inst) if len(weekly_b_inst) > 8 else np.nan,
+            "audit": {"cost_model": "institutional_adv_impact"},
+        },
+        "retail": {
+            "trades": trades_ret, "weekly": weekly_b_ret,
+            "gate": _b_gate_eval(trades_ret),
+            "sharpe_2x": validation_sharpe_2x(weekly_b_ret) if len(weekly_b_ret) > 8 else np.nan,
+            "audit": retail_b_audit,
+        },
+    }
+    # Book-size sensitivity reprices the same cost-independent trade tape.
+    b_size_sensitivity = []
+    for bs in cost_model_comparison["book_size_sensitivity_dollars"]:
+        tr_bs, wk_bs, au_bs = reprice_ou_trades_retail(
+            trades_inst, weekly_b_inst, retail_cfg, position_weight=b_position_weight,
+            book_size_dollars=float(bs))
+        gate_bs = _b_gate_eval(tr_bs, n_boot=0)   # sensitivity needs ratio/gate, not another bootstrap CI
+        b_size_sensitivity.append({"book_size_dollars": float(bs),
+                                   "expectancy_cost_ratio": gate_bs.get("ratio", np.nan),
+                                   "mean_cost_bps": gate_bs.get("mean_cost_bps", np.nan),
+                                   "gate_pass": bool(gate_bs.get("gate_pass", False)),
+                                   "net_sharpe_2x": validation_sharpe_2x(wk_bs) if len(wk_bs) > 8 else np.nan,
+                                   "participation_max": au_bs.get("max_participation"),
+                                   "commission_share_partial_adjustment": au_bs.get("commission_share_partial_adjustment"),
+                                   "commission_share_full_rebalance": au_bs.get("commission_share_full_rebalance")})
+    exp_b = b_cost[primary_cost_model]["gate"]
+    weekly_b = b_cost[primary_cost_model]["weekly"]
+    trades_df = b_cost[primary_cost_model]["trades"]
+    sharpe_b_2x = b_cost[primary_cost_model]["sharpe_2x"]
     out["B"] = {"gate": exp_b, "net_sharpe_2x": sharpe_b_2x,
+                "cost_model": primary_cost_model,
+                "cost_model_results": {m: {"gate": b_cost[m]["gate"],
+                                           "net_sharpe_2x": b_cost[m]["sharpe_2x"],
+                                           "cost_audit": b_cost[m]["audit"]}
+                                       for m in b_cost},
+                "retail_book_size_sensitivity": b_size_sensitivity,
                 "n_validation_weeks": int(len(weekly_b)),
                 "validation_fold_years": sorted(val_years),
                 "entry_date_min": str(entry_fridays.min().date()) if len(entry_fridays) else None,
                 "entry_date_max": str(entry_fridays.max().date()) if len(entry_fridays) else None,
                 "simulation_timeline_max": str(fridays.max().date()) if len(fridays) else None}
-    print(f"  exp B: trades={exp_b['n_trades']} ratio={exp_b.get('ratio', float('nan')):.2f} "
+    print(f"  exp B ({primary_cost_model}): trades={exp_b['n_trades']} ratio={exp_b.get('ratio', float('nan')):.2f} "
           f"sharpe2x={sharpe_b_2x:.2f} gate={exp_b['gate_pass']}")
 
     # ---------- Experiment C — liquidity/cost study ----------
@@ -1121,15 +1329,50 @@ def run_experiments(cfg: dict, panel: pd.DataFrame) -> dict:
           f"whose 5d label window enters the holdout")
     cfg0 = dict(cfg); cfg0["portfolio"] = dict(cfg["portfolio"])
     cfg0["portfolio"]["cost_bps_per_side"] = 0.0   # ADV-scaled cost applied per week below
-    terc_rows, missing_adv_audit = experiment_c_cost_study(
-        preds5, lab5, groups, vol20, beta, cfg0, dv, cm)
-    gc = gate_c(pd.DataFrame(terc_rows), cfg["experiments"]["c_min_weeks"])
+    c_book_cache = {}
+    c_cost = {}
+    for model in ["institutional", "retail"]:
+        rows_m, audit_m = experiment_c_cost_study(
+            preds5, lab5, groups, vol20, beta, cfg0, dv, cm,
+            prices=exec_prices, cost_model=model, retail_cfg=retail_cfg,
+            book_cache=c_book_cache)
+        c_cost[model] = {"tercile_stats": rows_m, "audit": audit_m,
+                         "gate": gate_c(pd.DataFrame(rows_m), cfg["experiments"]["c_min_weeks"])}
+    c_size_sensitivity = []
+    for bs in cost_model_comparison["book_size_sensitivity_dollars"]:
+        rcfg = dict(retail_cfg)
+        rcfg["book_size_dollars"] = float(bs)
+        rows_bs, audit_bs = experiment_c_cost_study(
+            preds5, lab5, groups, vol20, beta, cfg0, dv, cm,
+            prices=exec_prices, cost_model="retail", retail_cfg=rcfg,
+            book_cache=c_book_cache)
+        gate_bs = gate_c(pd.DataFrame(rows_bs), cfg["experiments"]["c_min_weeks"])
+        c_size_sensitivity.append({"book_size_dollars": float(bs),
+                                   "passing_terciles": gate_bs.get("passing_terciles", []),
+                                   "gate_pass": bool(gate_bs.get("gate_pass", False)),
+                                   "tercile_net_mean": {int(r["tercile"]): r.get("net_mean") for r in rows_bs},
+                                   "participation_max": (audit_bs.get("retail") or {}).get("max_participation"),
+                                   "commission_share_partial_adjustment": (audit_bs.get("retail") or {}).get("commission_share_partial_adjustment"),
+                                   "commission_share_full_rebalance": (audit_bs.get("retail") or {}).get("commission_share_full_rebalance")})
+    terc_rows = c_cost[primary_cost_model]["tercile_stats"]
+    missing_adv_audit = c_cost[primary_cost_model]["audit"]
+    gc = c_cost[primary_cost_model]["gate"]
     out["C"] = {"gate": gc, "tercile_stats": terc_rows,
-                "construction": "certified score-weighted book per tercile, net of exact "
-                                "per-traded-name ADV-scaled cost on realized position changes, "
-                                "validation weeks only",
+                "cost_model": primary_cost_model,
+                "cost_model_results": {m: {"gate": c_cost[m]["gate"],
+                                           "tercile_stats": c_cost[m]["tercile_stats"],
+                                           "cost_audit": c_cost[m]["audit"]}
+                                       for m in c_cost},
+                "retail_book_size_sensitivity": c_size_sensitivity,
+                "construction": ("certified score-weighted book per tercile, validation weeks only; "
+                                 "primary cost model is AM21 retail per-trade IBKR commission/regulatory "
+                                 "pass-throughs plus half-spread with zero impact, institutional ADV-impact "
+                                 "retained as counterfactual"
+                                 if primary_cost_model == "retail" else
+                                 "certified score-weighted book per tercile, net of exact per-traded-name "
+                                 "ADV-scaled cost on realized position changes, validation weeks only"),
                 "missing_adv_audit": missing_adv_audit}
-    print(f"  exp C: passing terciles={gc['passing_terciles']} gate={gc['gate_pass']}")
+    print(f"  exp C ({primary_cost_model}): passing terciles={gc['passing_terciles']} gate={gc['gate_pass']}")
 
     # R5.5(g): the artifact-hash record needs the on-disk config file; the
     # conventional default path is used when the loader did not thread one.
@@ -1141,9 +1384,72 @@ def run_experiments(cfg: dict, panel: pd.DataFrame) -> dict:
                 break
 
     # ---------- R5.5 selection (deterministic, pre-registered) ----------
-    sel = holdout_selection(ga, exp_b, gc, sharpe_a_2x, sharpe_b_2x)
+    selections = {}
+    for model in ["institutional", "retail"]:
+        selections[model] = holdout_selection(
+            a_cost[model]["gate"], b_cost[model]["gate"], c_cost[model]["gate"],
+            a_cost[model]["sharpe_2x"], b_cost[model]["sharpe_2x"])
+    sel = selections[primary_cost_model]
+    alt_model = "institutional" if primary_cost_model == "retail" else "retail"
+    alt_sel = selections[alt_model]
+
+    # Combined AM21 retail audit across experiment cost paths.  A/C use actual
+    # certified-book weights; B uses the explicit OU position-weight assumption.
+    from .experiments import summarize_retail_cost_audits
+    retail_components = [a_cost["retail"]["audit"], b_cost["retail"]["audit"],
+                         (c_cost["retail"]["audit"].get("retail") or {})]
+    combined_retail_audit = summarize_retail_cost_audits(retail_components)
+    combined_retail_audit["aggregation_disclosure"] = (
+        "Dollar totals are arithmetic aggregates across mutually exclusive experiment cost tapes "
+        "(A/B/C), not a combined deployable portfolio; component rows are the economically meaningful breakdown")
+    sens_part_values = []
+    for sens in [a_size_sensitivity, b_size_sensitivity, c_size_sensitivity]:
+        for row in sens:
+            v = row.get("participation_max")
+            if isinstance(v, (int, float)) and np.isfinite(v):
+                sens_part_values.append(float(v))
+    combined_retail_audit["max_participation_at_sensitivity_book_sizes"] = (
+        max(sens_part_values) if sens_part_values else np.nan)
+    combined_retail_audit["participation_pass_at_sensitivity_book_sizes"] = bool(
+        sens_part_values and max(sens_part_values) < 0.01)
+    combined_retail_audit["components"] = {
+        "A": {k: a_cost["retail"]["audit"].get(k) for k in [
+            "max_participation", "participation_pass", "commission_usd", "spread_usd", "cat_fee_usd",
+            "commission_share_partial_adjustment", "commission_share_full_rebalance"]},
+        "B": {k: b_cost["retail"]["audit"].get(k) for k in [
+            "max_participation", "participation_pass", "commission_usd", "spread_usd", "cat_fee_usd",
+            "position_weight_assumption", "position_sizing_disclosure"]},
+        "C": {k: (c_cost["retail"]["audit"].get("retail") or {}).get(k) for k in [
+            "max_participation", "participation_pass", "commission_usd", "spread_usd", "cat_fee_usd",
+            "commission_share_partial_adjustment", "commission_share_full_rebalance"]},
+    }
+    divergence_bits = []
+    for name in ["A", "B", "C"]:
+        pi = bool({"A": a_cost, "B": b_cost, "C": c_cost}[name]["institutional"]["gate"].get("gate_pass", False))
+        pr = bool({"A": a_cost, "B": b_cost, "C": c_cost}[name]["retail"]["gate"].get("gate_pass", False))
+        if pi != pr:
+            divergence_bits.append(f"{name}: institutional={'PASS' if pi else 'FAIL'} vs retail={'PASS' if pr else 'FAIL'}")
+    if (alt_sel.get("selected"), bool(alt_sel.get("c_enrichment"))) != (sel.get("selected"), bool(sel.get("c_enrichment"))):
+        divergence_bits.append(f"selection: institutional={selections['institutional'].get('selected')} "
+                               f"vs retail={selections['retail'].get('selected')}")
+    cost_model_comparison.update({
+        "selections": selections,
+        "retail_audit": combined_retail_audit,
+        "divergence": {
+            "gate_differences": divergence_bits,
+            "explanation": (
+                "Institutional ADV impact is a linear weight-level cost and therefore misses the nonlinear "
+                "$1 IBKR minimum that dominates small retail trades.  The retail model removes impact at "
+                "this scale but adds exact per-share commissions, sell-side SEC/TAF, both-side CAT, and "
+                "liquidity-scaled half-spread; divergence is expected where turnover consists of small partial-adjustment trades."
+            ),
+            "spread_proxy_limitation": "No quote dataset exists; half-spread is an ADV-calibrated proxy, not measured bid/offer spread.",
+        },
+    })
+    out["cost_model_comparison"] = cost_model_comparison
+    out["cost_model"] = primary_cost_model
     out["selection"] = sel
-    print(f"  selection: {sel['selected']} — {sel['reason']}")
+    print(f"  selection ({primary_cost_model}): {sel['selected']} — {sel['reason']}")
 
     # ---------- single holdout evaluation (persistent one-shot guard) ----------
     if sel.get("touch_holdout") and holdout_start is not None:

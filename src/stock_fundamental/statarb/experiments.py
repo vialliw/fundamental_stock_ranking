@@ -78,7 +78,9 @@ def ou_sscores(resid: pd.DataFrame, ar1_window: int) -> pd.DataFrame:
 def simulate_ou_trades(fridays: pd.DatetimeIndex, ss_fri: pd.DataFrame,
                        lab5: pd.DataFrame, dv: pd.DataFrame, cost_cfg: dict,
                        entry_thr: float, groups: pd.Series | None = None,
-                       entry_dates: pd.DatetimeIndex | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
+                       entry_dates: pd.DatetimeIndex | None = None,
+                       prices: pd.DataFrame | None = None,
+                       position_weight: float = 0.01) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Experiment B OU trading simulation with exact week alignment.
 
     AM19(a): a position opened at formation Friday F first earns the label row
@@ -116,6 +118,58 @@ def simulate_ou_trades(fridays: pd.DatetimeIndex, ss_fri: pd.DataFrame,
     weekly_rows = []
     positions: dict[str, dict] = {}
     fridays = pd.DatetimeIndex(fridays)
+    # AM21 metadata.  The OU research simulator has no certified portfolio
+    # weights; ``position_weight`` is the explicit per-name weight assumption
+    # (production passes portfolio.name_cap).  Raw price/ADV are resolved
+    # causally so the retail repricer can compute exact share counts without
+    # rerunning the trading simulation.
+    last_adv_known: dict[str, float] = {}
+    last_price_known: dict[str, float] = {}
+
+    def _row_or_empty(frame, d):
+        if frame is None:
+            return pd.Series(dtype=float)
+        try:
+            return frame.loc[d]
+        except Exception:
+            return pd.Series(dtype=float)
+
+    def _causal_market_rows(d):
+        adv_row = _row_or_empty(dv, d) / 1e6
+        adv_pos = adv_row[np.isfinite(adv_row) & (adv_row > 0)]
+        for t, v in adv_pos.items():
+            last_adv_known[t] = float(v)
+        px_row = _row_or_empty(prices, d)
+        px_pos = px_row[np.isfinite(px_row) & (px_row > 0)]
+        for t, v in px_pos.items():
+            last_price_known[t] = float(v)
+        return adv_row, adv_pos, px_row
+
+    def _event(d, t, signed_weight):
+        adv_row, adv_pos, px_row = _causal_market_rows(d)
+        adv_cur = float(adv_row.get(t, np.nan)) if len(adv_row) else np.nan
+        if np.isfinite(adv_cur) and adv_cur > 0:
+            adv_val, adv_src = adv_cur, "current"
+        elif t in last_adv_known:
+            adv_val, adv_src = last_adv_known[t], "last_known_own_adv"
+        else:
+            pos = adv_pos[np.isfinite(adv_pos) & (adv_pos > 0)]
+            if len(pos):
+                adv_val, adv_src = float(pos.min()), "universe_minimum"
+            else:
+                adv_val, adv_src = 0.1, "minimum_cost_floor"
+        px_cur = float(px_row.get(t, np.nan)) if len(px_row) else np.nan
+        if np.isfinite(px_cur) and px_cur > 0:
+            px_val, px_src = px_cur, "current"
+        elif t in last_price_known:
+            px_val, px_src = last_price_known[t], "last_known_own_price"
+        else:
+            px_val, px_src = np.nan, "unavailable_price_conservative_cap"
+        return {"ticker": t, "signed_weight": float(signed_weight),
+                "price": float(px_val) if np.isfinite(px_val) else np.nan,
+                "price_source": px_src, "adv_millions": float(adv_val),
+                "adv_source": adv_src}
+
     for d in fridays:
         if d not in ss_fri.index:
             continue
@@ -123,7 +177,12 @@ def simulate_ou_trades(fridays: pd.DatetimeIndex, ss_fri: pd.DataFrame,
         if groups is not None:
             row = row[[t for t in row.index if (d, t) in groups.index]]
         sig = row[row.abs() > entry_thr]
+        # Refresh trailing market-data memory every timeline week, not only on
+        # trade events; otherwise a fallback at exit could use stale entry-week
+        # data despite newer strictly-trailing observations.
+        _causal_market_rows(d)
         wk_cost = 0.0
+        wk_events = []
         pos_rets = []
 
         # First complete the week that has just elapsed for every already-open
@@ -145,10 +204,25 @@ def simulate_ou_trades(fridays: pd.DatetimeIndex, ss_fri: pd.DataFrame,
             if not np.isfinite(cur_s) or np.sign(cur_s) != -positions[t]["sign"] or abs(cur_s) < 0.2:
                 side_bps = base + k / max(adv_m(d, t), 0.1)
                 cost_bps = positions[t].get("entry_side_bps", side_bps) + side_bps
+                exit_event = _event(d, t, -positions[t]["sign"] * position_weight)
+                entry_event = positions[t].get("entry_event", {})
                 trades.append({"ticker": t, "exit_date": d,
+                               "entry_date": positions[t].get("entry_date"),
+                               "gross_bps": positions[t]["cum"] * 1e4,
                                "net_bps": positions[t]["cum"] * 1e4 - cost_bps,
-                               "cost_bps": cost_bps})
+                               "cost_bps": cost_bps,
+                               "entry_signed_weight": entry_event.get("signed_weight"),
+                               "exit_signed_weight": exit_event["signed_weight"],
+                               "entry_price": entry_event.get("price", np.nan),
+                               "exit_price": exit_event["price"],
+                               "entry_adv_millions": entry_event.get("adv_millions", np.nan),
+                               "exit_adv_millions": exit_event["adv_millions"],
+                               "entry_adv_source": entry_event.get("adv_source"),
+                               "exit_adv_source": exit_event["adv_source"],
+                               "entry_price_source": entry_event.get("price_source"),
+                               "exit_price_source": exit_event["price_source"]})
                 wk_cost += side_bps / 1e4
+                wk_events.append(exit_event)
                 del positions[t]
 
         # New positions are entered after today's close/formation decision;
@@ -157,24 +231,56 @@ def simulate_ou_trades(fridays: pd.DatetimeIndex, ss_fri: pd.DataFrame,
             if t not in positions and d in entry_allowed:
                 side_bps = base + k / max(adv_m(d, t), 0.1)
                 wk_cost += side_bps / 1e4
-                positions[t] = {"sign": -np.sign(s), "entry_date": d,
+                sign = -np.sign(s)
+                entry_event = _event(d, t, sign * position_weight)
+                wk_events.append(entry_event)
+                positions[t] = {"sign": sign, "entry_date": d,
                                 "ret_date": d, "cum": 0.0,
-                                "entry_side_bps": side_bps}
+                                "entry_side_bps": side_bps,
+                                "entry_event": entry_event}
 
         n_open = max(len(positions), 1)
         gross = float(np.mean(pos_rets)) if pos_rets else 0.0
-        weekly_rows.append({"date": d, "ret_gross": gross, "cost": wk_cost / n_open})
+        weekly_rows.append({"date": d, "ret_gross": gross, "cost": wk_cost / n_open,
+                            "cost_2x": 2.0 * wk_cost / n_open,
+                            "n_open": int(len(positions)),
+                            "cost_events": wk_events})
 
     # Force-close residual positions at the final simulated Friday.  No extra
     # forward week is invented for them.
     if len(fridays) and positions:
         d = fridays[-1]
+        n_force = max(len(positions), 1)
+        forced_events = []
+        forced_cost = 0.0
         for t in list(positions):
             side_bps = base + k / max(adv_m(d, t), 0.1)
             cost_bps = positions[t].get("entry_side_bps", side_bps) + side_bps
+            exit_event = _event(d, t, -positions[t]["sign"] * position_weight)
+            forced_events.append(exit_event)
+            forced_cost += side_bps / 1e4
+            entry_event = positions[t].get("entry_event", {})
             trades.append({"ticker": t, "exit_date": d,
+                           "entry_date": positions[t].get("entry_date"),
+                           "gross_bps": positions[t]["cum"] * 1e4,
                            "net_bps": positions[t]["cum"] * 1e4 - cost_bps,
-                           "cost_bps": cost_bps})
+                           "cost_bps": cost_bps,
+                           "entry_signed_weight": entry_event.get("signed_weight"),
+                           "exit_signed_weight": exit_event["signed_weight"],
+                           "entry_price": entry_event.get("price", np.nan),
+                           "exit_price": exit_event["price"],
+                           "entry_adv_millions": entry_event.get("adv_millions", np.nan),
+                           "exit_adv_millions": exit_event["adv_millions"],
+                           "entry_adv_source": entry_event.get("adv_source"),
+                           "exit_adv_source": exit_event["adv_source"],
+                           "entry_price_source": entry_event.get("price_source"),
+                           "exit_price_source": exit_event["price_source"]})
+        # Terminal liquidations are real trades.  Include them in the final
+        # weekly cost approximation as well as in the round-trip tape.
+        if weekly_rows:
+            weekly_rows[-1]["cost"] = float(weekly_rows[-1].get("cost", 0.0)) + forced_cost / n_force
+            weekly_rows[-1]["cost_2x"] = float(weekly_rows[-1].get("cost_2x", 0.0)) + 2.0 * forced_cost / n_force
+            weekly_rows[-1].setdefault("cost_events", []).extend(forced_events)
         positions = {}
     return pd.DataFrame(trades), pd.DataFrame(weekly_rows)
 
@@ -185,6 +291,571 @@ ADV_FALLBACK_COUNT_KEYS = (
     "universe_minimum",
     "minimum_cost_floor",
 )
+
+RETAIL_DEFAULTS = {
+    "enabled": False,
+    "book_size_dollars": 250000.0,
+    "spread_s0": 0.5,
+    "spread_s1": 17.0,
+    # v13.2: IBKR Fixed commission is exchange/clearing inclusive, while SEC
+    # and FINRA TAF are sell-side pass-throughs and CAT is a both-side pass-through.
+    "sec_fee_rate": 0.0000206,
+    "taf_per_share": 0.000166,
+    "cat_per_share": 0.000003,
+}
+
+
+def retail_settings(cfg: dict | None = None, overrides: dict | None = None) -> dict:
+    """Resolved AM21 retail-cost settings (defaults + config + explicit overrides)."""
+    out = dict(RETAIL_DEFAULTS)
+    if cfg:
+        out.update({k: v for k, v in (cfg.get("retail", {}) or {}).items() if v is not None})
+    if overrides:
+        out.update({k: v for k, v in overrides.items() if v is not None})
+    out["book_size_dollars"] = float(out.get("book_size_dollars", 250000.0))
+    out["spread_s0"] = float(out.get("spread_s0", 0.5))
+    out["spread_s1"] = float(out.get("spread_s1", 17.0))
+    out["sec_fee_rate"] = float(out.get("sec_fee_rate", 0.0000206))
+    out["taf_per_share"] = float(out.get("taf_per_share", 0.000166))
+    out["cat_per_share"] = float(out.get("cat_per_share", 0.000003))
+    return out
+
+
+def selected_cost_model(cfg: dict | None) -> str:
+    """Config cost-model selector: ``retail`` when enabled, otherwise legacy institutional."""
+    cm = (cfg or {}).get("cost_model", {}) or {}
+    sel = cm.get("model", cm.get("selector", cm.get("type")))
+    if sel is not None:
+        sel = str(sel).lower()
+        if sel not in ("retail", "institutional"):
+            raise ValueError(f"unsupported cost model selector {sel!r}")
+        return sel
+    return "retail" if (cfg or {}).get("retail", {}).get("enabled", False) else "institutional"
+
+
+def ibkr_fixed_commission(notional_usd: float, price: float) -> tuple[float, float]:
+    """Exact IBKR Fixed commission and share count for one trade.
+
+    ``commission_usd = min(max(1.00, 0.005*shares), 0.01*notional)`` with
+    ``shares = notional/price``.  Returns ``(commission_usd, shares)``.
+    """
+    notional = abs(float(notional_usd))
+    px = float(price)
+    if notional <= 0:
+        return 0.0, 0.0
+    if not np.isfinite(px) or px <= 0:
+        raise ValueError("positive finite price is required for exact share-count commission")
+    shares = notional / px
+    commission = min(max(1.00, 0.005 * shares), 0.01 * notional)
+    return float(commission), float(shares)
+
+
+def half_spread_bps(adv_millions: float, retail_cfg: dict | None = None) -> float:
+    """AM21 liquidity-scaled half-spread proxy, in bps per side."""
+    r = retail_settings(overrides=retail_cfg or {})
+    adv = float(adv_millions)
+    if not np.isfinite(adv) or adv <= 0:
+        adv = 0.1
+    return float(r["spread_s0"] + r["spread_s1"] / np.sqrt(max(adv, 1e-12)))
+
+
+def _positive_float(x) -> float:
+    try:
+        v = float(x)
+    except Exception:
+        return np.nan
+    return v if np.isfinite(v) and v > 0 else np.nan
+
+
+def _resolve_adv_millions(ticker: str, adv_millions: pd.Series,
+                          fallback_adv: float | None,
+                          last_known_adv: dict[str, float] | pd.Series | None,
+                          counts: dict[str, int]) -> tuple[float, str]:
+    """Shared AM19/AM21 missing-ADV hierarchy.
+
+    Order: current own ADV; strictly-trailing last-known own ADV supplied by
+    caller; supplied current-tercile minimum; contemporaneous universe minimum;
+    finally the conservative 0.1MM floor.  The returned source is ``current``
+    or one of ADV_FALLBACK_COUNT_KEYS.
+    """
+    adv = pd.Series(adv_millions, dtype=float)
+    pos = adv[np.isfinite(adv) & (adv > 0)]
+    universe_min = float(pos.min()) if len(pos) else np.nan
+    if last_known_adv is None:
+        last_known_adv = {}
+    a = _positive_float(adv.get(ticker, np.nan))
+    if np.isfinite(a):
+        return a, "current"
+    own = _positive_float((last_known_adv.get(ticker, np.nan)
+                           if hasattr(last_known_adv, "get") else np.nan))
+    if np.isfinite(own):
+        counts["last_known_own_adv"] += 1
+        return own, "last_known_own_adv"
+    fb = _positive_float(fallback_adv if fallback_adv is not None else np.nan)
+    if np.isfinite(fb):
+        counts["current_tercile_minimum"] += 1
+        return fb, "current_tercile_minimum"
+    if np.isfinite(universe_min):
+        counts["universe_minimum"] += 1
+        return universe_min, "universe_minimum"
+    counts["minimum_cost_floor"] += 1
+    return 0.1, "minimum_cost_floor"
+
+
+def retail_event_cost_details(signed_weight: float, price: float, adv_millions: float,
+                              retail_cfg: dict | None = None,
+                              book_size_dollars: float | None = None) -> dict:
+    """All-in AM21 retail cost for one signed portfolio-weight trade event.
+
+    Positive signed weight is a buy/cover; negative is a sell/short sale.  SEC
+    and TAF apply only to negative (sell-side) events; the CAT pass-through
+    applies to both sides.  The 2x sensitivity field doubles commission+spread
+    as AM21 specifies and leaves fixed regulatory pass-throughs at 1x.
+    """
+    r = retail_settings(overrides=retail_cfg or {})
+    if book_size_dollars is not None:
+        r["book_size_dollars"] = float(book_size_dollars)
+    book = float(r["book_size_dollars"])
+    signed_weight = float(signed_weight)
+    weight_abs = abs(signed_weight)
+    notional = weight_abs * book
+    if notional <= 0:
+        return {"signed_weight": signed_weight, "weight_abs": 0.0, "notional_usd": 0.0,
+                "shares": 0.0, "commission_usd": 0.0, "sec_fee_usd": 0.0,
+                "taf_usd": 0.0, "cat_fee_usd": 0.0, "spread_usd": 0.0, "total_usd": 0.0,
+                "total_2x_usd": 0.0, "commission_bps": 0.0, "spread_bps": 0.0,
+                "regulatory_bps": 0.0, "total_bps": 0.0, "total_2x_bps": 0.0,
+                "cost_return": 0.0, "cost_2x_return": 0.0, "is_sell": False}
+    commission, shares = ibkr_fixed_commission(notional, price)
+    is_sell = signed_weight < 0
+    sec = float(r["sec_fee_rate"]) * notional if is_sell else 0.0
+    taf = float(r["taf_per_share"]) * shares if is_sell else 0.0
+    cat = float(r["cat_per_share"]) * shares
+    sp_bps = half_spread_bps(adv_millions, r)
+    spread = notional * sp_bps / 1e4
+    total = commission + sec + taf + cat + spread
+    total2 = 2.0 * (commission + spread) + sec + taf + cat
+    return {"signed_weight": signed_weight, "weight_abs": weight_abs,
+            "notional_usd": notional, "shares": shares,
+            "commission_usd": commission, "sec_fee_usd": sec, "taf_usd": taf,
+            "cat_fee_usd": cat,
+            "spread_usd": spread, "total_usd": total, "total_2x_usd": total2,
+            "commission_bps": commission / notional * 1e4,
+            "regulatory_bps": (sec + taf + cat) / notional * 1e4,
+            "spread_bps": sp_bps, "total_bps": total / notional * 1e4,
+            "total_2x_bps": total2 / notional * 1e4,
+            "cost_return": total / book, "cost_2x_return": total2 / book,
+            "is_sell": bool(is_sell)}
+
+
+def retail_cost_for_trades_detailed(traded_notional: dict[str, float],
+                                    price: pd.Series | dict,
+                                    adv_millions: pd.Series | dict,
+                                    retail_cfg: dict | None = None,
+                                    fallback_adv: float | None = None,
+                                    last_known_adv: dict[str, float] | pd.Series | None = None,
+                                    last_known_price: dict[str, float] | pd.Series | None = None,
+                                    positions: dict[str, float] | pd.Series | None = None,
+                                    traded_detail: dict[str, dict] | None = None,
+                                    book_size_dollars: float | None = None) -> tuple[float, dict]:
+    """AM21 exact per-trade retail cost for one rebalance.
+
+    ``traded_notional`` remains the legacy absolute signed-weight-change map.
+    ``traded_detail`` may supply ``signed_change``, previous/new weights, and a
+    trade-type classification; if signed detail is absent, the ambiguous absolute
+    weight fail-closes to sell-side regulatory treatment and is audited.  Cost is
+    returned in per-unit-book return terms;
+    the audit carries exact dollars, bps, fallback usage, participation, and
+    commission decomposition.  Missing prices use strictly-trailing own prices
+    when supplied; if no price exists, the commission cap (1% of trade value)
+    is charged conservatively and audited rather than silently treating the
+    trade as free.
+    """
+    r = retail_settings(overrides=retail_cfg or {})
+    if book_size_dollars is not None:
+        r["book_size_dollars"] = float(book_size_dollars)
+    book = float(r["book_size_dollars"])
+    px_s = pd.Series(price, dtype=float)
+    adv_s = pd.Series(adv_millions, dtype=float)
+    counts = {key: 0 for key in ADV_FALLBACK_COUNT_KEYS}
+    price_counts = {"current": 0, "last_known_own_price": 0,
+                    "unavailable_price_conservative_cap": 0}
+    commission_by_type: dict[str, float] = {}
+    detail_rows = []
+    totals = {"commission_usd": 0.0, "sec_fee_usd": 0.0, "taf_usd": 0.0,
+              "cat_fee_usd": 0.0, "spread_usd": 0.0, "total_usd": 0.0, "total_2x_usd": 0.0}
+    n_missing_adv = 0
+    n_ambiguous_sign = 0
+    max_participation = 0.0
+    max_participation_ticker = None
+    for t, traded in (traded_notional or {}).items():
+        det = (traded_detail or {}).get(t, {}) if isinstance(traded_detail, dict) else {}
+        sign_source = "signed_trade_detail"
+        if "signed_change" in det and np.isfinite(float(det.get("signed_change", np.nan))):
+            signed = float(det["signed_change"])
+        else:
+            # Legacy traded_notional is absolute.  Rather than silently treating
+            # an unknown side as a buy (which would omit SEC/TAF), fail closed
+            # to the conservative sell-side regulatory treatment and audit it.
+            signed = -abs(float(traded))
+            sign_source = "ambiguous_absolute_weight_conservative_sell"
+            n_ambiguous_sign += 1
+        adv, adv_source = _resolve_adv_millions(t, adv_s, fallback_adv, last_known_adv, counts)
+        if adv_source != "current":
+            n_missing_adv += 1
+        px = _positive_float(px_s.get(t, np.nan))
+        price_source = "current"
+        if not np.isfinite(px):
+            lp = (last_known_price or {})
+            px = _positive_float(lp.get(t, np.nan) if hasattr(lp, "get") else np.nan)
+            price_source = "last_known_own_price" if np.isfinite(px) else "unavailable_price_conservative_cap"
+        price_counts[price_source] = price_counts.get(price_source, 0) + 1
+        notional = abs(signed) * book
+        if np.isfinite(px):
+            ev = retail_event_cost_details(signed, px, adv, r, book)
+        else:
+            # Conservative fail-closed price fallback: charge the IBKR 1%-of-
+            # value commission cap.  For sell-side TAF, estimate shares at the
+            # universe minimum price ($5) rather than understating share count.
+            shares = notional / 5.0
+            commission = 0.01 * notional
+            is_sell = signed < 0
+            sec = float(r["sec_fee_rate"]) * notional if is_sell else 0.0
+            taf = float(r["taf_per_share"]) * shares if is_sell else 0.0
+            cat = float(r["cat_per_share"]) * shares
+            sp_bps = half_spread_bps(adv, r)
+            spread = notional * sp_bps / 1e4
+            total = commission + sec + taf + cat + spread
+            total2 = 2.0 * (commission + spread) + sec + taf + cat
+            ev = {"signed_weight": signed, "weight_abs": abs(signed),
+                  "notional_usd": notional, "shares": shares,
+                  "commission_usd": commission, "sec_fee_usd": sec,
+                  "taf_usd": taf, "cat_fee_usd": cat,
+                  "spread_usd": spread, "total_usd": total,
+                  "total_2x_usd": total2,
+                  "commission_bps": commission / notional * 1e4 if notional else 0.0,
+                  "regulatory_bps": (sec + taf + cat) / notional * 1e4 if notional else 0.0,
+                  "spread_bps": sp_bps,
+                  "total_bps": total / notional * 1e4 if notional else 0.0,
+                  "total_2x_bps": total2 / notional * 1e4 if notional else 0.0,
+                  "cost_return": total / book, "cost_2x_return": total2 / book,
+                  "is_sell": bool(is_sell)}
+        trade_type = det.get("trade_type")
+        if not trade_type:
+            prev = float(det.get("previous_weight", 0.0) or 0.0)
+            target = float(det.get("target_weight", det.get("new_weight", signed)) or 0.0)
+            if abs(prev) < 1e-14:
+                trade_type = "entry"
+            elif abs(target) < 1e-14:
+                trade_type = "exit"
+            elif np.sign(prev) != np.sign(target):
+                trade_type = "reversal"
+            else:
+                trade_type = "partial_adjustment"
+        ev["ticker"] = t
+        ev["trade_type"] = trade_type
+        ev["sign_source"] = sign_source
+        ev["adv_millions"] = adv
+        ev["adv_source"] = adv_source
+        ev["price"] = px if np.isfinite(px) else np.nan
+        ev["price_source"] = price_source
+        detail_rows.append(ev)
+        commission_by_type[trade_type] = commission_by_type.get(trade_type, 0.0) + ev["commission_usd"]
+        for key in totals:
+            totals[key] += float(ev.get(key, 0.0))
+        # AM21(c): participation is position dollars / daily dollar-volume
+        # dollars.  Use the larger of pre/post position when available; absent
+        # position state, the traded weight itself is the conservative proxy.
+        pos_weight = np.nan
+        if positions is not None and hasattr(positions, "get"):
+            try:
+                pos_val = abs(float(positions.get(t, np.nan)))
+                pos_weight = pos_val if np.isfinite(pos_val) and pos_val > 0 else np.nan
+            except Exception:
+                pos_weight = np.nan
+        prev_abs = abs(float(det.get("previous_weight", np.nan)))
+        new_abs = abs(float(det.get("new_weight", np.nan)))
+        candidates = [x for x in [pos_weight, prev_abs, new_abs, abs(signed)] if np.isfinite(x)]
+        pw = max(candidates) if candidates else abs(signed)
+        if adv > 0:
+            part = (pw * book) / (adv * 1e6)
+            if np.isfinite(part) and part > max_participation:
+                max_participation = float(part)
+                max_participation_ticker = t
+    commission_total = totals["commission_usd"]
+    partial_comm = commission_by_type.get("partial_adjustment", 0.0)
+    entry_exit_comm = sum(v for k, v in commission_by_type.items() if k != "partial_adjustment")
+    audit = {
+        "n_traded_names": len(traded_notional or {}),
+        "book_size_dollars": book,
+        **totals,
+        "total_cost_return": totals["total_usd"] / book if book else np.nan,
+        "total_cost_2x_return": totals["total_2x_usd"] / book if book else np.nan,
+        "n_missing_adv": int(n_missing_adv),
+        "n_ambiguous_sign_conservative_sell": int(n_ambiguous_sign),
+        "fallback_counts": counts,
+        "fallback_uses": int(sum(counts.values())),
+        "price_fallback_counts": price_counts,
+        "max_participation": float(max_participation),
+        "max_participation_ticker": max_participation_ticker,
+        "participation_pass": bool(len(traded_notional or {}) > 0 and max_participation < 0.01),
+        "commission_by_type_usd": commission_by_type,
+        "commission_share_partial_adjustment": (partial_comm / commission_total if commission_total else np.nan),
+        "commission_share_full_rebalance": (entry_exit_comm / commission_total if commission_total else np.nan),
+        "commission_decomposition_definition": (
+            "partial_adjustment = nonzero existing position adjusted toward a same-sign nonzero target; "
+            "full_rebalance = entries/exits/sign reversals/lifecycle trades in this operational decomposition"),
+        "trades": detail_rows,
+    }
+    return float(totals["total_usd"] / book if book else 0.0), audit
+
+
+def summarize_retail_cost_audits(audits: list[dict]) -> dict:
+    """Aggregate per-week retail-cost audits without retaining every trade row."""
+    audits = [a for a in (audits or []) if isinstance(a, dict)]
+    out = {
+        "n_costed_weeks": len(audits),
+        "n_traded_names": int(sum(a.get("n_traded_names", 0) for a in audits)),
+        "commission_usd": float(sum(a.get("commission_usd", 0.0) for a in audits)),
+        "sec_fee_usd": float(sum(a.get("sec_fee_usd", 0.0) for a in audits)),
+        "taf_usd": float(sum(a.get("taf_usd", 0.0) for a in audits)),
+        "cat_fee_usd": float(sum(a.get("cat_fee_usd", 0.0) for a in audits)),
+        "spread_usd": float(sum(a.get("spread_usd", 0.0) for a in audits)),
+        "total_usd": float(sum(a.get("total_usd", 0.0) for a in audits)),
+        "fallback_uses": int(sum(a.get("fallback_uses", 0) for a in audits)),
+        "n_ambiguous_sign_conservative_sell": int(sum(a.get("n_ambiguous_sign_conservative_sell", 0) for a in audits)),
+        "fallback_counts": {key: int(sum((a.get("fallback_counts") or {}).get(key, 0) for a in audits))
+                            for key in ADV_FALLBACK_COUNT_KEYS},
+        "price_fallback_counts": {},
+        "commission_by_type_usd": {},
+    }
+    for a in audits:
+        for k, v in (a.get("price_fallback_counts") or {}).items():
+            out["price_fallback_counts"][k] = int(out["price_fallback_counts"].get(k, 0)) + int(v)
+        for k, v in (a.get("commission_by_type_usd") or {}).items():
+            out["commission_by_type_usd"][k] = float(out["commission_by_type_usd"].get(k, 0.0)) + float(v)
+    maxa = max(audits, key=lambda x: x.get("max_participation", 0.0), default={})
+    out["max_participation"] = float(maxa.get("max_participation", 0.0))
+    out["max_participation_ticker"] = maxa.get("max_participation_ticker")
+    out["participation_pass"] = bool(out["n_traded_names"] > 0 and out["max_participation"] < 0.01)
+    comm = out["commission_usd"]
+    part = out["commission_by_type_usd"].get("partial_adjustment", 0.0)
+    out["commission_share_partial_adjustment"] = part / comm if comm else np.nan
+    out["commission_share_full_rebalance"] = (comm - part) / comm if comm else np.nan
+    out["commission_decomposition_definition"] = (
+        "partial_adjustment = nonzero existing position adjusted toward a same-sign nonzero target; "
+        "full_rebalance = entries/exits/sign reversals/lifecycle trades in this operational decomposition")
+    return out
+
+
+def apply_book_cost_model(weekly: pd.DataFrame, prices: pd.DataFrame,
+                          dollar_volume: pd.DataFrame, cfg: dict,
+                          model: str | None = None) -> tuple[pd.DataFrame, dict]:
+    """Apply either the legacy flat institutional book cost or AM21 retail cost.
+
+    Positions/trades are cost-independent, so the same ``simulate_sw_with_trades``
+    output can be repriced under either model.  Retail uses actual dollar
+    notionals (weight x configured book size), raw executable prices, exact
+    share counts, sell-side SEC/TAF, both-side CAT, and the ADV half-spread proxy.
+    Returns a weekly frame with ``cost``, ``cost_2x`` and updated net ``ret`` plus an
+    aggregate audit.
+    """
+    model = (model or selected_cost_model(cfg)).lower()
+    out = weekly.copy()
+    if model == "institutional":
+        rate = float(cfg.get("portfolio", {}).get("cost_bps_per_side", 0.0)) / 1e4
+        out["cost"] = out["turnover"].astype(float) * rate
+        out["cost_2x"] = out["cost"] * 2.0
+        out["ret"] = out["ret_gross"].astype(float) - out["cost"]
+        return out, {"cost_model": "institutional_flat",
+                     "cost_bps_per_side": float(cfg.get("portfolio", {}).get("cost_bps_per_side", 0.0))}
+    if model != "retail":
+        raise ValueError(f"unsupported book cost model {model!r}")
+    r = retail_settings(cfg)
+    adv_m = dollar_volume / 1e6
+    adv_prior = adv_m.ffill().shift(1)
+    px_prior = prices.ffill().shift(1)
+    audits = []
+    costs = []
+    costs2 = []
+    for _, row in out.iterrows():
+        d = pd.Timestamp(row["date"])
+        traded = row.get("traded_notional", {})
+        if not isinstance(traded, dict):
+            traded = {}
+        detail = row.get("traded_detail", {})
+        if not isinstance(detail, dict):
+            detail = {}
+        positions = row.get("positions", {})
+        if not isinstance(positions, dict):
+            positions = {}
+        try:
+            px_row = prices.loc[d]
+            adv_row = adv_m.loc[d]
+        except Exception:
+            px_row = pd.Series(dtype=float)
+            adv_row = pd.Series(dtype=float)
+        try:
+            lp = px_prior.loc[d].to_dict()
+        except Exception:
+            lp = {}
+        try:
+            la = adv_prior.loc[d].to_dict()
+        except Exception:
+            la = {}
+        cost, audit = retail_cost_for_trades_detailed(
+            traded, px_row, adv_row, r, last_known_adv=la, last_known_price=lp,
+            positions=positions, traded_detail=detail)
+        audits.append(audit)
+        costs.append(cost)
+        costs2.append(audit["total_cost_2x_return"])
+    out["cost"] = costs
+    out["cost_2x"] = costs2
+    out["ret"] = out["ret_gross"].astype(float) - out["cost"]
+    audit = summarize_retail_cost_audits(audits)
+    audit["cost_model"] = "retail_ibkr_fixed_plus_half_spread"
+    audit["book_size_dollars"] = r["book_size_dollars"]
+    return out, audit
+
+
+def reprice_ou_trades_retail(trades: pd.DataFrame, weekly: pd.DataFrame,
+                             retail_cfg: dict | None = None,
+                             position_weight: float = 0.01,
+                             book_size_dollars: float | None = None) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+    """Reprice Experiment B's cost-independent OU trades under AM21 retail costs.
+
+    The OU simulator is an equal-notional research approximation and has no
+    certified portfolio weights.  AM21 therefore uses an explicit per-name
+    ``position_weight`` (production: ``portfolio.name_cap``) times the
+    configured book size as each trade's dollar notional.  Round-trip expectancy
+    uses exact per-side bps; the weekly Sharpe approximation retains the legacy
+    average-cost-rate-per-open-position normalization while replacing the rate
+    with exact retail per-trade rates.
+    """
+    r = retail_settings(overrides=retail_cfg or {})
+    if book_size_dollars is not None:
+        r["book_size_dollars"] = float(book_size_dollars)
+    book = r["book_size_dollars"]
+    tr = trades.copy()
+    audits = []
+    if len(tr):
+        for idx, row in tr.iterrows():
+            side_details = []
+            for prefix in ["entry", "exit"]:
+                signed = row.get(f"{prefix}_signed_weight", np.nan)
+                px = row.get(f"{prefix}_price", np.nan)
+                adv = row.get(f"{prefix}_adv_millions", np.nan)
+                if not np.isfinite(float(signed if signed is not None else np.nan)):
+                    signed = (position_weight if prefix == "entry" else -position_weight)
+                if not np.isfinite(float(px if px is not None else np.nan)) or float(px) <= 0:
+                    # Conservative cap fallback mirrors the portfolio-cost path;
+                    # exact production prices should make this vanishingly rare.
+                    notional = abs(float(signed)) * book
+                    commission = 0.01 * notional
+                    shares = notional / 5.0
+                    is_sell = float(signed) < 0
+                    sec = r["sec_fee_rate"] * notional if is_sell else 0.0
+                    taf = r["taf_per_share"] * shares if is_sell else 0.0
+                    cat = r["cat_per_share"] * shares
+                    adv_pos = _positive_float(adv)
+                    sp = half_spread_bps(adv_pos if np.isfinite(adv_pos) else 0.1, r)
+                    spread = notional * sp / 1e4
+                    total = commission + sec + taf + cat + spread
+                    total2 = 2.0 * (commission + spread) + sec + taf + cat
+                    det = {"commission_usd": commission, "sec_fee_usd": sec, "taf_usd": taf,
+                           "cat_fee_usd": cat,
+                           "spread_usd": spread, "total_usd": total, "total_2x_usd": total2,
+                           "total_bps": total / notional * 1e4 if notional else 0.0,
+                           "total_2x_bps": total2 / notional * 1e4 if notional else 0.0,
+                           "cost_return": total / book, "cost_2x_return": total2 / book,
+                           "notional_usd": notional, "shares": shares, "is_sell": is_sell,
+                           "signed_weight": float(signed), "weight_abs": abs(float(signed))}
+                else:
+                    adv_pos = _positive_float(adv)
+                    det = retail_event_cost_details(float(signed), float(px),
+                                                    adv_pos if np.isfinite(adv_pos) else 0.1,
+                                                    r, book)
+                det["side"] = prefix
+                det["adv_source"] = row.get(f"{prefix}_adv_source")
+                det["price_source"] = row.get(f"{prefix}_price_source")
+                side_details.append(det)
+            cost_bps = float(sum(x["total_bps"] for x in side_details))
+            gross_bps = float(row.get("gross_bps", row.get("net_bps", 0.0) + row.get("cost_bps", 0.0)))
+            tr.loc[idx, "cost_bps"] = cost_bps
+            tr.loc[idx, "net_bps"] = gross_bps - cost_bps
+            tr.loc[idx, "entry_cost_bps"] = side_details[0]["total_bps"]
+            tr.loc[idx, "exit_cost_bps"] = side_details[1]["total_bps"]
+            tr.loc[idx, "entry_commission_usd"] = side_details[0]["commission_usd"]
+            tr.loc[idx, "exit_commission_usd"] = side_details[1]["commission_usd"]
+            tr.loc[idx, "entry_spread_bps"] = side_details[0]["spread_bps"]
+            tr.loc[idx, "exit_spread_bps"] = side_details[1]["spread_bps"]
+            price_keys = ["current", "last_known_own_price", "unavailable_price_conservative_cap"]
+            part_vals = []
+            for x in side_details:
+                av = _positive_float(row.get(f"{x['side']}_adv_millions", np.nan))
+                # The event resolver normally guarantees positive ADV; if a
+                # malformed legacy tape does not, use the conservative floor
+                # rather than silently dropping the participation audit.
+                if not np.isfinite(av):
+                    av = 0.1
+                part_vals.append((abs(x["signed_weight"]) * book) / (av * 1e6))
+            audits.append({"n_traded_names": 2,
+                           "commission_usd": sum(x["commission_usd"] for x in side_details),
+                           "sec_fee_usd": sum(x["sec_fee_usd"] for x in side_details),
+                           "taf_usd": sum(x["taf_usd"] for x in side_details),
+                           "cat_fee_usd": sum(x.get("cat_fee_usd", 0.0) for x in side_details),
+                           "spread_usd": sum(x["spread_usd"] for x in side_details),
+                           "total_usd": sum(x["total_usd"] for x in side_details),
+                           "fallback_counts": {key: int(sum(x.get("adv_source") == key for x in side_details))
+                                                for key in ADV_FALLBACK_COUNT_KEYS},
+                           "fallback_uses": int(sum(x.get("adv_source") in ADV_FALLBACK_COUNT_KEYS for x in side_details)),
+                           "price_fallback_counts": {key: int(sum(x.get("price_source") == key for x in side_details))
+                                                      for key in price_keys},
+                           "commission_by_type_usd": {"full_rebalance": sum(x["commission_usd"] for x in side_details)},
+                           "max_participation": max(part_vals) if part_vals else 0.0,
+                           "max_participation_ticker": row.get("ticker")})
+    wk = weekly.copy()
+    if len(wk):
+        costs = []
+        costs2 = []
+        for _, row in wk.iterrows():
+            n_open = max(int(row.get("n_open", 1) or 1), 1)
+            rates = []
+            rates2 = []
+            for ev in (row.get("cost_events", []) or []):
+                px = ev.get("price", np.nan)
+                adv = ev.get("adv_millions", 0.1)
+                signed = ev.get("signed_weight", 0.0)
+                if np.isfinite(float(px if px is not None else np.nan)) and float(px) > 0:
+                    det = retail_event_cost_details(float(signed), float(px), float(adv), r, book)
+                else:
+                    notional = abs(float(signed)) * book
+                    commission = 0.01 * notional
+                    adv_pos = _positive_float(adv)
+                    sp = half_spread_bps(adv_pos if np.isfinite(adv_pos) else 0.1, r)
+                    is_sell = float(signed) < 0
+                    shares = notional / 5.0
+                    sec = r["sec_fee_rate"] * notional if is_sell else 0.0
+                    taf = r["taf_per_share"] * shares if is_sell else 0.0
+                    cat = r["cat_per_share"] * shares
+                    spread = notional * sp / 1e4
+                    det = {"total_bps": (commission + sec + taf + cat + spread) / notional * 1e4 if notional else 0.0,
+                           "total_2x_bps": (2.0 * (commission + spread) + sec + taf + cat) / notional * 1e4 if notional else 0.0}
+                rates.append(float(det["total_bps"]) / 1e4)
+                rates2.append(float(det["total_2x_bps"]) / 1e4)
+            costs.append(float(sum(rates) / n_open))
+            costs2.append(float(sum(rates2) / n_open))
+        wk["cost"] = costs
+        wk["cost_2x"] = costs2
+    audit = summarize_retail_cost_audits(audits)
+    audit.update({"cost_model": "retail_ibkr_fixed_plus_half_spread",
+                  "book_size_dollars": book,
+                  "position_weight_assumption": float(position_weight),
+                  "position_sizing_disclosure": (
+                      "OU experiment B has no certified portfolio weights; each trade is priced "
+                      "at position_weight x book_size_dollars (production uses portfolio.name_cap), "
+                      "while the weekly Sharpe remains the pre-existing equal-notional research approximation")})
+    return tr, wk, audit
 
 
 def adv_cost_for_trades_detailed(traded_notional: dict[str, float],
@@ -203,30 +874,13 @@ def adv_cost_for_trades_detailed(traded_notional: dict[str, float],
     base = cost_cfg.get("base_bps", 5.0)
     k = cost_cfg.get("k_bps_adv_millions", 50.0)
     adv = pd.Series(adv_millions, dtype=float)
-    pos = adv[np.isfinite(adv) & (adv > 0)]
-    universe_min = float(pos.min()) if len(pos) else np.nan
     counts = {key: 0 for key in ADV_FALLBACK_COUNT_KEYS}
     cost = 0.0
     n_missing = 0
-    if last_known_adv is None:
-        last_known_adv = {}
     for t, traded in (traded_notional or {}).items():
-        a = float(adv.get(t, np.nan))
-        if not np.isfinite(a) or a <= 0:
+        a, source = _resolve_adv_millions(t, adv, fallback_adv, last_known_adv, counts)
+        if source != "current":
             n_missing += 1
-            own = float(last_known_adv.get(t, np.nan))
-            if np.isfinite(own) and own > 0:
-                a = own
-                counts["last_known_own_adv"] += 1
-            elif fallback_adv is not None and np.isfinite(fallback_adv) and fallback_adv > 0:
-                a = float(fallback_adv)
-                counts["current_tercile_minimum"] += 1
-            elif np.isfinite(universe_min) and universe_min > 0:
-                a = universe_min
-                counts["universe_minimum"] += 1
-            else:
-                a = 0.1
-                counts["minimum_cost_floor"] += 1
         cost += abs(float(traded)) * (base + k / max(a, 0.1)) / 1e4
     return float(cost), {"n_traded_names": len(traded_notional or {}),
                          "n_missing_adv": int(n_missing),
@@ -296,6 +950,7 @@ def simulate_sw_with_trades(preds: pd.DataFrame, weekly_ret: pd.DataFrame,
             last_seen[t] = pd.Timestamp(d)
         do_rebalance = (i % rebalance_every == 0)
         traded: dict[str, float] = {}
+        traded_detail: dict[str, dict] = {}
         turnover = 0.0
 
         if do_rebalance:
@@ -341,14 +996,41 @@ def simulate_sw_with_trades(preds: pd.DataFrame, weekly_ret: pd.DataFrame,
                 traded = {t: abs(new_pos.get(t, 0.0) - positions.get(t, 0.0))
                           for t in allt}
                 traded = {t: v for t, v in traded.items() if v > 1e-14}
+                traded_detail = {}
+                for t in traded:
+                    cur = float(positions.get(t, 0.0))
+                    newp = float(new_pos.get(t, 0.0))
+                    tgt = float(target.get(t, 0.0))
+                    if abs(cur) < 1e-14:
+                        trade_type = "entry"
+                    elif abs(tgt) < 1e-14:
+                        # Includes lambda-partial exit legs: economically these
+                        # are lifecycle exit flows rather than EMA/size smoothing
+                        # of an ongoing target position.
+                        trade_type = "exit"
+                    elif np.sign(cur) != np.sign(tgt):
+                        # Crossing zero is economically a close-plus-reverse
+                        # lifecycle rebalance, not small smoothing of an ongoing position.
+                        trade_type = "reversal"
+                    else:
+                        trade_type = "partial_adjustment"
+                    traded_detail[t] = {
+                        "signed_change": newp - cur,
+                        "previous_weight": cur,
+                        "new_weight": newp,
+                        "target_weight": tgt,
+                        "trade_type": trade_type,
+                    }
                 turnover = float(sum(traded.values()))
                 positions = new_pos
 
         gross_ret = sum(w * lab.get((d, t), 0.0) for t, w in positions.items())
         weekly.append({"date": d, "ret": gross_ret, "ret_gross": gross_ret,
-                       "cost": 0.0, "turnover": turnover,
+                       "cost": 0.0, "cost_2x": 0.0, "turnover": turnover,
                        "n_positions": len(positions),
-                       "traded_notional": traded})
+                       "traded_notional": traded,
+                       "traded_detail": traded_detail,
+                       "positions": dict(positions)})
 
     diag = {"n_infeasible_rebalances": n_infeasible,
             "n_rebalances": n_rebalances,
@@ -356,7 +1038,7 @@ def simulate_sw_with_trades(preds: pd.DataFrame, weekly_ret: pd.DataFrame,
     return pd.DataFrame(weekly), diag
 
 
-def per_trade_expectancy(trades: pd.DataFrame) -> dict:
+def per_trade_expectancy(trades: pd.DataFrame, n_boot: int = 500) -> dict:
     """R5.2 gate statistic — ratio of aggregate means (NOT mean of ratios).
 
     trades: one row per round-trip with net_bps, cost_bps columns.
@@ -372,7 +1054,7 @@ def per_trade_expectancy(trades: pd.DataFrame) -> dict:
     weeks = trades["week"].unique()
     rng = np.random.default_rng(0)
     boot = []
-    for _ in range(500):
+    for _ in range(int(n_boot)):
         samp = rng.choice(weeks, size=len(weeks), replace=True)
         sub = pd.concat([trades[trades["week"] == w] for w in samp])
         r = sub["net_bps"].mean() / max(sub["cost_bps"].mean(), 1e-12)
@@ -454,9 +1136,18 @@ def preholdout_feat_mask(feat_dates: pd.Series, horizon: int,
 
 
 def validation_sharpe_2x(weekly: pd.DataFrame) -> float:
-    """Net Sharpe at 2x cost from a weekly book frame with ret_gross/cost."""
+    """Net Sharpe at 2x cost from a weekly book frame with ret_gross/cost.
+
+    AM21 retail rows carry ``cost_2x`` explicitly because the sensitivity
+    doubles commission+spread while fixed regulatory pass-throughs (SEC/TAF/CAT)
+    remain 1x.  Legacy rows without that column retain the prior exact 2x-cost
+    behavior.
+    """
     g = weekly["ret_gross"].astype(float)
-    net2 = g - weekly["cost"].astype(float) * 2.0
+    if "cost_2x" in weekly.columns:
+        net2 = g - weekly["cost_2x"].astype(float)
+    else:
+        net2 = g - weekly["cost"].astype(float) * 2.0
     return float(net2.mean() / net2.std() * np.sqrt(52)) if net2.std() > 0 else np.nan
 
 
