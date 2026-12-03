@@ -2010,7 +2010,7 @@
     "id": "P44-T4",
     "title": "Challenger delta review of P44-T3 fixes (F1 label description correction + A1-A5 advisories; regenerated artifacts unchanged numbers)",
     "role": "challenger",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "P44-T3"
     ],
