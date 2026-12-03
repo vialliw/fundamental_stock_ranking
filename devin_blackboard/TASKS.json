@@ -1870,7 +1870,7 @@
     "id": "P43-T5",
     "title": "P4.3 concentrated-pair grid: N in {5,10,20} pairs x rebalance {3,6,9,12} months, net investable economics incl borrow scenarios and ticket-cap compliance",
     "role": "executor",
-    "status": "todo",
+    "status": "in_progress",
     "depends_on": [
       "P43-T3"
     ],
