@@ -1811,7 +1811,7 @@
     "id": "P41-T36",
     "title": "Challenger final delta review of AM23 (T35)",
     "role": "challenger",
-    "status": "todo",
+    "status": "in_progress",
     "depends_on": [
       "P41-T35"
     ],
