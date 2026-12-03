@@ -1986,7 +1986,7 @@
     "id": "P44-T3",
     "title": "P44 fix round: F1 label_rank misdescription (industry-only, NOT industry/beta) + advisories A1-A5",
     "role": "executor",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "P44-T1",
       "P44-T2"
