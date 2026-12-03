@@ -73,22 +73,22 @@
 
 _Note: `share_dilution` is unadjusted share-count growth — FAST's ~100% reflects its 2024 2:1 split (not economic dilution); QXO's ~200% is genuine issuance._
 
-## 4. Price performance (12-month total return, through 2026-12-02)
+## 4. Price performance (12-month total return, through 2026-12-02; benchmark = equal-weight universe median, SPY not in price store)
 
-| Ticker | 1y return | vs SPY |
+| Ticker | 1y return | vs EW universe |
 |---|---:|---:|
-| XMTR | 110.1% | — |
-| GIC | 66.8% | — |
-| GWW | 53.8% | — |
-| MSM | 40.9% | — |
-| FAST | 35.5% | — |
-| WCC | 24.3% | — |
-| BXC | -4.8% | — |
-| WSO | -6.3% | — |
-| POOL | -8.8% | — |
-| REZI | -10.9% | — |
-| QXO | -34.4% | — |
-| **SPY** | — | — |
+| XMTR | 110.1% | +98.3pp |
+| GIC | 66.8% | +55.0pp |
+| GWW | 53.8% | +42.0pp |
+| MSM | 40.9% | +29.1pp |
+| FAST | 35.5% | +23.7pp |
+| WCC | 24.3% | +12.5pp |
+| BXC | -4.8% | -16.6pp |
+| WSO | -6.3% | -18.1pp |
+| POOL | -8.8% | -20.6pp |
+| REZI | -10.9% | -22.7pp |
+| QXO | -34.4% | -46.2pp |
+| **EW universe median** | 11.8% | — |
 
 | Ticker | Ann. vol | Corr vs group-median |
 |---|---:|---:|
@@ -125,7 +125,7 @@ _Note: `share_dilution` is unadjusted share-count growth — FAST's ~100% reflec
 - **Rank:** 656/1125 overall · 5/11 peer group · 91/152 sector · bucket MID · status WEAK
 - **Score card:** composite 48.8 | growth 39 | profitability 57 | cash-gen 42 | balance 56 | stability 47
 - **Fundamentals:** rev growth 3.5% · op margin 8.5% · ROIC 14.4% · FCF margin 5.6% · ND/EBITDA 1.3
-- **1y price:** 40.9% (— vs SPY)
+- **1y price:** 40.9% (+29.1pp vs EW universe median)
 - **Why good:** Low debt; Share buybacks
 - **Why bad:** Weak Growth (score 39.3); Moderate Profitability (score 56.7); Moderate Cash Generation (score 41.7); Moderate Balance Sheet (score 55.8); Moderate Shareholder Quality (score 56.9)
 - **Flags:** red=none · positive=LOW_DEBT; BUYBACK
