@@ -1,6 +1,17 @@
 # Project State — Canonical Source
-Last Updated: 2026-12-03 (P41-T26 Challenger C — NEEDS-WORK; T25 adversarial findings recorded)
+Last Updated: 2026-12-03 (P41-T27 Executor B — DONE; T26 blocking/fail-closed findings remediated)
 Current Branch: main
+
+
+## P41-T27 — Executor B remediation of T26 findings — DONE (2026-12-03)
+
+**Implementation summary.** Scope stayed within the registered outputs (`pipeline41.py`, `experiments.py`, `tests/unit/test_statarb_p41.py`) plus blackboard bookkeeping. No pipeline run, no parquet rebuild, and no production data/output writes; probes are confined to `%TEMP%` (`p41t27_regression_probe.py/json`). `git diff --check` is clean.
+
+1. **Experiment C integration NameError — fixed and loop-tested.** The production tercile loop now passes loop variable `terc` into `experiment_c_week_costs`; the loop is factored as the production integration boundary `experiment_c_cost_study` (`pipeline41.py:468`, called at `pipeline41.py:740`). Regression `test_am19b_experiment_c_tercile_loop_integration_synthetic` (`test_statarb_p41.py:1643`) executes tercile membership -> certified-book simulation -> realized traded-notional extraction -> weekly exact-cost application end-to-end on synthetic inputs, rather than direct-calling the scalar helper.
+2. **Missing-ADV forced exits — hierarchical conservative policy implemented and audited.** `adv_cost_for_trades_detailed` (`experiments.py:190`) implements: last-known own ADV when available, else current-tercile minimum, else observable-universe minimum, else the 0.1MM floor. `experiment_c_cost_study` constructs last-known ADV causally with strictly prior rows (`ffill().shift(1)`, no lookahead), aggregates fallback counts per tercile and overall, and writes the documented policy into the report payload at `C.missing_adv_audit` (`pipeline41.py:747`). Regressions: direct probe case charges **25.5bp** for a 0.1-weight exit with last-known own ADV $0.2MM (`test_statarb_p41.py:1569`); production-loop trailing/no-lookahead regression proves a future $1BN print does not alter that charge (`test_statarb_p41.py:1605`). `%TEMP%` probe: cost `[25.5,25.5,25.5]` bp across terciles, `future_mutation_no_effect=true`, fallback counts `last_known_own_adv=3` (one per tercile), tercile/universe/floor counts zero.
+3. **NaN central gate measurements — fail closed.** `compute_verdict` now rejects non-finite `B.gate.ratio`, `A.gate.ic_mean`, and `A.gate.net_sharpe_2x` as INCOMPLETE before any CONTINUE-PATH rendering (`experiments.py:689`). Parametrized regressions cover all three NaN positions (`test_statarb_p41.py:1296`); probe verdicts are `INCOMPLETE` for all three.
+
+**Verification.** Mandated gate: `C:\Users\user\.devin\venvs\fundamental_stock_ranking\Scripts\python.exe -m pytest tests/unit/test_statarb_p41.py tests/unit/test_statarb_oracle.py tests/unit/test_statarb_pit.py -x -q` = **96 passed, 32 warnings in 30.59s** (warnings are pre-existing numpy/divide warnings; no failures). `python scripts/poll_tasks.py --verify P41-T27` reports prose acceptance criteria requiring manual review; the evidence above maps each criterion.
 
 
 ## P41-T26 — Challenger C adversarial delta review of T25 (commit 3d1d3ea) — NEEDS-WORK (2026-12-03)

@@ -1288,6 +1288,31 @@ def test_am19c_verdict_ratio_and_both_pass_sharpe_edges_fail_closed():
     assert any("ratio" in r for r in v["incomplete_reasons"])
 
 
+@pytest.mark.parametrize("experiment,field", [
+    ("B", "ratio"),
+    ("A", "ic_mean"),
+    ("A", "net_sharpe_2x"),
+])
+def test_am19c_nan_central_gate_measurements_fail_closed(experiment, field):
+    """T27 — NaN in any central validation-gate measurement is not a genuine
+    measured outcome and must fail closed as INCOMPLETE, never CONTINUE-PATH."""
+    from stock_fundamental.statarb.experiments import compute_verdict
+
+    payload = {
+        "A": {"gate": {"gate_pass": True, "ic_mean": 0.03,
+                       "net_sharpe_2x": 0.5, "n_weeks": 150}},
+        "B": {"gate": {"gate_pass": True, "ratio": 3.5, "n_trades": 500}},
+        "C": {"gate": {"gate_pass": False, "passing_terciles": []}},
+        "selection": {"selected": "B", "touch_holdout": True,
+                      "sharpe_a_2x": 0.1, "sharpe_b_2x": 2.0},
+        "holdout": {"n_trades": 25, "summary": "B holdout complete"},
+    }
+    payload[experiment]["gate"][field] = np.nan
+    v = compute_verdict(payload)
+    assert v["verdict"] == "INCOMPLETE"
+    assert any(field in r and "non-finite" in r for r in v["incomplete_reasons"])
+
+
 def test_validation_sharpe_2x():
     """R5.5(d) — net Sharpe at 2x cost = gross - 2x cost, annualized weekly."""
     from stock_fundamental.statarb.experiments import validation_sharpe_2x
@@ -1539,6 +1564,116 @@ def test_am19b_experiment_c_migrated_holdover_own_adv_inversion_probe():
     gross = (exact + legacy) / 2
     assert gross - legacy == pytest.approx(+0.00049, rel=1e-12)   # +4.9bp
     assert gross - exact == pytest.approx(-0.00049, rel=1e-12)    # -4.9bp
+
+
+def test_am19b_missing_adv_last_known_own_forced_exit_probe():
+    """T27 probe regression — a 0.1-weight forced exit with current ADV absent
+    but trailing own ADV $0.2MM must charge 25.5bp, not the $5MM-universe
+    fallback cost of 1.5bp.  Fallback use is audited by source."""
+    from stock_fundamental.statarb.experiments import adv_cost_for_trades_detailed
+    from stock_fundamental.statarb.pipeline41 import experiment_c_week_costs
+
+    tickers = [f"U{i}" for i in range(90)]
+    dv_d = pd.Series(np.linspace(5e6, 95e6, 90), index=tickers)  # X absent today
+    cm = {"base_bps": 5.0, "k_bps_adv_millions": 50.0}
+    traded = {"X": 0.1}
+
+    counts = {}
+    exact, _ = experiment_c_week_costs(
+        dv_d, 1, traded, 0.1, cm,
+        last_known_adv={"X": 0.2}, fallback_counts=counts)
+    assert exact * 1e4 == pytest.approx(25.5, rel=1e-12)
+    assert counts["last_known_own_adv"] == 1
+    assert counts["current_tercile_minimum"] == 0
+    assert counts["universe_minimum"] == 0
+
+    no_memory_counts = {}
+    no_memory, _ = experiment_c_week_costs(
+        dv_d, 1, traded, 0.1, cm, fallback_counts=no_memory_counts)
+    assert no_memory * 1e4 == pytest.approx(1.5, rel=1e-8)
+    assert no_memory_counts["current_tercile_minimum"] == 1
+
+    # With neither own memory nor a tercile fallback supplied, the final
+    # positive-observable-universe minimum is used and separately audited.
+    cost, audit = adv_cost_for_trades_detailed(
+        traded, pd.Series({"U0": 5.0, "U1": 10.0}), cm, fallback_adv=None)
+    assert cost * 1e4 == pytest.approx(1.5, rel=1e-8)
+    assert audit["fallback_counts"]["universe_minimum"] == 1
+    assert audit["fallback_uses"] == 1
+
+
+def test_am19b_missing_adv_policy_trailing_no_lookahead_in_loop(monkeypatch):
+    """The production tercile loop must reconstruct last-known own ADV causally:
+    X's prior $0.2MM ADV is used on the missing date, while a post-dated very
+    liquid print cannot lookahead into that forced-exit cost."""
+    import stock_fundamental.statarb.experiments as exp_mod
+    from stock_fundamental.statarb.pipeline41 import experiment_c_cost_study
+
+    dates = pd.date_range("2024-01-05", periods=3, freq="7D")
+    tickers = ["X"] + [f"U{i}" for i in range(89)]
+    preds = pd.DataFrame([(d, t, float(i)) for d in dates for i, t in enumerate(tickers)],
+                         columns=["date", "ticker", "pred"])
+    lab = preds[["date", "ticker"]].copy()
+    lab["fwd_ret"] = 0.0
+    key = pd.MultiIndex.from_frame(preds[["date", "ticker"]])
+    groups = pd.Series("G", index=key)
+    vol = pd.Series(0.02, index=key)
+    beta = pd.Series(0.0, index=key)
+    cfg0 = {"portfolio": {"cost_bps_per_side": 0.0}}
+    vals = np.tile(np.linspace(5e6, 95e6, len(tickers)), (len(dates), 1)).astype(float)
+    dv = pd.DataFrame(vals, index=dates, columns=tickers)
+    dv.loc[dates[0], "X"] = 0.2e6       # last genuinely known own ADV
+    dv.loc[dates[1], "X"] = np.nan      # missing on forced-exit date
+    dv.loc[dates[2], "X"] = 1e9         # future print must not be used
+
+    def fake_sim(preds, weekly_ret, groups, vol, beta, cfg):
+        return pd.DataFrame([{"date": dates[1], "ret": 0.0, "ret_gross": 0.0,
+                              "cost": 0.0, "turnover": 0.1, "n_positions": 0,
+                              "traded_notional": {"X": 0.1}}]), {}
+    monkeypatch.setattr(exp_mod, "simulate_sw_with_trades", fake_sim)
+    rows, audit = experiment_c_cost_study(
+        preds, lab, groups, vol, beta, cfg0, dv,
+        {"base_bps": 5.0, "k_bps_adv_millions": 50.0})
+    assert [r["exact_cost_mean"] * 1e4 for r in rows] == pytest.approx([25.5] * 3)
+    assert all(r["missing_adv_fallbacks"]["last_known_own_adv"] == 1 for r in rows)
+    assert audit["fallback_counts"]["last_known_own_adv"] == 3
+    assert audit["fallback_uses"] == 3
+
+
+def test_am19b_experiment_c_tercile_loop_integration_synthetic():
+    """T27 — execute the production Experiment C tercile loop end-to-end on
+    synthetic inputs.  This is the path that previously referenced undefined
+    ``tercile``; direct helper tests could not catch that integration bug."""
+    from stock_fundamental.statarb.pipeline41 import experiment_c_cost_study
+
+    rng = np.random.default_rng(7)
+    dates = pd.date_range("2024-01-05", periods=3, freq="7D")
+    tickers = [f"T{i}" for i in range(90)]
+    preds = pd.DataFrame([(d, t, rng.normal()) for d in dates for t in tickers],
+                         columns=["date", "ticker", "pred"])
+    lab = preds[["date", "ticker"]].copy()
+    lab["fwd_ret"] = rng.normal(0, 0.01, len(lab))
+    key = pd.MultiIndex.from_frame(preds[["date", "ticker"]])
+    groups = pd.Series("G", index=key)
+    vol = pd.Series(0.02, index=key)
+    beta = pd.Series(0.0, index=key)
+    cfg0 = {"portfolio": {"name_cap": 0.02, "gross": 2.0, "lambda_adjust": 1.0,
+                          "ema_half_life_weeks": 0.0, "ema_reset_gap_weeks": 4,
+                          "cost_bps_per_side": 0.0, "entry_pct": 0.2,
+                          "exit_pct": 0.35, "sw_cap_iterations": 25,
+                          "sw_neutrality_tol": 1e-6, "sw_gross_tol": 1e-9}}
+    adv_row = np.linspace(1e6, 90e6, len(tickers))
+    dv = pd.DataFrame(np.tile(adv_row, (len(dates), 1)), index=dates, columns=tickers)
+    cm = {"base_bps": 5.0, "k_bps_adv_millions": 50.0}
+
+    terc_rows, audit = experiment_c_cost_study(
+        preds, lab, groups, vol, beta, cfg0, dv, cm)
+    assert len(terc_rows) == 3
+    assert [r["tercile"] for r in terc_rows] == [1, 2, 3]
+    assert all(r["n_weeks"] == len(dates) for r in terc_rows)
+    assert sum(r.get("exact_cost_mean", 0.0) for r in terc_rows) > 0.0
+    assert audit["fallback_uses"] == 0
+    assert "last-known own ADV" in audit["policy"]["order"][0]
 
 
 def test_am19b_trade_exposing_book_simulation_matches_certified_positions():

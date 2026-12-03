@@ -179,6 +179,61 @@ def simulate_ou_trades(fridays: pd.DatetimeIndex, ss_fri: pd.DataFrame,
     return pd.DataFrame(trades), pd.DataFrame(weekly_rows)
 
 
+ADV_FALLBACK_COUNT_KEYS = (
+    "last_known_own_adv",
+    "current_tercile_minimum",
+    "universe_minimum",
+    "minimum_cost_floor",
+)
+
+
+def adv_cost_for_trades_detailed(traded_notional: dict[str, float],
+                                 adv_millions: pd.Series, cost_cfg: dict,
+                                 fallback_adv: float | None = None,
+                                 last_known_adv: dict[str, float] | pd.Series | None = None
+                                 ) -> tuple[float, dict]:
+    """AM19(b) exact ADV cost plus missing-ADV fallback audit.
+
+    The missing-current-ADV policy is hierarchical and conservative:
+    (1) the traded name's last-known own ADV (supplied by the caller and
+    therefore trailing/no-lookahead), (2) the current-tercile minimum passed as
+    ``fallback_adv``, (3) the contemporaneous universe minimum, and finally
+    (4) the model's 0.1MM minimum-ADV floor.  Every use is counted by source.
+    """
+    base = cost_cfg.get("base_bps", 5.0)
+    k = cost_cfg.get("k_bps_adv_millions", 50.0)
+    adv = pd.Series(adv_millions, dtype=float)
+    pos = adv[np.isfinite(adv) & (adv > 0)]
+    universe_min = float(pos.min()) if len(pos) else np.nan
+    counts = {key: 0 for key in ADV_FALLBACK_COUNT_KEYS}
+    cost = 0.0
+    n_missing = 0
+    if last_known_adv is None:
+        last_known_adv = {}
+    for t, traded in (traded_notional or {}).items():
+        a = float(adv.get(t, np.nan))
+        if not np.isfinite(a) or a <= 0:
+            n_missing += 1
+            own = float(last_known_adv.get(t, np.nan))
+            if np.isfinite(own) and own > 0:
+                a = own
+                counts["last_known_own_adv"] += 1
+            elif fallback_adv is not None and np.isfinite(fallback_adv) and fallback_adv > 0:
+                a = float(fallback_adv)
+                counts["current_tercile_minimum"] += 1
+            elif np.isfinite(universe_min) and universe_min > 0:
+                a = universe_min
+                counts["universe_minimum"] += 1
+            else:
+                a = 0.1
+                counts["minimum_cost_floor"] += 1
+        cost += abs(float(traded)) * (base + k / max(a, 0.1)) / 1e4
+    return float(cost), {"n_traded_names": len(traded_notional or {}),
+                         "n_missing_adv": int(n_missing),
+                         "fallback_counts": counts,
+                         "fallback_uses": int(sum(counts.values()))}
+
+
 def adv_cost_for_trades(traded_notional: dict[str, float],
                         adv_millions: pd.Series, cost_cfg: dict,
                         fallback_adv: float | None = None) -> float:
@@ -187,23 +242,12 @@ def adv_cost_for_trades(traded_notional: dict[str, float],
     ``traded_notional`` is {ticker: absolute signed-weight change per unit
     book}; ``adv_millions`` is each ticker ADV in millions of dollars.  Cost is
     sum_i traded_i x (base + k / ADV_i), never turnover x a mean-ADV rate.
-    Missing ADV uses the smallest positive ADV in the contemporaneous bucket by
-    default — a conservative high-cost fallback that cannot understate cost by
-    treating an untracked/low-liquidity name as average liquidity.
+    This scalar compatibility wrapper uses the same missing-ADV hierarchy as
+    the detailed implementation, without a last-known-own-ADV memory.
     """
-    base = cost_cfg.get("base_bps", 5.0)
-    k = cost_cfg.get("k_bps_adv_millions", 50.0)
-    adv = pd.Series(adv_millions, dtype=float)
-    pos = adv[np.isfinite(adv) & (adv > 0)]
-    if fallback_adv is None:
-        fallback_adv = float(pos.min()) if len(pos) else 0.1
-    cost = 0.0
-    for t, traded in (traded_notional or {}).items():
-        a = float(adv.get(t, np.nan))
-        if not np.isfinite(a) or a <= 0:
-            a = fallback_adv
-        cost += abs(float(traded)) * (base + k / max(a, 0.1)) / 1e4
-    return float(cost)
+    cost, _audit = adv_cost_for_trades_detailed(
+        traded_notional, adv_millions, cost_cfg, fallback_adv=fallback_adv)
+    return cost
 
 
 def simulate_sw_with_trades(preds: pd.DataFrame, weekly_ret: pd.DataFrame,
@@ -634,6 +678,15 @@ def compute_verdict(exp: dict) -> dict:
             for k in sorted(numeric_req):
                 if k in gate and not isinstance(gate.get(k), (int, float, np.number)):
                     reasons.append(f"experiment {name} gate field {k} non-numeric")
+            central_measurements = {
+                "A": {"ic_mean", "net_sharpe_2x"},
+                "B": {"ratio"},
+                "C": set(),
+            }[name]
+            for k in sorted(central_measurements):
+                if (k in gate and isinstance(gate.get(k), (int, float, np.number))
+                        and not np.isfinite(float(gate.get(k)))):
+                    reasons.append(f"experiment {name} central gate measurement {k} non-finite")
             if name == "C" and "passing_terciles" in gate and not isinstance(gate.get("passing_terciles"), list):
                 reasons.append("experiment C passing_terciles missing/non-list")
         gates[name] = gate

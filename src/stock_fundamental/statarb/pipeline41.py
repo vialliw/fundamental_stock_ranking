@@ -428,31 +428,149 @@ def _holdout_eval_b(cfg: dict, panel: pd.DataFrame, holdout_start: pd.Timestamp,
 
 def experiment_c_week_costs(dv_d: pd.Series, tercile: int,
                             traded_notional: dict[str, float], turnover: float,
-                            cost_cfg: dict) -> tuple[float, float]:
+                            cost_cfg: dict,
+                            last_known_adv: dict[str, float] | pd.Series | None = None,
+                            fallback_counts: dict[str, int] | None = None) -> tuple[float, float]:
     """Experiment C exact/audit cost for one week.
 
-    Exact cost must use the traded name's own contemporaneous ADV for every
+    Exact cost uses the traded name's own contemporaneous ADV for every
     position change, including holdover names that migrated out of this week's
-    tercile.  The tercile membership is therefore used only for the retained
-    mean-ADV audit comparison; the exact ADV map is the full contemporaneous
-    universe, not the current tercile members.  Returns ``(exact_cost,
-    mean_adv_cost_audit)`` in return units.
+    tercile.  If current ADV is absent, the conservative hierarchy is
+    last-known own ADV (trailing only), then current-tercile minimum, then
+    universe minimum.  ``fallback_counts`` is mutated with source counts when
+    supplied.  Returns ``(exact_cost, mean_adv_cost_audit)`` in return units.
     """
-    from .experiments import adv_cost_for_trades
+    from .experiments import adv_cost_for_trades_detailed
 
     dv_d = pd.Series(dv_d).dropna()
     q = pd.qcut(dv_d.rank(method="first"), 3, labels=[1, 2, 3])
     mem = q[q == tercile].index
     bucket_adv_millions = dv_d.reindex(mem) / 1e6
     universe_adv_millions = dv_d / 1e6
+    bucket_pos = bucket_adv_millions[np.isfinite(bucket_adv_millions) &
+                                     (bucket_adv_millions > 0)]
+    bucket_min = float(bucket_pos.min()) if len(bucket_pos) else None
 
-    exact_cost = adv_cost_for_trades(traded_notional or {}, universe_adv_millions, cost_cfg)
+    exact_cost, adv_audit = adv_cost_for_trades_detailed(
+        traded_notional or {}, universe_adv_millions, cost_cfg,
+        fallback_adv=bucket_min, last_known_adv=last_known_adv)
+    if fallback_counts is not None:
+        for key, val in adv_audit["fallback_counts"].items():
+            fallback_counts[key] = int(fallback_counts.get(key, 0)) + int(val)
     adv_mean = bucket_adv_millions.mean()
     adv_mean = adv_mean if np.isfinite(adv_mean) and adv_mean > 0 else 0.1
     mean_rate = (cost_cfg.get("base_bps", 5.0) +
                  cost_cfg.get("k_bps_adv_millions", 50.0) / max(adv_mean, 0.1)) / 1e4
     mean_cost_audit = float(turnover) * mean_rate
     return float(exact_cost), float(mean_cost_audit)
+
+
+def experiment_c_cost_study(preds5: pd.DataFrame, lab5: pd.DataFrame,
+                            groups: pd.Series, vol20: pd.Series, beta: pd.Series,
+                            cfg0: dict, dv: pd.DataFrame, cm: dict) -> tuple[list[dict], dict]:
+    """Run the production Experiment C tercile loop with exact ADV costs.
+
+    This is deliberately a separately testable integration boundary: synthetic
+    regression tests execute the same tercile membership, book-simulation,
+    per-week traded-notional, and cost-application loop used by
+    ``run_experiments`` rather than calling the scalar cost helper directly.
+    """
+    from .experiments import ADV_FALLBACK_COUNT_KEYS, simulate_sw_with_trades
+    from .verify import nw_tstat
+
+    dv_stack = dv.stack()
+    dv_stack.index.names = ["date", "ticker"]
+    # Last-known means strictly prior to the trade date.  ffill carries each
+    # name's most recent observed trailing ADV forward; shift(1) excludes the
+    # current row, so a suspended/missing current observation can never use
+    # future information.
+    dv_prior_known = dv.ffill().shift(1) / 1e6
+    zero_counts = lambda: {key: 0 for key in ADV_FALLBACK_COUNT_KEYS}
+    total_counts = zero_counts()
+    terc_rows = []
+    for terc in [1, 2, 3]:
+        tparts = []
+        fallback_counts = zero_counts()
+        for d, g in preds5.groupby("date"):
+            if d not in dv_stack.index.get_level_values(0):
+                continue
+            dv_d = dv_stack.loc[d].dropna()
+            if len(dv_d) < 30:
+                continue
+            q = pd.qcut(dv_d.rank(method="first"), 3, labels=[1, 2, 3])
+            sel = set(q[q == terc].index)
+            gg = g[g["ticker"].isin(sel)]
+            if len(gg) >= 20:
+                tparts.append(gg)
+        if not tparts:
+            terc_rows.append({"tercile": terc, "net_mean": np.nan, "nw_t": np.nan,
+                              "n_weeks": 0,
+                              "missing_adv_fallbacks": dict(fallback_counts),
+                              "missing_adv_fallback_uses": 0})
+            continue
+        pt = pd.concat(tparts)
+        wt, _diagt = simulate_sw_with_trades(pt, lab5, groups, vol20, beta, cfg0)
+        rows = []
+        for _, wrow in wt.iterrows():
+            d = pd.Timestamp(wrow["date"])
+            if d not in dv_stack.index.get_level_values(0):
+                continue
+            dv_d = dv_stack.loc[d].dropna()
+            if len(dv_d) < 30:
+                continue
+            traded = wrow.get("traded_notional", {})
+            if not isinstance(traded, dict):
+                traded = {}
+            try:
+                prior_row = dv_prior_known.loc[d]
+            except KeyError:
+                prior_row = pd.Series(dtype=float)
+            last_known = prior_row[np.isfinite(prior_row) & (prior_row > 0)].to_dict()
+            # Exact cost uses the full contemporaneous universe ADV map, so a
+            # holdover that migrated out of this tercile is still charged its
+            # own ADV.  The mean-rate number is audit-only and never gated.
+            exact_cost, mean_cost_audit = experiment_c_week_costs(
+                dv_d, terc, traded, wrow["turnover"], cm,
+                last_known_adv=last_known, fallback_counts=fallback_counts)
+            net = wrow["ret_gross"] - exact_cost
+            if np.isfinite(net):
+                rows.append({"date": d, "net": float(net), "cost": float(exact_cost),
+                             "mean_adv_cost_audit": float(mean_cost_audit),
+                             "turnover": float(wrow["turnover"])})
+        for key, val in fallback_counts.items():
+            total_counts[key] += int(val)
+        fallback_uses = int(sum(fallback_counts.values()))
+        if rows:
+            r = pd.Series([x["net"] for x in rows],
+                          index=pd.DatetimeIndex([x["date"] for x in rows]))
+            costs = np.array([x["cost"] for x in rows], dtype=float)
+            audit_costs = np.array([x["mean_adv_cost_audit"] for x in rows], dtype=float)
+            terc_rows.append({"tercile": terc, "net_mean": float(r.mean()),
+                              "nw_t": float(nw_tstat(r, 5)) if len(r) > 8 else np.nan,
+                              "n_weeks": int(len(r)),
+                              "exact_cost_mean": float(costs.mean()),
+                              "mean_adv_cost_audit_mean": float(audit_costs.mean()),
+                              "cost_model": "sum_i traded_i x (base + k / ADV_i)",
+                              "missing_adv_fallbacks": dict(fallback_counts),
+                              "missing_adv_fallback_uses": fallback_uses})
+        else:
+            terc_rows.append({"tercile": terc, "net_mean": np.nan, "nw_t": np.nan,
+                              "n_weeks": 0,
+                              "missing_adv_fallbacks": dict(fallback_counts),
+                              "missing_adv_fallback_uses": fallback_uses})
+    audit = {
+        "fallback_counts": total_counts,
+        "fallback_uses": int(sum(total_counts.values())),
+        "policy": {
+            "order": ["traded name's last-known own ADV (strictly trailing, no lookahead)",
+                      "current Experiment-C tercile minimum positive ADV",
+                      "current observable-universe minimum positive ADV",
+                      "0.1MM model minimum-ADV floor"],
+            "rationale": "missing market data is charged conservatively rather than as average liquidity",
+            "adv_units": "millions of dollars",
+        },
+    }
+    return terc_rows, audit
 
 
 def run_experiments(cfg: dict, panel: pd.DataFrame) -> dict:
@@ -617,68 +735,16 @@ def run_experiments(cfg: dict, panel: pd.DataFrame) -> dict:
     preds5 = mask_preholdout(preds5, 5)
     print(f"  exp C validation discipline: dropped {n5_pre - len(preds5)} rows "
           f"whose 5d label window enters the holdout")
-    dv_stack = dv.stack()
-    dv_stack.index.names = ["date", "ticker"]
     cfg0 = dict(cfg); cfg0["portfolio"] = dict(cfg["portfolio"])
     cfg0["portfolio"]["cost_bps_per_side"] = 0.0   # ADV-scaled cost applied per week below
-    terc_rows = []
-    for terc in [1, 2, 3]:
-        tparts = []
-        for d, g in preds5.groupby("date"):
-            if d not in dv_stack.index.get_level_values(0):
-                continue
-            dv_d = dv_stack.loc[d].dropna()
-            if len(dv_d) < 30:
-                continue
-            q = pd.qcut(dv_d.rank(method="first"), 3, labels=[1, 2, 3])
-            sel = set(q[q == terc].index)
-            gg = g[g["ticker"].isin(sel)]
-            if len(gg) >= 20:
-                tparts.append(gg)
-        if not tparts:
-            terc_rows.append({"tercile": terc, "net_mean": np.nan, "nw_t": np.nan, "n_weeks": 0})
-            continue
-        pt = pd.concat(tparts)
-        wt, _diagt = simulate_sw_with_trades(pt, lab5, groups, vol20, beta, cfg0)
-        rows = []
-        for _, wrow in wt.iterrows():
-            d = pd.Timestamp(wrow["date"])
-            if d not in dv_stack.index.get_level_values(0):
-                continue
-            dv_d = dv_stack.loc[d].dropna()
-            if len(dv_d) < 30:
-                continue
-            traded = wrow.get("traded_notional", {})
-            if not isinstance(traded, dict):
-                traded = {}
-            # Exact cost uses the full contemporaneous universe ADV map, so a
-            # holdover that migrated out of this tercile is still charged its
-            # own ADV.  The mean-rate number is audit-only and never gated.
-            exact_cost, mean_cost_audit = experiment_c_week_costs(
-                dv_d, tercile, traded, wrow["turnover"], cm)
-            net = wrow["ret_gross"] - exact_cost
-            if np.isfinite(net):
-                rows.append({"date": d, "net": float(net), "cost": float(exact_cost),
-                             "mean_adv_cost_audit": float(mean_cost_audit),
-                             "turnover": float(wrow["turnover"])})
-        if rows:
-            r = pd.Series([x["net"] for x in rows],
-                          index=pd.DatetimeIndex([x["date"] for x in rows]))
-            costs = np.array([x["cost"] for x in rows], dtype=float)
-            audit_costs = np.array([x["mean_adv_cost_audit"] for x in rows], dtype=float)
-            terc_rows.append({"tercile": terc, "net_mean": float(r.mean()),
-                              "nw_t": float(nw_tstat(r, 5)) if len(r) > 8 else np.nan,
-                              "n_weeks": int(len(r)),
-                              "exact_cost_mean": float(costs.mean()),
-                              "mean_adv_cost_audit_mean": float(audit_costs.mean()),
-                              "cost_model": "sum_i traded_i x (base + k / ADV_i)"})
-        else:
-            terc_rows.append({"tercile": terc, "net_mean": np.nan, "nw_t": np.nan, "n_weeks": 0})
+    terc_rows, missing_adv_audit = experiment_c_cost_study(
+        preds5, lab5, groups, vol20, beta, cfg0, dv, cm)
     gc = gate_c(pd.DataFrame(terc_rows), cfg["experiments"]["c_min_weeks"])
     out["C"] = {"gate": gc, "tercile_stats": terc_rows,
                 "construction": "certified score-weighted book per tercile, net of exact "
                                 "per-traded-name ADV-scaled cost on realized position changes, "
-                                "validation weeks only"}
+                                "validation weeks only",
+                "missing_adv_audit": missing_adv_audit}
     print(f"  exp C: passing terciles={gc['passing_terciles']} gate={gc['gate_pass']}")
 
     # R5.5(g): the artifact-hash record needs the on-disk config file; the
