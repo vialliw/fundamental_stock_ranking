@@ -1336,7 +1336,7 @@
     "id": "P41-T23",
     "title": "P4.1 v12 fix round: AM16 raw characteristics, AM17 ex-ante factor formation, AM18 pipeline-wide holdout masks, AM19 exp B/C accounting + fail-closed verdict, AM20 ablation runs",
     "role": "executor",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "P41-T20"
     ],
