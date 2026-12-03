@@ -1611,7 +1611,7 @@
     "id": "P41-T34",
     "title": "Challenger delta review of AM22 fixes (T33)",
     "role": "challenger",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "P41-T33"
     ],
