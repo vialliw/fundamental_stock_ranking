@@ -2715,3 +2715,47 @@ def test_am23_unconfirmed_window_costed_volume_audit_counts_primary_dollars_with
     assert got["by_experiment"]["B"]["costed_volume_usd"] == pytest.approx(5250.0)
     assert got["affected_costed_trade_volume_usd"] == pytest.approx(7250.0)
     assert got["affected_costed_leg_count"] == 4
+
+
+
+def test_am23_report_marks_b_nondeployable_and_c_fixed_composition_disclosure(tmp_path):
+    """The human report carries the AM23 deployability reasoning next to the B
+    grid and the fixed-composition caveat next to the C sensitivity table."""
+    import json
+    from stock_fundamental.statarb.report41 import write_report41
+    gate = {"gate_pass": False}
+    results = {"gate": gate}
+    exp = {
+        "A": {"gate": gate, "cost_model_results": {"retail": results, "institutional": results}},
+        "B": {"gate": gate,
+              "cost_model_results": {"retail": results, "institutional": results},
+              "nondeployable_gate_reasoning": "all cells fail even unconstrained; tightening cannot flip",
+              "retail_book_size_sensitivity": [{
+                  "book_size_dollars": 250000.0, "ticket_dollars": 5000.0,
+                  "expectancy_cost_ratio": 0.1, "mean_cost_bps": 10.0,
+                  "gate_statement": "B NON-DEPLOYABLE synthetic",
+                  "zero_impact_verdict": "ZERO-IMPACT-PARTICIPATION-PASS",
+                  "deployability_status": "NON-DEPLOYABLE",
+                  "max_concurrent_positions_observed": 438,
+                  "max_positions_allowed_at_1x": 50}]},
+        "C": {"gate": gate,
+              "cost_model_results": {"retail": results, "institutional": results},
+              "fixed_composition_disclosure": "synthetic fixed-composition caveat",
+              "retail_book_size_sensitivity": [{
+                  "book_size_dollars": 250000.0, "passing_terciles": [], "gate_pass": False,
+                  "participation_max": 0.001, "zero_impact_verdict": "ZERO-IMPACT-PARTICIPATION-PASS",
+                  "fixed_composition_disclosure": "synthetic fixed-composition caveat"}]},
+        "selection": {"selected": None, "touch_holdout": False, "c_enrichment": False},
+        "cost_model_comparison": {
+            "primary_model": "retail", "retail_config": {"book_size_dollars": 250000},
+            "selections": {"retail": {"selected": None}, "institutional": {"selected": None}},
+            "retail_audit": {}, "divergence": {}},
+    }
+    out = write_report41({"paths": {"out_dir": str(tmp_path)}}, {"experiments": exp})
+    txt = out.read_text(encoding="utf-8")
+    assert "NON-DEPLOYABLE constraint reasoning" in txt
+    assert "B NON-DEPLOYABLE synthetic" in txt
+    assert "Fixed-composition disclosure" in txt
+    assert "synthetic fixed-composition caveat" in txt
+    payload = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))
+    assert payload["experiments"]["B"]["retail_book_size_sensitivity"][0]["deployability_status"] == "NON-DEPLOYABLE"
