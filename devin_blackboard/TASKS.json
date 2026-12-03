@@ -1502,7 +1502,7 @@
     "id": "P41-T31",
     "title": "P4.1 AM21 retail cost model: IBKR exact commission per-trade, liquidity-scaled half-spread, zero-impact verification, experiment gates re-evaluation support, commission decomposition",
     "role": "executor",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "P41-T29"
     ],
