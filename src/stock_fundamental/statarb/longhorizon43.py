@@ -1184,6 +1184,485 @@ def simulate_staggered_ladder(pred: pd.DataFrame, labels: pd.DataFrame, horizon:
 
 
 # ---------------------------------------------------------------------------
+# R3.5 concentrated-pair grid (amendments P43-A1 / P43-A2)
+#
+# A1: evaluate N in {5, 10, 20} pairs x rebalance {3, 6, 9, 12} months; top-N
+# score long / bottom-N short, equal-weight within side, entered at the
+# rebalance date and held to the next rebalance.  A2 supersedes: long:short
+# ratio 10:3 (long name = book x (10/13)/N, short name = book x (3/13)/N) and
+# the USD 8,000 per-ticket cap is CANCELLED -- no cap logic exists here.
+#
+# Formation schedules are the non-overlapping offset grids at the matching
+# trading-day horizon (3mo=63d, 6mo=126d, 9mo=189d, 12mo=252d).  Each offset
+# grid is one alternative calendar path; dispersion across offsets is the
+# honest path-dispersion object, not additional independent replication.
+
+CONCENTRATED_PAIR_COUNTS = (5, 10, 20)
+CONCENTRATED_MONTH_TO_HORIZON = {3: 63, 6: 126, 9: 189, 12: 252}
+PAIR_LONG_SHARE = 10.0 / 13.0
+PAIR_SHORT_SHARE = 3.0 / 13.0
+CONCENTRATED_BORROW_RATES = (0.005, 0.01, 0.03)
+CONCENTRATED_GRID_VARIANTS = ("baseline", "price_only", "fund_only")
+
+
+def concentrated_membership(g: pd.DataFrame, n_pairs: int) -> tuple[list, list]:
+    """Deterministic top-N (long) and bottom-N (short) tickers by score.
+
+    ``rank(method="first")`` on the ticker-sorted cross-section is the same
+    deterministic tie convention as ``decile_mean_matrix``.  Dates with fewer
+    than ``2 * n_pairs`` scored names cannot form disjoint sides and are
+    skipped by the caller.
+    """
+    gg = g.dropna(subset=["pred"])
+    if len(gg) < 2 * int(n_pairs):
+        return [], []
+    r = gg["pred"].rank(method="first", ascending=False)
+    longs = gg.loc[r <= n_pairs, "ticker"].tolist()
+    shorts = gg.loc[r > len(gg) - n_pairs, "ticker"].tolist()
+    return longs, shorts
+
+
+def concentrated_weights(longs: list, shorts: list, mode: str = "pair") -> pd.Series:
+    """Signed target weights per amendment A2.
+
+    ``pair`` mode sizes each long at book x (10/13)/N and each short at
+    book x (3/13)/N: gross 1.0x book, net long +7/13 (~+0.538).  ``long_only``
+    mode deploys the full book into the top-N names -- the retail-relevant
+    alternative when short-side economics are borrow/negative dominated.  The
+    USD 8,000 per-ticket cap is cancelled by A2, so there is deliberately no
+    cap or deployment-clipping logic in this function.
+    """
+    if mode == "long_only":
+        if not longs:
+            return pd.Series(dtype=float)
+        return pd.Series({t: 1.0 / len(longs) for t in longs},
+                         dtype=float).sort_index()
+    if mode != "pair":
+        raise ValueError("mode must be 'pair' or 'long_only'")
+    w: dict[str, float] = {}
+    if longs:
+        wl = PAIR_LONG_SHARE / len(longs)
+        for t in longs:
+            w[t] = wl
+    if shorts:
+        ws = PAIR_SHORT_SHARE / len(shorts)
+        for t in shorts:
+            w[t] = -ws
+    return pd.Series(w, dtype=float).sort_index()
+
+
+def concentrated_formation_table(merged: pd.DataFrame, n_pairs: int) -> dict:
+    """Per-usable-date membership, target weights (pair and long_only), labels."""
+    rows: dict[pd.Timestamp, dict] = {}
+    skipped = 0
+    for d, g in merged.groupby("date", sort=True):
+        longs, shorts = concentrated_membership(g, n_pairs)
+        if not longs or not shorts:
+            skipped += 1
+            continue
+        rows[pd.Timestamp(d)] = {
+            "longs": longs,
+            "shorts": shorts,
+            "w_pair": concentrated_weights(longs, shorts, "pair"),
+            "w_long_only": concentrated_weights(longs, shorts, "long_only"),
+            "fwd": g.set_index("ticker")["fwd_ret"].astype(float),
+        }
+    return {"dates": pd.DatetimeIndex(sorted(rows)), "rows": rows,
+            "n_skipped_insufficient_names": int(skipped)}
+
+
+def concentrated_schedule_costs(weight_list: list[pd.Series],
+                                member_lists: list[tuple[list, list]],
+                                sched_dates: pd.DatetimeIndex | list,
+                                raw_close: pd.DataFrame, adv_millions: pd.DataFrame,
+                                cfg: dict, book_size: float,
+                                periods_per_year: float) -> dict:
+    """Steady-state transition costs, churn, and endpoints for one offset schedule.
+
+    Reuses the exact AM21/AM22 retail machinery via ``retail_delta_cost``:
+    IBKR fixed commission, sell-side SEC/TAF, CAT, and the liquidity-scaled
+    half-spread, at decision-date raw closes (same disclosed approximation as
+    the calendar cost model).  Annual drag is mean transition cost times the
+    number of rebalances per year; formation and liquidation are disclosed
+    separately rather than silently excluded.
+    """
+    sched_dates = list(sched_dates)
+    cost_rows = []
+    turnovers = []
+    churn_long = []
+    churn_short = []
+    for i in range(1, len(sched_dates)):
+        w0, w1 = weight_list[i - 1], weight_list[i]
+        delta = w1.sub(w0, fill_value=0.0).fillna(0.0)
+        delta = delta[delta.abs() > 1e-15]
+        cr = retail_delta_cost(delta, sched_dates[i], raw_close, adv_millions,
+                               cfg, book_size)
+        cost_rows.append(cr)
+        turnovers.append(float(delta.abs().sum()))
+        l0, s0 = member_lists[i - 1]
+        l1, s1 = member_lists[i]
+        churn_long.append(1.0 - len(set(l0) & set(l1)) / len(l0) if l0 else np.nan)
+        churn_short.append(1.0 - len(set(s0) & set(s1)) / len(s0) if s0 else np.nan)
+    formation = retail_delta_cost(weight_list[0], sched_dates[0], raw_close,
+                                  adv_millions, cfg, book_size)
+    liquidation = retail_delta_cost(-weight_list[-1], sched_dates[-1], raw_close,
+                                    adv_millions, cfg, book_size)
+    mean_cost = float(np.mean([r["cost_return"] for r in cost_rows])) if cost_rows else 0.0
+    mean_turnover = float(np.mean(turnovers)) if turnovers else np.nan
+    return {
+        "book_size_dollars": float(book_size),
+        "n_transition_rebalances": int(len(cost_rows)),
+        "mean_cost_per_rebalance_return": mean_cost,
+        "annual_cost_drag_return": mean_cost * periods_per_year,
+        "mean_turnover_per_rebalance_per_book": mean_turnover,
+        "annual_turnover_total_traded_per_book": mean_turnover * periods_per_year
+        if np.isfinite(mean_turnover) else np.nan,
+        "mean_rank_churn_long": float(np.nanmean(churn_long)) if churn_long else np.nan,
+        "mean_rank_churn_short": float(np.nanmean(churn_short)) if churn_short else np.nan,
+        "mean_rank_churn": float(np.nanmean(churn_long + churn_short))
+        if churn_long else np.nan,
+        "initial_formation_cost_return": float(formation["cost_return"]),
+        "final_liquidation_cost_return": float(liquidation["cost_return"]),
+        "n_cost_events": int(sum(r["n_events"] for r in cost_rows)
+                             + formation["n_events"] + liquidation["n_events"]),
+    }
+
+
+def _side_period_returns(r: pd.Series, longs: list, shorts: list) -> tuple[float, float]:
+    """Equal-weight side means for one period; NaN-priced members are dropped."""
+    rl = r.reindex(longs).dropna()
+    rs = r.reindex(shorts).dropna()
+    lr = float(rl.mean()) if len(rl) else np.nan
+    sr = float(rs.mean()) if len(rs) else np.nan
+    return lr, sr
+
+
+def concentrated_grid_cell(merged: pd.DataFrame, open_wide: pd.DataFrame,
+                           horizon: int, n_pairs: int,
+                           raw_close: pd.DataFrame, adv_millions: pd.DataFrame,
+                           cfg: dict,
+                           book_sizes: tuple[float, ...] = BOOK_SIZES) -> dict:
+    """One concentrated-pair cell: every non-overlapping offset schedule.
+
+    Construction (A1): top-N scores long, bottom-N short, equal-weight within
+    side, sized 10:3 per A2.  Holding-period PnL is exact open-to-open from
+    each formation's entry to the next formation's entry ("held until next
+    rebalance"); the terminal formation of each schedule exits on its label
+    exit (open to H-day close), which is also the secondary label-convention
+    series reported for continuity with the decile machinery.
+    """
+    months = {v: k for k, v in CONCENTRATED_MONTH_TO_HORIZON.items()}.get(
+        int(horizon), int(round(horizon / 21.0)))
+    ppy = float(annualization_scale(horizon))
+    cell = {"available": False, "horizon_days": int(horizon),
+            "rebalance_months": int(months), "n_pairs": int(n_pairs),
+            "sizing_long_short": "10:3", "pair_long_share_of_book": PAIR_LONG_SHARE,
+            "pair_short_share_of_book": PAIR_SHORT_SHARE,
+            "net_exposure_share_of_book": PAIR_LONG_SHARE - PAIR_SHORT_SHARE,
+            "ticket_cap": "cancelled_per_A2_no_cap_applied",
+            "periods_per_year": ppy, "grids": []}
+    table = concentrated_formation_table(merged, n_pairs)
+    cell["n_skipped_insufficient_names"] = table["n_skipped_insufficient_names"]
+    if len(table["dates"]) < 3:
+        cell["reason"] = "too few usable formation dates"
+        return cell
+    epos_full = (merged.drop_duplicates("date").set_index("date")["entry_pos"]
+                 .astype(float))
+    D = table["dates"].intersection(epos_full.index)
+    epos = epos_full.reindex(D).dropna()
+    D = epos.index
+    if len(D) < 3:
+        cell["reason"] = "too few formation dates with entry positions"
+        return cell
+    step = choose_nonoverlap_step(epos, horizon)
+    cell["step_feature_dates"] = int(step)
+    open_arr = open_wide.to_numpy(dtype=float, copy=False)
+    ocols = open_wide.columns
+    grids = []
+    for offset in range(int(step)):
+        ds = D[offset::step]
+        if len(ds) < 2:
+            continue
+        e = epos.loc[ds].to_numpy(dtype=int)
+        if e[-1] >= open_arr.shape[0]:
+            continue
+        rows = table["rows"]
+        per_long, per_short, per_pair, per_lms, per_lpair = [], [], [], [], []
+        n_missing_next_open = 0
+        for i, d in enumerate(ds):
+            row = rows[d]
+            if i < len(ds) - 1:
+                # Held to next rebalance: exact open-to-open total-return move.
+                vec = open_arr[int(e[i + 1])] / open_arr[int(e[i])] - 1.0
+                r = pd.Series(vec, index=ocols)
+                n_missing_next_open += int(
+                    (~np.isfinite(open_arr[int(e[i + 1])])).sum())
+            else:
+                # Terminal formation exits on its label exit date.
+                r = row["fwd"]
+            lr, sr = _side_period_returns(r, row["longs"], row["shorts"])
+            fl, fs = _side_period_returns(row["fwd"], row["longs"], row["shorts"])
+            per_long.append(lr)
+            per_short.append(sr)
+            per_pair.append(PAIR_LONG_SHARE * lr - PAIR_SHORT_SHARE * sr
+                            if np.isfinite(lr) and np.isfinite(sr) else np.nan)
+            per_lms.append(lr - sr if np.isfinite(lr) and np.isfinite(sr) else np.nan)
+            per_lpair.append(PAIR_LONG_SHARE * fl - PAIR_SHORT_SHARE * fs
+                             if np.isfinite(fl) and np.isfinite(fs) else np.nan)
+        long_s = pd.Series(per_long).dropna()
+        short_s = pd.Series(per_short).dropna()
+        pair_s = pd.Series(per_pair).dropna()
+        lms_s = pd.Series(per_lms).dropna()
+        lp_s = pd.Series(per_lpair).dropna()
+        lm, lt, ln = _mean_t(long_s)
+        sm, st, sn = _mean_t(short_s)
+        pm, pt, pn = _mean_t(pair_s)
+        lmm, lmt, lmn = _mean_t(lms_s)
+        lpm, _, _ = _mean_t(lp_s)
+        members = [(rows[d]["longs"], rows[d]["shorts"]) for d in ds]
+        w_pair = [rows[d]["w_pair"] for d in ds]
+        w_lo = [rows[d]["w_long_only"] for d in ds]
+        per_book = {}
+        for book in book_sizes:
+            pc = concentrated_schedule_costs(w_pair, members, ds, raw_close,
+                                             adv_millions, cfg, book, ppy)
+            lc = concentrated_schedule_costs(w_lo, members, ds, raw_close,
+                                             adv_millions, cfg, book, ppy)
+            borrow = {}
+            for br in (0.0,) + CONCENTRATED_BORROW_RATES:
+                bdrag = br * PAIR_SHORT_SHARE
+                net = (pm * ppy - pc["annual_cost_drag_return"] - bdrag
+                       if np.isfinite(pm) else np.nan)
+                borrow[f"{br:.3f}"] = {
+                    "borrow_rate_annual_on_short_notional": br,
+                    "borrow_cost_annualized": bdrag,
+                    "net_annualized_pair_return": net,
+                }
+            lo_net = (lm * ppy - lc["annual_cost_drag_return"]
+                      if np.isfinite(lm) else np.nan)
+            per_book[str(int(book))] = {
+                "pair": {"cost": pc,
+                         "net_annualized_no_borrow": pm * ppy - pc["annual_cost_drag_return"]
+                         if np.isfinite(pm) else np.nan,
+                         "borrow_scenarios": borrow},
+                "long_only": {"cost": lc,
+                              "net_annualized_return": lo_net},
+            }
+        grids.append({
+            "offset": int(offset),
+            "n_periods": int(pn),
+            "first_date": str(ds[0].date()), "last_date": str(ds[-1].date()),
+            "long_ann": lm * ppy if np.isfinite(lm) else np.nan,
+            "short_ann": sm * ppy if np.isfinite(sm) else np.nan,
+            "pair_ann_10_3": pm * ppy if np.isfinite(pm) else np.nan,
+            "long_minus_short_ann_1_1": lmm * ppy if np.isfinite(lmm) else np.nan,
+            "label_pair_ann_10_3": lpm * ppy if np.isfinite(lpm) else np.nan,
+            "long_t": lt, "short_t": st, "pair_t": pt, "lms_t": lmt,
+            "pair_period_std": float(pair_s.std(ddof=1)) if pn > 1 else np.nan,
+            "pair_period_min": float(pair_s.min()) if pn else np.nan,
+            "pair_cumulative_total_per_book": float(pair_s.sum()),
+            "n_long_periods": int(ln), "n_short_periods": int(sn),
+            "n_missing_next_open_events": int(n_missing_next_open),
+            "per_book": per_book,
+        })
+    cell["grids"] = grids
+    if not grids:
+        cell["reason"] = "no non-overlapping offset schedules"
+        return cell
+    cell["available"] = True
+
+    def _agg(key):
+        v = pd.Series([g[key] for g in grids], dtype=float).dropna()
+        return {"median": float(v.median()), "min": float(v.min()),
+                "max": float(v.max()), "mean": float(v.mean())}
+
+    pt_v = pd.Series([g["pair_t"] for g in grids], dtype=float).dropna()
+    agg = {
+        "n_grids": int(len(grids)),
+        "n_periods_min": int(min(g["n_periods"] for g in grids)),
+        "n_periods_max": int(max(g["n_periods"] for g in grids)),
+        "long_ann": _agg("long_ann"),
+        "short_ann": _agg("short_ann"),
+        "pair_ann_10_3": _agg("pair_ann_10_3"),
+        "long_minus_short_ann_1_1": _agg("long_minus_short_ann_1_1"),
+        "label_pair_ann_10_3": _agg("label_pair_ann_10_3"),
+        "pair_t_median": float(pt_v.median()) if len(pt_v) else np.nan,
+        "pair_t_min": float(pt_v.min()) if len(pt_v) else np.nan,
+        "pair_t_max": float(pt_v.max()) if len(pt_v) else np.nan,
+        "frac_grids_pair_positive": float(np.mean([g["pair_ann_10_3"] > 0 for g in grids])),
+        "pair_period_std_ann_equiv_median": float(
+            np.nanmedian([g["pair_period_std"] * math.sqrt(ppy) for g in grids])),
+        "worst_period_pair_return": float(
+            np.nanmin([g["pair_period_min"] for g in grids])),
+        "pair_cumulative_total_per_book": _agg("pair_cumulative_total_per_book"),
+        "n_missing_next_open_events_total": int(
+            sum(g["n_missing_next_open_events"] for g in grids)),
+    }
+    per_book_agg = {}
+    for book in book_sizes:
+        bk = str(int(book))
+        drag_p = pd.Series([g["per_book"][bk]["pair"]["cost"]["annual_cost_drag_return"]
+                            for g in grids], dtype=float)
+        drag_l = pd.Series([g["per_book"][bk]["long_only"]["cost"]["annual_cost_drag_return"]
+                            for g in grids], dtype=float)
+        turn = pd.Series([g["per_book"][bk]["pair"]["cost"]
+                          ["annual_turnover_total_traded_per_book"] for g in grids],
+                         dtype=float)
+        churn = pd.Series([g["per_book"][bk]["pair"]["cost"]["mean_rank_churn"]
+                           for g in grids], dtype=float)
+        nets = {}
+        for br in (0.0,) + CONCENTRATED_BORROW_RATES:
+            v = pd.Series([g["per_book"][bk]["pair"]["borrow_scenarios"][f"{br:.3f}"]
+                           ["net_annualized_pair_return"] for g in grids], dtype=float).dropna()
+            nets[f"{br:.3f}"] = {"median": float(v.median()) if len(v) else np.nan,
+                                 "min": float(v.min()) if len(v) else np.nan,
+                                 "max": float(v.max()) if len(v) else np.nan,
+                                 "frac_grids_positive": float((v > 0).mean()) if len(v) else np.nan}
+        lo_net = pd.Series([g["per_book"][bk]["long_only"]["net_annualized_return"]
+                            for g in grids], dtype=float).dropna()
+        per_book_agg[bk] = {
+            "pair_cost_drag_ann_median": float(drag_p.median()),
+            "long_only_cost_drag_ann_median": float(drag_l.median()),
+            "annual_turnover_median": float(turn.median()),
+            "mean_rank_churn_median": float(churn.median()),
+            "pair_net_ann_by_borrow": nets,
+            "long_only_net_ann": {"median": float(lo_net.median()) if len(lo_net) else np.nan,
+                                  "min": float(lo_net.min()) if len(lo_net) else np.nan,
+                                  "max": float(lo_net.max()) if len(lo_net) else np.nan},
+        }
+    agg["per_book"] = per_book_agg
+    cell["aggregate"] = agg
+
+    short_med = agg["short_ann"]["median"]
+    pair_med = agg["pair_ann_10_3"]["median"]
+    mid_book = str(int(book_sizes[min(1, len(book_sizes) - 1)]))
+    pair_net1 = agg["per_book"][mid_book]["pair_net_ann_by_borrow"]["0.010"]["median"]
+    lo_net = agg["per_book"][mid_book]["long_only_net_ann"]["median"]
+    dominated = bool(np.isfinite(short_med) and short_med > 0)
+    if not np.isfinite(pair_net1) or not np.isfinite(lo_net):
+        rel = "indeterminate"
+    elif lo_net >= pair_net1:
+        rel = "long_only_N_dominates_pair_at_1pct_borrow"
+    else:
+        rel = "pair_dominates_long_only_at_1pct_borrow"
+    cell["short_side_verdict"] = {
+        "bottomN_total_return_ann_median": short_med,
+        "short_contribution_to_pair_ann_median": (-PAIR_SHORT_SHARE * short_med
+                                                  if np.isfinite(short_med) else np.nan),
+        "borrow_drag_1pct_annual_on_short_notional": 0.01 * PAIR_SHORT_SHARE,
+        "bottomN_names_rallied_so_short_leg_lost_gross": dominated,
+        "pair_vs_long_only_net_at_mid_book": rel,
+        "interpretation": ("positive short_contribution means shorting the bottom-N "
+                           "added pair return; when bottom-N names rallied, the short "
+                           "leg is a drag before borrow and the long-only-N variant is "
+                           "the retail-relevant comparison"),
+    }
+    cell["idiosyncratic_variance_disclosure"] = {
+        "single_name_weight_of_book_long": PAIR_LONG_SHARE / n_pairs,
+        "single_name_weight_of_book_short": PAIR_SHORT_SHARE / n_pairs,
+        "statement": ("at N=%d a single long name is %.1f%% of book; period pair "
+                      "returns are means of %d names per side, so idiosyncratic "
+                      "single-name shocks dominate the per-period variance"
+                      % (n_pairs, 100.0 * PAIR_LONG_SHARE / n_pairs, n_pairs)),
+    }
+    return cell
+
+
+def run_concentrated_pair_grid(preds: dict, labels: dict[int, pd.DataFrame],
+                               open_wide: pd.DataFrame, raw_close: pd.DataFrame,
+                               adv_millions: pd.DataFrame,
+                               net_offset_grids: dict,
+                               variants: tuple[str, ...] = CONCENTRATED_GRID_VARIANTS,
+                               book_sizes: tuple[float, ...] = BOOK_SIZES) -> dict:
+    """R3.5 orchestration: variant x N x rebalance-month concentrated-pair grid.
+
+    Each cell is compared against the same-frequency full-decile net result
+    from the T3 machinery (``net_offset_grids`` summary, matched frequencies:
+    3mo->quarterly, 6mo->semi_annual, 9mo->semi_annual nearest, 12mo->annual).
+    """
+    cfg = retail_settings()
+    fd_index = {}
+    for r in net_offset_grids.get("summary", []):
+        if r.get("matched_frequency"):
+            fd_index[(r["variant"], int(r["horizon"]),
+                      float(r["book_size_dollars"]))] = r
+    cells = []
+    for variant in variants:
+        pred = preds[variant]
+        for months, h in sorted(CONCENTRATED_MONTH_TO_HORIZON.items()):
+            t0 = time.time()
+            merged = merge_prediction_labels(pred, labels[int(h)])
+            for n in CONCENTRATED_PAIR_COUNTS:
+                cell = concentrated_grid_cell(merged, open_wide, int(h), int(n),
+                                              raw_close, adv_millions, cfg,
+                                              book_sizes)
+                cell["variant"] = variant
+                fd = {}
+                for book in book_sizes:
+                    r = fd_index.get((variant, int(h), float(book)))
+                    if r:
+                        fd[str(int(book))] = {
+                            "frequency": r["frequency"],
+                            "full_decile_net_ann_median": r["median_net_annualized"],
+                            "full_decile_net_ann_min": r["min_net_annualized"],
+                            "full_decile_net_ann_max": r["max_net_annualized"],
+                            "full_decile_frac_offsets_net_positive":
+                                r["frac_offsets_net_positive"],
+                        }
+                cell["full_decile_comparison"] = {
+                    "note": ("same-frequency full-decile 1x-long/1x-short book from "
+                             "the T3 machinery; construction differs (market-neutral "
+                             "deciles vs +7/13 net-long concentrated pair), so levels "
+                             "are not directly fungible"),
+                    "by_book": fd,
+                }
+                cells.append(cell)
+            print(f"P43 stage: concentrated {variant} {months}m in "
+                  f"{time.time() - t0:.1f}s", flush=True)
+    mid_book = str(int(book_sizes[min(1, len(book_sizes) - 1)]))
+    ranked = []
+    for c in cells:
+        if not c.get("available"):
+            continue
+        net = c["aggregate"]["per_book"][mid_book]["pair_net_ann_by_borrow"]["0.010"]["median"]
+        ranked.append({"variant": c["variant"], "n_pairs": c["n_pairs"],
+                       "rebalance_months": c["rebalance_months"],
+                       "net_annualized_pair_at_1pct_borrow_median": net})
+    ranked = [r for r in ranked if np.isfinite(
+        r["net_annualized_pair_at_1pct_borrow_median"])]
+    ranked.sort(key=lambda r: r["net_annualized_pair_at_1pct_borrow_median"],
+                reverse=True)
+    conclusion = {
+        "certified_positive_net_alpha_any_cell": False,
+        "certification_reason": ("no concentrated cell can be certified: offset-grid "
+                                 "dispersion is wide, effective formation counts are "
+                                 "single- to low-double-digit at 9-12m rebalancing, "
+                                 "small-N idiosyncratic variance dominates, and no "
+                                 "family-wise multiple-testing control is applied"),
+        "n_cells_median_net_positive_at_1pct_borrow_descriptive": int(
+            sum(r["net_annualized_pair_at_1pct_borrow_median"] > 0 for r in ranked)),
+        "n_cells_evaluated": int(len(ranked)),
+        "best_cell_by_median_net_at_mid_book_1pct_borrow": ranked[0] if ranked else None,
+        "worst_cell_by_median_net_at_mid_book_1pct_borrow": ranked[-1] if ranked else None,
+    }
+    return {
+        "spec": "P43-A1 + P43-A2 (A2 supersedes: 10:3 ratio, $8k ticket cap cancelled)",
+        "construction": ("top-N score long / bottom-N score short, equal-weight "
+                         "within side; long name = book x (10/13)/N, short name = "
+                         "book x (3/13)/N; entered at formation, held to next "
+                         "formation entry (open-to-open); terminal formation exits "
+                         "on its label exit"),
+        "pair_counts": list(CONCENTRATED_PAIR_COUNTS),
+        "rebalance_months": sorted(CONCENTRATED_MONTH_TO_HORIZON),
+        "variants": list(variants),
+        "book_sizes": list(book_sizes),
+        "borrow_rates_annual_on_short_notional": list(CONCENTRATED_BORROW_RATES),
+        "cells": cells,
+        "conclusion": conclusion,
+    }
+
+
+# ---------------------------------------------------------------------------
 # Report orchestration and serialization
 
 
@@ -1580,6 +2059,13 @@ def run_measurement(out_dir: str | Path = "data/output/statarb",
 
     net_offset_grids = net_offset_grid_analysis(economics, cost_estimates)
 
+    # R3.5 concentrated-pair grid (amendments A1/A2): N x rebalance-month cells
+    # on baseline/price_only/fund_only, 10:3 sizing, no ticket cap.  Runs after
+    # net_offset_grids so each cell cites the same-frequency full-decile net.
+    open_wide = pivot(panel, "Open")
+    concentrated_pairs = run_concentrated_pair_grid(
+        preds, labels, open_wide, raw_close, adv_millions, net_offset_grids)
+
     # H2(b): the implementable object is a staggered ladder, not a single
     # Cartesian horizon/frequency pair.  Simulate both long-only and long-short
     # implementations explicitly; neither is silently privileged as "the" object.
@@ -1647,6 +2133,7 @@ def run_measurement(out_dir: str | Path = "data/output/statarb",
         "cost_estimates": cost_estimates,
         "net_cost_rows": net_cost_rows,
         "net_offset_grids": net_offset_grids,
+        "concentrated_pairs": concentrated_pairs,
         "staggered_ladders": ladder_rows,
         "investable_conclusion": investable_conclusion,
         "regime_years": years,
