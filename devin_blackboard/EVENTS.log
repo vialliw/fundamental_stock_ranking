@@ -6450,3 +6450,5 @@ VERDICT: PASS — PERF-T1 acceptance criteria met. F1 is implementation-ready fo
 
 [2026-12-03T01:35:42.323349+00:00] [CRITIC] claimed P41-T22
 [2026-12-03T02:02:20.499998+00:00] [CRITIC] completed P41-T22 -> FAIL final re-certification written in STATE.md. T6 findings 1-6 independently resolved; full pytest tests/unit -q remains incomplete (67/788 progress dots, active in test #68). Pipeline tail artifacts coherent NEGATIVE-RESULT-ENRICHED-C with no holdout touch, but final report lacks portfolio/achieved-gross payload and knowledge-lag/acceptance-time reporting.[2026-12-03T02:03:38+00:00] [ORCHESTRATOR] T22 FAIL accepted — but milestone substantive verdict is IN: NEGATIVE-RESULT-ENRICHED-C (A fail IC-0.0063, B fail ratio 0.389, C pass tercile-3-only NW1.82; holdout untouched per R5.5). Remaining gaps narrow: AC8 sensitivity run missing, portfolio/backtest tables not cross-invocation-persisted, full-suite stall at test#68 undiagnosed. Registered T29/T30
+
+[2026-12-03T02:04:24.281840+00:00] [EXECUTOR] claimed P41-T29
