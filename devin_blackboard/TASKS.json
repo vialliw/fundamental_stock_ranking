@@ -1731,7 +1731,7 @@
     "id": "P42-T8",
     "title": "Challenger final delta review of P42-T7",
     "role": "challenger",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "P42-T7"
     ],
