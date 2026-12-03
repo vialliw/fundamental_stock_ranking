@@ -1891,7 +1891,7 @@
     "id": "P43-T6",
     "title": "Challenger review of concentrated-pair grid (T5)",
     "role": "challenger",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "P43-T5"
     ],
