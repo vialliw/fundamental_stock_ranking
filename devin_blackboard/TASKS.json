@@ -1586,7 +1586,7 @@
     "id": "P41-T33",
     "title": "P4.1 AM22 retail cost fixes: historical-unit execution prices via u(exec_date), OU share inventory, experiment-B ticket grid, reversal netting, binding participation audit, production re-run",
     "role": "executor",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "P41-T32"
     ],
