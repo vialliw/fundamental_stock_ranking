@@ -1839,3 +1839,267 @@ def test_am20_report_renders_three_ablation_runs(tmp_path):
     assert "minus_residual_features" in txt and "minus_fundamentals" in txt
     assert "resid_z" in txt and "earnings_yield" in txt
     assert "0.0100" in txt and "0.0150" in txt
+
+
+# ---------- P41-T29 — R4.2 sensitivity + cross-invocation artifacts ----------
+
+def test_r42_regime_shift_equals_ingestion_filed_shift():
+    """R4.2 adjudicated identity: for the ffilled asof state, shifting regime
+    effective_dates one trading session is identical to having shifted the
+    source ingestion ``filed`` timestamps one trading session before regime
+    construction.  The weekend case is hard-coded independently: Friday ->
+    Monday and Tuesday -> Wednesday."""
+    from stock_fundamental.statarb.pit import metrics_asof, regime_frame
+    from stock_fundamental.statarb.pipeline41 import shift_effective_dates_one_trading_day
+
+    facts = pd.DataFrame([
+        {"ticker": "X", "metric": "equity", "value": 100.0,
+         "start_date": pd.NaT, "end_date": pd.Timestamp("2023-12-31"),
+         "instant_date": pd.Timestamp("2023-12-31"),
+         "filed": pd.Timestamp("2024-01-05")},          # Friday
+        {"ticker": "X", "metric": "equity", "value": 200.0,
+         "start_date": pd.NaT, "end_date": pd.Timestamp("2024-03-31"),
+         "instant_date": pd.Timestamp("2024-03-31"),
+         "filed": pd.Timestamp("2024-01-09")},          # Tuesday
+    ])
+    calendar = pd.bdate_range("2024-01-05", periods=10)
+    regime_base = regime_frame(facts, staleness_days=210)
+    regime_shifted = shift_effective_dates_one_trading_day(regime_base, calendar)
+
+    facts_ingest_shifted = facts.copy()
+    facts_ingest_shifted["filed"] = pd.to_datetime(["2024-01-08", "2024-01-10"])
+    regime_ingest = regime_frame(facts_ingest_shifted, staleness_days=210)
+
+    grid = pd.bdate_range("2024-01-05", periods=8)
+    asof_regime_shift = metrics_asof(regime_shifted, grid)
+    asof_ingest_shift = metrics_asof(regime_ingest, grid)
+    pd.testing.assert_frame_equal(asof_regime_shift, asof_ingest_shift)
+    # Fixture also proves the direction of the sensitivity: the Friday close
+    # no longer knows the Friday-filed value; Monday close does.
+    row_fri = asof_regime_shift.loc[asof_regime_shift["date"] == pd.Timestamp("2024-01-05")].iloc[0]
+    row_mon = asof_regime_shift.loc[asof_regime_shift["date"] == pd.Timestamp("2024-01-08")].iloc[0]
+    assert not np.isfinite(row_fri["equity"])
+    assert row_mon["equity"] == pytest.approx(100.0)
+
+    # Same identity on the vintage-aware TTM path, including amendment
+    # precedence: four direct quarters first become knowable Friday; a Q4
+    # amendment Tuesday supersedes the initial TTM value Wednesday after lag.
+    q_ends = pd.to_datetime(["2022-12-31", "2023-03-31", "2023-06-30", "2023-09-30"])
+    q_starts = pd.to_datetime(["2022-10-01", "2023-01-01", "2023-04-01", "2023-07-01"])
+    ttm_rows = []
+    for i, (s, e) in enumerate(zip(q_starts, q_ends), 1):
+        ttm_rows.append({"ticker": "X", "metric": "net_income", "value": float(i),
+                         "start_date": s, "end_date": e, "instant_date": pd.NaT,
+                         "filed": pd.Timestamp("2024-01-05"), "dur": (e - s).days})
+    ttm_rows.append({"ticker": "X", "metric": "net_income", "value": 5.0,
+                     "start_date": q_starts[-1], "end_date": q_ends[-1],
+                     "instant_date": pd.NaT, "filed": pd.Timestamp("2024-01-09"),
+                     "dur": (q_ends[-1] - q_starts[-1]).days})
+    ttm_facts = pd.DataFrame(ttm_rows)
+    ttm_base = regime_frame(ttm_facts, staleness_days=210)
+    ttm_shifted = shift_effective_dates_one_trading_day(ttm_base, calendar).dropna(subset=["effective_date"])
+    ttm_ingest_facts = ttm_facts.copy()
+    ttm_ingest_facts["filed"] = list(pd.to_datetime(["2024-01-08"] * 4 + ["2024-01-10"]))
+    ttm_ingest = regime_frame(ttm_ingest_facts, staleness_days=210)
+    pd.testing.assert_frame_equal(metrics_asof(ttm_shifted, grid),
+                                  metrics_asof(ttm_ingest, grid))
+    vals = metrics_asof(ttm_shifted, grid).set_index("date")["net_income_ttm"]
+    assert vals.loc[pd.Timestamp("2024-01-08")] == pytest.approx(10.0)
+    assert vals.loc[pd.Timestamp("2024-01-10")] == pytest.approx(11.0)
+
+
+def test_r42_in_memory_feature_builder_matches_production_builder(tmp_path):
+    """The sensitivity feature path is a faithful no-write copy of production:
+    with the same regime and inputs it exactly reproduces build_features."""
+    from stock_fundamental.statarb.features import build_features
+    from stock_fundamental.statarb.pipeline41 import build_features_with_regime_in_memory
+
+    tickers = [f"T{i}" for i in range(6)]
+    dates = pd.bdate_range("2023-01-02", periods=320)
+    rng = np.random.default_rng(0)
+    rows = []
+    for t_i, t in enumerate(tickers):
+        rets = rng.normal(0.0002, 0.01, len(dates))
+        close = (10 + t_i) * np.cumprod(1 + rets)
+        for d, c in zip(dates, close):
+            rows.append({"Date": d, "Ticker": t, "Open": c, "Close": c,
+                         "RawClose": c, "Volume": 1e6 + t_i})
+    panel = pd.DataFrame(rows)
+    resid = pd.DataFrame([
+        {"date": d, "ticker": t, "resid": rng.normal(0, 0.01),
+         "resid_z": rng.normal(), "resid_cum5": rng.normal(), "beta_m": 1.0}
+        for t in tickers for d in dates
+    ])
+    resid.to_parquet(tmp_path / "residuals.parquet", index=False)
+    uni = pd.DataFrame([(d, t) for d in dates[::5] for t in tickers],
+                       columns=["date", "ticker"])
+    uni.to_parquet(tmp_path / "universe.parquet", index=False)
+    regime = pd.DataFrame([
+        {"ticker": t, "effective_date": pd.Timestamp("2022-12-15"),
+         "shares_outstanding": 1e6 + i, "diluted_shares": 1e6 + i,
+         "equity": 1e7 + i, "total_assets": 2e7 + i, "total_debt": 1e6 + i,
+         "net_income_ttm": 1e6 + i, "gross_profit_ttm": 2e6 + i,
+         "ocf_ttm": 1.5e6 + i, "capex_ttm": 0.2e6 + i,
+         "revenue_ttm": 5e6 + i}
+        for i, t in enumerate(tickers)
+    ])
+    regime.to_parquet(tmp_path / "pit_regime.parquet", index=False)
+    cfg = {
+        "paths": {"out_dir": str(tmp_path), "residuals": "residuals.parquet",
+                  "universe": "universe.parquet", "features": "features.parquet"},
+        "features": {"z_group_min_n": 3, "winsorize_z": 5.0, "fact_map": {}},
+        "flight": {"market_ticker": "SPY"},
+        "mcap": {"split_jump_threshold": 1.4,
+                 "shares_preference": ["shares_outstanding", "diluted_shares"],
+                 "fallback_mad_reject": 0.10, "fallback_bias_reject": 0.05,
+                 "data_error_ticker_halt_frac": 1.0},
+        "pit_hardening": {"financial_sector_exclusions": ["Financials"],
+                          "ttm_staleness_days": 210},
+    }
+    production = build_features(cfg, panel=panel.copy(), resid=resid.copy())
+    in_memory = build_features_with_regime_in_memory(cfg, panel.copy(), regime)
+    pd.testing.assert_frame_equal(
+        production.sort_values(["date", "ticker"]).reset_index(drop=True),
+        in_memory.sort_values(["date", "ticker"]).reset_index(drop=True))
+
+
+def test_r42_knowledge_lag_sensitivity_orchestration_in_memory(tmp_path, monkeypatch):
+    """The sensitivity run shifts the loaded regime, rebuilds features only in
+    memory, and reports shifted-minus-baseline validation IC without writes."""
+    import stock_fundamental.statarb.backtest as bt
+    import stock_fundamental.statarb.pipeline41 as p41
+
+    regime = pd.DataFrame({
+        "ticker": ["X"],
+        "effective_date": [pd.Timestamp("2024-01-05")],
+        "equity": [100.0],
+    })
+    regime.to_parquet(tmp_path / "pit_regime.parquet", index=False)
+    panel_days = pd.bdate_range("2024-01-05", periods=5)
+    panel = pd.DataFrame({"Date": panel_days, "Ticker": "X", "Open": 1.0,
+                          "Close": 1.0, "RawClose": 1.0, "Volume": 1.0})
+    cfg = {"paths": {"out_dir": str(tmp_path)}}
+    sentinel = pd.DataFrame({"date": [pd.Timestamp("2024-01-08")], "ticker": ["X"], "x": [1.0]})
+    seen = {}
+
+    def fake_build(c, pan, reg):
+        seen["effective_date"] = pd.Timestamp(reg["effective_date"].iloc[0])
+        return sentinel
+    def fake_shifted_bt(c, horizon, model, features):
+        seen["feature_matrix_is_sentinel"] = features is sentinel
+        return {"checks": {"ic_mean": 0.02, "ic_tstat_nw": 1.0, "ic_n_weeks": 99,
+                           "n_pred_rows_validation": 1000,
+                           "validation_feature_date_min": "2020-01-03",
+                           "validation_feature_date_max": "2024-12-20",
+                           "cache_hit": False}}
+    def fake_baseline(c, horizon, model):
+        assert (horizon, model) == (5, "lgbm")
+        return {"checks": {"ic_mean": 0.03, "ic_tstat_nw": 1.5, "ic_n_weeks": 100,
+                           "n_pred_rows_validation": 1100,
+                           "validation_feature_date_min": "2020-01-03",
+                           "validation_feature_date_max": "2024-12-20",
+                           "cache_hit": True}}
+
+    monkeypatch.setattr(p41, "build_features_with_regime_in_memory", fake_build)
+    monkeypatch.setattr(p41, "_run_backtest_with_feature_matrix", fake_shifted_bt)
+    monkeypatch.setattr(bt, "run_backtest", fake_baseline)
+    out = p41.run_knowledge_lag_sensitivity(cfg, panel)
+    assert seen["effective_date"] == pd.Timestamp("2024-01-08")  # Friday -> Monday
+    assert seen["feature_matrix_is_sentinel"] is True
+    assert out["baseline"]["ic_mean"] == pytest.approx(0.03)
+    assert out["shifted_plus_1d"]["ic_mean"] == pytest.approx(0.02)
+    assert out["ic_delta_shifted_minus_baseline"] == pytest.approx(-0.01)
+    assert out["shifted_plus_1d"]["cache_hit"] is False
+    assert not (tmp_path / "features.parquet").exists()
+
+
+def test_r42_shifted_harness_disables_cache_and_restores_loader(monkeypatch):
+    """The production-boundary override reuses the real walk-forward harness
+    but forces a refit (use_cache=False) and restores the module loader."""
+    import stock_fundamental.statarb.backtest as bt
+    import stock_fundamental.statarb.pipeline41 as p41
+
+    sentinel = pd.DataFrame({"date": [pd.Timestamp("2024-01-08")],
+                             "ticker": ["X"], "x": [1.0]})
+    def fake_loader(cfg, name):
+        raise AssertionError("only the override features load should occur")
+    monkeypatch.setattr(bt, "_load_matrix", fake_loader)
+    seen = {}
+    def fake_run(cfg, horizon, model="lgbm", use_cache=True, **kwargs):
+        seen["use_cache"] = use_cache
+        loaded = bt._load_matrix(cfg, "features")
+        pd.testing.assert_frame_equal(loaded, sentinel)
+        assert loaded is not sentinel  # defensive copy, no caller mutation channel
+        return {"checks": {"ic_mean": 0.0}}
+    monkeypatch.setattr(bt, "run_backtest", fake_run)
+    out = p41._run_backtest_with_feature_matrix({"paths": {}}, 5, "lgbm", sentinel)
+    assert out["checks"]["ic_mean"] == 0.0
+    assert seen["use_cache"] is False
+    assert bt._load_matrix is fake_loader
+
+
+def test_p41_step_artifacts_written_one_process_loaded_by_report_in_another(tmp_path):
+    """Cross-invocation regression: one OS process writes the small pipeline
+    artifacts; this separate process' report41 loads them with an empty
+    in-memory results dict and still renders/persists all required tables."""
+    import json
+    import os
+    import subprocess
+    import sys
+    from stock_fundamental.statarb.report41 import write_report41
+
+    writer = r'''
+import sys
+from stock_fundamental.statarb.pipeline41 import (_write_backtest_artifact,
+    _write_portfolio_artifact, _write_json_artifact)
+out_dir = sys.argv[1]
+cfg = {"paths": {"out_dir": out_dir}}
+checks = {"holdout_start": "2025-01-01", "validation_rule": "rule",
+          "n_pred_rows_unmasked": 10, "n_pred_rows_validation": 9,
+          "n_rows_dropped_holdout_boundary": 1,
+          "validation_feature_date_min": "2020-01-03",
+          "validation_feature_date_max": "2024-12-20",
+          "ic_mean": 0.01, "ic_tstat": 2.0, "ic_tstat_nw": 1.5,
+          "sharpe_1x": 0.2, "sharpe_gross": 0.3,
+          "cost_drag_pct_yr": 1.0, "breakeven_cost_bps_side": 5.0}
+_write_backtest_artifact(cfg, {(5, "lgbm"): {"checks": checks}})
+book = {"net_sharpe": 0.1, "gross_sharpe": 0.2, "turnover_wk": 0.3,
+        "breakeven_bps_side": 4.0}
+diag = {"n_infeasible_rebalances": 0, "n_rebalances": 1,
+        "gross_ratio_mean": 0.9, "gross_ratio_min": 0.8, "gross_ratio_p10": 0.85,
+        "achieved_gross_distribution": {"n_certified": 1, "mean": 0.9, "min": 0.9,
+                                        "p10": 0.9, "max": 0.9}}
+_write_portfolio_artifact(cfg, {5: {"old_book": book, "new_book": book,
+    "new_book_diag": diag, "validation_window": {"holdout_start": "2025-01-01"}}})
+_write_json_artifact(cfg, "knowledge_lag_sensitivity.json", {
+    "artifact_schema": "p41_knowledge_lag_sensitivity_v1",
+    "shift_method": "synthetic test shift",
+    "equivalence_regression": "synthetic regression",
+    "baseline": {"ic_mean": 0.03, "n_weeks": 100, "n_pred_rows_validation": 1100},
+    "shifted_plus_1d": {"ic_mean": 0.025, "n_weeks": 100, "n_pred_rows_validation": 1100},
+    "ic_delta_shifted_minus_baseline": -0.005,
+    "acceptance_time_uncertainty": "synthetic acceptance-time uncertainty"})
+'''
+    env = dict(os.environ)
+    from pathlib import Path
+    src = str(Path(__file__).resolve().parents[2] / "src")
+    env["PYTHONPATH"] = src + os.pathsep + env.get("PYTHONPATH", "")
+    subprocess.run([sys.executable, "-c", writer, str(tmp_path)], check=True, env=env)
+
+    cfg = {"paths": {"out_dir": str(tmp_path)}}
+    out = write_report41(cfg, {})   # deliberately empty in-memory invocation
+    txt = out.read_text(encoding="utf-8")
+    payload = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))
+    assert "## Corrected backtest (post R1 fixes)" in txt
+    assert "validation feature-date range" in txt
+    assert "| 5d | lgbm | 2020-01-03 .. 2024-12-20 | 9 | 1 |" in txt
+    assert "## R3.6 old vs new book" in txt
+    assert "certified gross ratio mean/min/p10" in txt
+    assert "R4.2 knowledge-lag sensitivity" in txt
+    assert "-0.0050" in txt
+    assert payload["portfolio"]["5"]["achieved_gross_distribution"]["mean"] == pytest.approx(0.9)
+    assert payload["backtest"]["5|lgbm"]["checks"]["n_pred_rows_validation"] == 9
+    assert payload["corrected_backtest_table"][0]["ic_mean"] == pytest.approx(0.01)
+    assert payload["backtest_validation_table"][0]["n_rows_dropped_holdout_boundary"] == 1
+    assert payload["knowledge_lag_sensitivity"]["ic_delta_shifted_minus_baseline"] == pytest.approx(-0.005)
+    assert payload["methodological_caveats"]["acceptance_time_uncertainty"] == "synthetic acceptance-time uncertainty"

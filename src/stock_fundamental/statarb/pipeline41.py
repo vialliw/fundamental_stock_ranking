@@ -6,6 +6,7 @@ Runs the R1-R5 sequence per spec sequencing: correctness rebuilds -> diagnostics
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
@@ -18,10 +19,110 @@ def _out(cfg, name):
     return Path(cfg["paths"]["out_dir"]) / name
 
 
+def _jsonable(obj):
+    """Recursively convert pandas/numpy payloads to strict-JSON-safe values."""
+    if obj is None or isinstance(obj, (str, int, bool)):
+        return obj
+    if isinstance(obj, float):
+        return obj if np.isfinite(obj) else None
+    if isinstance(obj, np.generic):
+        return _jsonable(obj.item())
+    if isinstance(obj, np.ndarray):
+        return [_jsonable(x) for x in obj.tolist()]
+    if isinstance(obj, dict):
+        return {str(k): _jsonable(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_jsonable(x) for x in obj]
+    if hasattr(obj, "isoformat"):
+        try:
+            return obj.isoformat()
+        except Exception:
+            pass
+    return str(obj)
+
+
+def _write_json_artifact(cfg: dict, name: str, payload: dict) -> Path:
+    """Write a small cross-invocation pipeline artifact as strict JSON."""
+    path = _out(cfg, name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(_jsonable(payload), indent=2, allow_nan=False),
+                    encoding="utf-8")
+    return path
+
+
+def _write_backtest_artifact(cfg: dict, results: dict) -> Path:
+    """Persist the corrected-backtest tables/checks needed by report41.
+
+    The report tables are derivable entirely from ``checks``; keeping explicit
+    row-oriented copies in the artifact makes the cross-invocation contract
+    inspectable without trusting report rendering code.
+    """
+    rows = {}
+    corrected_table = []
+    validation_table = []
+    bt_items = [(k, v) for k, v in results.items()
+                if isinstance(k, tuple) and len(k) == 2 and isinstance(v, dict)]
+    for (h, m), res in sorted(bt_items):
+        if "checks" not in res:
+            continue
+        c = res["checks"]
+        key = f"{h}|{m}"
+        rows[key] = {"checks": c}
+        corrected_table.append({
+            "horizon": h, "model": m,
+            "ic_mean": c.get("ic_mean"), "ic_tstat": c.get("ic_tstat"),
+            "ic_tstat_nw": c.get("ic_tstat_nw"),
+            "net_sharpe_1x": c.get("sharpe_1x"),
+            "gross_sharpe": c.get("sharpe_gross"),
+            "cost_drag_pct_yr": c.get("cost_drag_pct_yr"),
+            "breakeven_cost_bps_side": c.get("breakeven_cost_bps_side"),
+        })
+        validation_table.append({
+            "horizon": h, "model": m,
+            "validation_feature_date_min": c.get("validation_feature_date_min"),
+            "validation_feature_date_max": c.get("validation_feature_date_max"),
+            "n_pred_rows_validation": c.get("n_pred_rows_validation"),
+            "n_rows_dropped_holdout_boundary": c.get("n_rows_dropped_holdout_boundary"),
+            "holdout_start": c.get("holdout_start"),
+            "validation_rule": c.get("validation_rule"),
+        })
+    payload = {
+        "artifact_schema": "p41_backtest_results_v1",
+        "generated_utc": datetime.now(timezone.utc).isoformat(),
+        "results": rows,
+        "corrected_backtest_table": corrected_table,
+        "validation_table": validation_table,
+    }
+    return _write_json_artifact(cfg, "backtest_results.json", payload)
+
+
+def _write_portfolio_artifact(cfg: dict, portfolio: dict) -> Path:
+    """Persist R3.6 old-vs-new comparison, validation window, and gross audit."""
+    rows = {}
+    for h, cmp_ in sorted((portfolio or {}).items()):
+        if not isinstance(cmp_, dict):
+            continue
+        rows[str(h)] = {
+            "old_book": cmp_.get("old_book"),
+            "new_book": cmp_.get("new_book"),
+            "new_book_diag": cmp_.get("new_book_diag"),
+            "validation_window": cmp_.get("validation_window"),
+            "achieved_gross_distribution": (
+                cmp_.get("new_book_diag", {}).get("achieved_gross_distribution")
+            ),
+        }
+    payload = {
+        "artifact_schema": "p41_portfolio_comparison_v1",
+        "generated_utc": datetime.now(timezone.utc).isoformat(),
+        "portfolio": rows,
+    }
+    return _write_json_artifact(cfg, "portfolio_comparison.json", payload)
+
+
 def run_pipeline41(cfg: dict, steps: list[str] | None = None) -> dict:
     """Full P4.1 sequence. steps=None runs everything in dependency order."""
     all_steps = ["rebuild", "backtest", "portfolio", "diagnostics",
-                 "oracle", "experiments", "report"]
+                 "oracle", "knowledge_lag", "experiments", "report"]
     todo = steps or all_steps
     results = {}
 
@@ -47,15 +148,25 @@ def run_pipeline41(cfg: dict, steps: list[str] | None = None) -> dict:
                       f"tNW={c.get('ic_tstat_nw', float('nan')):.2f} "
                       f"sharpe1x={c.get('sharpe_1x', float('nan')):.2f}")
                 results[(h, m)] = res
+        artifact = _write_backtest_artifact(cfg, results)
+        print(f"  backtest artifact: {artifact}")
 
     if "portfolio" in todo:
         results["portfolio"] = run_portfolio_comparison(cfg, panel)
+        artifact = _write_portfolio_artifact(cfg, results["portfolio"])
+        print(f"  portfolio artifact: {artifact}")
 
     if "diagnostics" in todo:
         results["diagnostics"] = run_diagnostics(cfg, panel, results)
 
     if "oracle" in todo:
         results["oracle"] = run_oracle(cfg)
+
+    if "knowledge_lag" in todo:
+        results["knowledge_lag_sensitivity"] = run_knowledge_lag_sensitivity(cfg, panel)
+        artifact = _write_json_artifact(
+            cfg, "knowledge_lag_sensitivity.json", results["knowledge_lag_sensitivity"])
+        print(f"  knowledge-lag sensitivity artifact: {artifact}")
 
     if "experiments" in todo:
         results["experiments"] = run_experiments(cfg, panel)
@@ -67,6 +178,279 @@ def run_pipeline41(cfg: dict, steps: list[str] | None = None) -> dict:
         results["report_path"] = str(out)
 
     return results
+
+
+def shift_effective_dates_one_trading_day(regime: pd.DataFrame,
+                                          trading_days: pd.DatetimeIndex) -> pd.DataFrame:
+    """Shift every regime effective_date to the next trading day.
+
+    ``trading_days`` is the observed trading calendar of the universe price
+    panel (not a weekday calendar).  Weekend/non-session effective dates map
+    to the first following session; Friday therefore maps to Monday.  Dates
+    shifted beyond the end of the observed calendar become NaT and are dropped
+    because they cannot affect any asof state inside the panel.
+    """
+    out = regime.copy()
+    if out.empty:
+        return out
+    cal = pd.DatetimeIndex(pd.to_datetime(trading_days)).unique().sort_values()
+    if len(cal) == 0:
+        raise ValueError("trading calendar is empty")
+    vals = pd.to_datetime(out["effective_date"]).astype("datetime64[ns]")
+    arr = cal.astype("datetime64[ns]").to_numpy()
+    pos = np.searchsorted(arr, vals.to_numpy(), side="right")
+    shifted = pd.Series(pd.NaT, index=out.index, dtype="datetime64[ns]")
+    ok = pos < len(arr)
+    shifted.loc[ok] = arr[pos[ok]]
+    out["effective_date"] = shifted.to_numpy()
+    out.attrs["n_shifted_beyond_calendar"] = int((~ok).sum())
+    out = out.dropna(subset=["effective_date"])
+    # Multiple adjacent session/weekend events can collapse onto the same next
+    # session.  Regime rows are complete wide states, so the chronologically
+    # last collapsed row is the state knowable at that session close.
+    out = out.sort_values(["ticker", "effective_date"], kind="mergesort")
+    out = out.drop_duplicates(["ticker", "effective_date"], keep="last")
+    return out.reset_index(drop=True)
+
+
+def build_features_with_regime_in_memory(cfg: dict, panel: pd.DataFrame,
+                                         regime: pd.DataFrame) -> pd.DataFrame:
+    """Build the production feature matrix in memory from a supplied regime.
+
+    This mirrors ``features.build_features`` exactly, except that (a) the PIT
+    regime is supplied rather than read from ``pit_regime.parquet`` and (b) no
+    feature parquet or audit file is written.  It exists solely for the R4.2
+    sensitivity run; production rebuilds continue to use ``build_features``.
+    """
+    from .features import WINDOWS, _ret_between, zscore_with_fallback
+    from .mcap import (build_share_unit_factors, invalidation_mask,
+                       pit_share_series, preferred_share_events, quantify_fallback,
+                       unit_factor_matrix)
+    from .pit import metrics_asof
+    from .residuals import load_sic_classification
+    from .universe import friday_grid
+
+    F = cfg["features"]
+    min_n = F["z_group_min_n"]
+    close = pivot(panel, "Close")
+    raw = pivot(panel, "RawClose")
+    vol = pivot(panel, "Volume")
+    ret = close.pct_change(fill_method=None)
+    dollar_vol = raw * vol
+    fridays = friday_grid(close.index)
+    cls = load_sic_classification().set_index("ticker")
+
+    feats = {
+        "mom_12_1": _ret_between(close, *WINDOWS["mom_12_1"]),
+        "mom_6_1": _ret_between(close, *WINDOWS["mom_6_1"]),
+        "rev_1w": _ret_between(close, *WINDOWS["rev_1w"]),
+        "rev_1m": _ret_between(close, *WINDOWS["rev_1m"]),
+        "vol_20d": ret.rolling(20, min_periods=20).std(),
+        "turnover_chg": dollar_vol.rolling(20).median() / dollar_vol.rolling(60).median(),
+        "abnormal_vol": vol / vol.rolling(20).median(),
+        "amihud": (ret.abs() / dollar_vol).rolling(20).mean(),
+    }
+    feats["vol_of_vol"] = feats["vol_20d"].rolling(60).std()
+
+    rpath = Path(cfg["paths"]["out_dir"]) / cfg["paths"]["residuals"]
+    resid = pd.read_parquet(rpath)
+    r = resid.set_index(["date", "ticker"])
+    resid_mat = r["resid"].unstack()
+    feats["idio_vol"] = resid_mat.rolling(20, min_periods=20).std()
+    rz = r["resid_z"].unstack().reindex(close.index)
+    rc5 = r["resid_cum5"].unstack().reindex(close.index)
+    feats["resid_z"] = rz
+    feats["resid_cum5"] = rc5
+
+    raw_feats = {k: v.reindex(fridays) for k, v in feats.items()}
+    pit = metrics_asof(regime, fridays).set_index(["date", "ticker"])
+    px = raw.reindex(fridays).stack().rename("px")
+    px.index.names = ["date", "ticker"]
+
+    cfg_m = cfg.get("mcap", {})
+    fb = quantify_fallback(regime, cfg_m)
+    fallback_ok = not fb["fallback_rejected"]
+    sh, tier, fdates = pit_share_series(regime, fridays, cfg_m, fallback_ok)
+    so_events = preferred_share_events(regime, cfg_m, fallback_ok)
+    upath = Path(cfg["paths"]["out_dir"]) / cfg["paths"]["universe"]
+    if upath.exists():
+        active_universe_tickers = sorted(pd.read_parquet(upath)["ticker"].unique())
+    else:
+        active_universe_tickers = [c for c in close.columns if c != cfg["flight"]["market_ticker"]]
+    factors, unval, _audit = build_share_unit_factors(
+        so_events, fridays, cfg_m, active_universe_tickers=active_universe_tickers)
+    common = [t for t in sh.columns if t in raw.columns]
+    raw_f = raw.reindex(fridays)[common]
+    sh_c = sh[common]
+    fd_c = fdates[common]
+    conv = unit_factor_matrix(factors, fridays, common)
+    mcap_mat = sh_c * raw_f * conv
+    inv = invalidation_mask(unval, fd_c, fridays).reindex(columns=common, fill_value=False)
+    mcap_mat = mcap_mat.where(~inv)
+    mcap = mcap_mat.stack().rename("mcap")
+    mcap.index.names = ["date", "ticker"]
+    mcap = mcap.reindex(pit.index)
+
+    qual = pd.DataFrame(index=pit.index)
+    qual["gross_profitability"] = pit["gross_profit_ttm"] / pit["total_assets"]
+    qual["roe"] = pit["net_income_ttm"] / pit["equity"]
+    qual["fcf_margin"] = (pit["ocf_ttm"] - pit["capex_ttm"]) / pit["revenue_ttm"]
+    qual["earnings_yield"] = pit["net_income_ttm"] / mcap
+    qual["book_price"] = pit["equity"] / mcap
+    qual = qual.unstack("ticker")
+
+    excl_sectors = set(cfg.get("pit_hardening", {}).get(
+        "financial_sector_exclusions", ["Financials"]))
+    if excl_sectors:
+        fin_tickers = cls.index[cls["sector"].isin(excl_sectors)]
+        for c in ["gross_profitability", "fcf_margin"]:
+            if c in qual.columns.levels[0]:
+                drop = [t for t in fin_tickers if t in qual[c].columns]
+                if drop:
+                    col = qual[c].copy()
+                    col.loc[:, drop] = np.nan
+                    qual[c] = col
+
+    for c in qual.columns.levels[0]:
+        raw_feats[c] = qual[c].reindex(close.columns, axis=1)
+
+    z_feats = {k: zscore_with_fallback(v, cls, min_n).clip(-F["winsorize_z"], F["winsorize_z"])
+               for k, v in raw_feats.items()}
+    ind_map = cls["industry"]
+    for k, v in raw_feats.items():
+        ind = ind_map.reindex(v.columns).fillna("Unknown")
+        disp = v.T.groupby(ind).std().T
+        feats[f"{k}_disp"] = disp.loc[:, ind].set_axis(v.columns, axis=1)
+
+    z_all = {**z_feats}
+    for k, v in feats.items():
+        if k.endswith("_disp"):
+            z_all[k] = zscore_with_fallback(v, cls, min_n).clip(-F["winsorize_z"], F["winsorize_z"])
+
+    out = (
+        pd.concat(z_all, names=["feature"])
+        .stack()
+        .rename("value")
+        .reset_index()
+    )
+    out.columns = ["feature", "date", "ticker", "value"]
+    return out.pivot_table(index=["date", "ticker"], columns="feature", values="value").reset_index()
+
+
+def _run_backtest_with_feature_matrix(cfg: dict, horizon: int, model: str,
+                                      features: pd.DataFrame) -> dict:
+    """Run the normal walk-forward harness against an in-memory feature matrix.
+
+    Monkeypatching is deliberately local and restored in ``finally``.  The
+    harness refits every fold exactly as production does; ``use_cache=False``
+    prevents both reuse of stale production predictions and any cache write.
+    """
+    import stock_fundamental.statarb.backtest as bt
+
+    real_load_matrix = bt._load_matrix
+
+    def load_with_override(c: dict, name: str) -> pd.DataFrame:
+        if name == "features":
+            return features.copy()
+        return real_load_matrix(c, name)
+
+    bt._load_matrix = load_with_override
+    try:
+        return bt.run_backtest(cfg, horizon, model=model, use_cache=False)
+    finally:
+        bt._load_matrix = real_load_matrix
+
+
+def run_knowledge_lag_sensitivity(cfg: dict, panel: pd.DataFrame) -> dict:
+    """R4.2/AC8 — +1 trading-day knowledge-lag sensitivity for H5 lgbm.
+
+    The sensitivity shifts the persisted regime effective dates one observed
+    trading session later, rebuilds features strictly in memory, reruns the
+    same purged walk-forward lgbm harness (therefore refitting every fold), and
+    compares validation-masked mean weekly IC with the production baseline.  No
+    production parquet/cache is rebuilt or overwritten.
+    """
+    from .backtest import run_backtest
+
+    rpath = _out(cfg, "pit_regime.parquet")
+    if not rpath.exists():
+        raise FileNotFoundError(f"R4.2 sensitivity requires {rpath}")
+    regime = pd.read_parquet(rpath)
+    regime["effective_date"] = pd.to_datetime(regime["effective_date"])
+    regime = regime.dropna(subset=["effective_date"]).reset_index(drop=True)
+    # The universe trading calendar is the union of observed daily sessions
+    # for universe-member tickers.  It is daily, unlike the weekly
+    # universe-membership grid, so Friday -> Monday rather than Friday -> next
+    # Friday.  If the universe file is unavailable in a synthetic harness, fall
+    # back to the supplied panel's session calendar.
+    upath = _out(cfg, cfg.get("paths", {}).get("universe", "universe.parquet"))
+    dates_src = panel["Date"]
+    if upath.exists() and "Ticker" in panel.columns:
+        uni_tickers = set(pd.read_parquet(upath)["ticker"].unique())
+        member_dates = panel.loc[panel["Ticker"].isin(uni_tickers), "Date"]
+        if len(member_dates):
+            dates_src = member_dates
+    trading_days = pd.DatetimeIndex(sorted(pd.to_datetime(dates_src).unique()))
+    shifted = shift_effective_dates_one_trading_day(regime, trading_days)
+    n_beyond_calendar = int(shifted.attrs.get("n_shifted_beyond_calendar", 0))
+    shifted = shifted.dropna(subset=["effective_date"]).reset_index(drop=True)
+
+    baseline = run_backtest(cfg, 5, model="lgbm")
+    shifted_features = build_features_with_regime_in_memory(cfg, panel, shifted)
+    sens = _run_backtest_with_feature_matrix(cfg, 5, "lgbm", shifted_features)
+
+    b = baseline["checks"]
+    s = sens["checks"]
+    ic_b = float(b.get("ic_mean", np.nan))
+    ic_s = float(s.get("ic_mean", np.nan))
+    delta = ic_s - ic_b
+    out = {
+        "artifact_schema": "p41_knowledge_lag_sensitivity_v1",
+        "generated_utc": datetime.now(timezone.utc).isoformat(),
+        "horizon": 5,
+        "model": "lgbm",
+        "lag_trading_days": 1,
+        "shift_method": ("all pit_regime effective_date values advanced to the next "
+                         "observed universe trading session; features rebuilt in memory; "
+                         "no production parquet/cache writes"),
+        "calendar": "union of observed daily sessions for universe-member tickers",
+        "equivalence_regression": ("tests/unit/test_statarb_p41.py::"
+                                   "test_r42_regime_shift_equals_ingestion_filed_shift"),
+        "equivalence_note": ("Orchestrator-adjudicated equivalence is applied to the persisted wide "
+                             "ffilled asof state. The parquet does not retain event provenance, so "
+                             "all effective_date rows are shifted uniformly; the regression verifies "
+                             "instant and TTM/amendment filed-event reconstruction on a synthetic grid."),
+        "baseline": {
+            "ic_mean": ic_b,
+            "ic_tstat_nw": b.get("ic_tstat_nw"),
+            "n_weeks": b.get("ic_n_weeks"),
+            "n_pred_rows_validation": b.get("n_pred_rows_validation"),
+            "validation_feature_date_min": b.get("validation_feature_date_min"),
+            "validation_feature_date_max": b.get("validation_feature_date_max"),
+            "cache_hit": bool(b.get("cache_hit", False)),
+        },
+        "shifted_plus_1d": {
+            "ic_mean": ic_s,
+            "ic_tstat_nw": s.get("ic_tstat_nw"),
+            "n_weeks": s.get("ic_n_weeks"),
+            "n_pred_rows_validation": s.get("n_pred_rows_validation"),
+            "validation_feature_date_min": s.get("validation_feature_date_min"),
+            "validation_feature_date_max": s.get("validation_feature_date_max"),
+            "cache_hit": bool(s.get("cache_hit", False)),
+        },
+        "ic_delta_shifted_minus_baseline": delta,
+        "ic_delta_definition": "shifted_plus_1d.ic_mean - baseline.ic_mean; negative means the slower knowledge assumption lowers measured IC",
+        "n_regime_rows": int(len(regime)),
+        "n_shifted_rows": int(len(shifted)),
+        "n_rows_shifted_beyond_calendar_dropped": n_beyond_calendar,
+        "feature_rows_in_memory": int(len(shifted_features)),
+        "acceptance_time_uncertainty": ("Filed-date acceptance timing is uncertain because 8-K/news dissemination can precede "
+                                        "the 10-Q/10-K filing timestamp.  This +1-session sensitivity is a deterministic "
+                                        "conservative perturbation of that uncertainty, not a distribution estimate."),
+    }
+    print(f"  knowledge-lag +1d sensitivity: baseline IC={ic_b:.4f} "
+          f"shifted IC={ic_s:.4f} delta={delta:+.4f}")
+    return out
 
 
 def run_portfolio_comparison(cfg: dict, panel: pd.DataFrame) -> dict:

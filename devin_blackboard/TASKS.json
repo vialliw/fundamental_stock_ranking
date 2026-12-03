@@ -1462,7 +1462,7 @@
     "id": "P41-T29",
     "title": "P4.1 certification remediation: AC8 knowledge-lag sensitivity run (IC delta), portfolio/backtest tables persisted+loaded into report41, full-suite hang diagnosis at test_current_date_parity_full_universe",
     "role": "executor",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "P41-T27"
     ],

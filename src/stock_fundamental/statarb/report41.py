@@ -37,8 +37,76 @@ def _jsonable(obj):
     return str(obj)
 
 
+def _read_json_artifact(path: Path):
+    """Read an optional artifact; malformed existing artifacts fail closed."""
+    if not path.exists():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        raise ValueError(f"corrupt P4.1 report input artifact: {path}") from exc
+
+
+def load_persisted_step_artifacts(cfg: dict, results: dict) -> dict:
+    """Merge small pipeline-step JSON artifacts into report inputs.
+
+    In-memory same-invocation results win.  This is the cross-invocation
+    contract that lets ``report`` run after ``backtest``/``portfolio``/
+    ``knowledge_lag`` in a separate process without dropping the R3.6 or
+    validation tables from the final verdict report.
+    """
+    merged = dict(results)
+    out_dir = Path(cfg["paths"]["out_dir"])
+
+    bt_art = _read_json_artifact(out_dir / "backtest_results.json") or {}
+    if bt_art and bt_art.get("artifact_schema") != "p41_backtest_results_v1":
+        raise ValueError("backtest_results.json has unsupported artifact_schema")
+    for key, entry in (bt_art.get("results") or {}).items():
+        try:
+            h_s, model = str(key).split("|", 1)
+            h = int(h_s)
+        except Exception:
+            continue
+        if (h, model) not in merged and isinstance(entry, dict) and "checks" in entry:
+            merged[(h, model)] = {"checks": entry["checks"]}
+
+    pf_art = _read_json_artifact(out_dir / "portfolio_comparison.json") or {}
+    if pf_art and pf_art.get("artifact_schema") != "p41_portfolio_comparison_v1":
+        raise ValueError("portfolio_comparison.json has unsupported artifact_schema")
+    if merged.get("portfolio") is None and isinstance(pf_art.get("portfolio"), dict):
+        pf = {}
+        for h, cmp_ in pf_art["portfolio"].items():
+            if not isinstance(cmp_, dict):
+                continue
+            try:
+                hk = int(h)
+            except Exception:
+                hk = h
+            cmp2 = dict(cmp_)
+            diag = dict(cmp2.get("new_book_diag") or {})
+            if "achieved_gross_distribution" not in diag and cmp2.get("achieved_gross_distribution") is not None:
+                diag["achieved_gross_distribution"] = cmp2["achieved_gross_distribution"]
+            cmp2["new_book_diag"] = diag
+            pf[hk] = cmp2
+        if pf:
+            merged["portfolio"] = pf
+
+    kl = merged.get("knowledge_lag_sensitivity")
+    if kl is None:
+        kl_art = _read_json_artifact(out_dir / "knowledge_lag_sensitivity.json")
+        if isinstance(kl_art, dict) and kl_art.get("artifact_schema") == "p41_knowledge_lag_sensitivity_v1":
+            kl = kl_art
+            merged["knowledge_lag_sensitivity"] = kl
+    if kl is not None and merged.get("diagnostics") is not None:
+        dg = dict(merged.get("diagnostics") or {})
+        dg.setdefault("knowledge_lag_sensitivity", kl)
+        merged["diagnostics"] = dg
+    return merged
+
+
 def write_report41(cfg: dict, results: dict) -> Path:
     from .experiments import compute_verdict
+    results = load_persisted_step_artifacts(cfg, results)
     lines = [
         f"# P4.1 CSER3-remediation verdict report — {date.today().isoformat()}",
         "",
@@ -240,6 +308,24 @@ def write_report41(cfg: dict, results: dict) -> Path:
             lines += ["first mismatches:", "```json",
                       json.dumps(oc["mismatches"][:10], indent=2), "```", ""]
 
+    # R4.2/AC8/AC11 knowledge-lag sensitivity and acceptance-time uncertainty
+    kl = results.get("knowledge_lag_sensitivity")
+    if kl:
+        base = kl.get("baseline") or {}
+        shifted = kl.get("shifted_plus_1d") or {}
+        lines += ["## R4.2 knowledge-lag sensitivity (+1 trading day)", "",
+                  f"- method: {kl.get('shift_method')}",
+                  f"- equivalence regression: {kl.get('equivalence_regression')}",
+                  f"- baseline validation IC: {_fmt(base.get('ic_mean'))} "
+                  f"(n weeks {base.get('n_weeks')}, rows {base.get('n_pred_rows_validation')})",
+                  f"- +1 trading-day validation IC: {_fmt(shifted.get('ic_mean'))} "
+                  f"(n weeks {shifted.get('n_weeks')}, rows {shifted.get('n_pred_rows_validation')})",
+                  f"- IC delta (shifted - baseline): {_fmt(kl.get('ic_delta_shifted_minus_baseline'))}",
+                  "",
+                  (kl.get("acceptance_time_uncertainty") or
+                   "Filed-date acceptance timing uncertainty is quantified by this sensitivity run."),
+                  ""]
+
     # experiments + computed verdict (R5.4/R5.5 — no hard-coded outcome)
     exp = results.get("experiments") or {}
     if exp:
@@ -313,6 +399,27 @@ def write_report41(cfg: dict, results: dict) -> Path:
                 ),
             }
     first_bt_checks = next(iter(bt.values()))["checks"] if bt else {}
+    bt_json = {}
+    corrected_backtest_table = []
+    backtest_validation_table = []
+    for (h, m), res in sorted(bt.items()):
+        c = res.get("checks", {})
+        key = f"{h}|{m}"
+        bt_json[key] = {"checks": c}
+        corrected_backtest_table.append({
+            "horizon": h, "model": m, "ic_mean": c.get("ic_mean"),
+            "ic_tstat": c.get("ic_tstat"), "ic_tstat_nw": c.get("ic_tstat_nw"),
+            "net_sharpe_1x": c.get("sharpe_1x"), "gross_sharpe": c.get("sharpe_gross"),
+            "cost_drag_pct_yr": c.get("cost_drag_pct_yr"),
+            "breakeven_cost_bps_side": c.get("breakeven_cost_bps_side"),
+        })
+        backtest_validation_table.append({
+            "horizon": h, "model": m,
+            "validation_feature_date_min": c.get("validation_feature_date_min"),
+            "validation_feature_date_max": c.get("validation_feature_date_max"),
+            "n_pred_rows_validation": c.get("n_pred_rows_validation"),
+            "n_rows_dropped_holdout_boundary": c.get("n_rows_dropped_holdout_boundary"),
+        })
     payload = {
         "report_date": date.today().isoformat(),
         "validation_window": {
@@ -326,9 +433,15 @@ def write_report41(cfg: dict, results: dict) -> Path:
                 "mcap uses split-unit information technically unavailable at D, "
                 "with zero predictive content, in exchange for eliminating "
                 "artifactual k× size-feature discontinuities",
+            "acceptance_time_uncertainty":
+                (kl or {}).get("acceptance_time_uncertainty"),
         },
         "vintage_coverage": (dg or {}).get("vintage_coverage"),
+        "knowledge_lag_sensitivity": kl,
         "diagnostics": dg or {},
+        "backtest": bt_json,
+        "corrected_backtest_table": corrected_backtest_table,
+        "backtest_validation_table": backtest_validation_table,
         "portfolio": pf_json,
         "oracle": oc or {},
         "experiments": results.get("experiments", {}),
