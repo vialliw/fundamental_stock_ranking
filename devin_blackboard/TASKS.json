@@ -1318,7 +1318,7 @@
     "id": "P41-T22",
     "title": "Critic re-certification after R2/R5 completion",
     "role": "critic",
-    "status": "todo",
+    "status": "in_progress",
     "depends_on": [
       "P41-T28"
     ],
