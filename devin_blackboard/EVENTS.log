@@ -6457,3 +6457,5 @@ VERDICT: PASS — PERF-T1 acceptance criteria met. F1 is implementation-ready fo
 [2026-12-03T09:31:00.275456+00:00] [EXECUTOR] claimed P41-T31[2026-12-03T09:32:43+00:00] [ORCHESTRATOR] spec v13.1: user provided live sell fill (AVGO 80sh @340 -> $1.56) confirming IBKR Fixed + sell-side SEC 2.06bp/TAF pass-throughs; AM21(a) corrected, validation anchors recorded
 [2026-12-03T09:41:03+00:00] [ORCHESTRATOR] spec v13.2: 7 paper fills recorded as regression anchors; CAT 3e-6/sh dust identified; BMNR sell $0.05 residual open item; per-share rate confirmed exactly at 300sh
 [2026-12-03T10:31:09+00:00] [ORCHESTRATOR] P4.2 alpha-decomposition phase commissioned: external critique (Claude Sonnet) verified substantially correct — 74.6% price/volume importance, IC 0.073 vs raw decile spread 10.9bps/wk t=1.5 reconciliation gap, P4.1 ablations broken (_disp leak + incomplete drops). P42-T1/T2 registered. Validation-only measurement; holdout untouched.
+
+[2026-12-03T10:31:13.487246+00:00] [EXECUTOR] claimed P42-T1
