@@ -1769,7 +1769,7 @@
     "id": "P43-T2",
     "title": "Challenger review of P4.3 long-horizon analysis",
     "role": "challenger",
-    "status": "todo",
+    "status": "in_progress",
     "depends_on": [
       "P43-T1"
     ],
