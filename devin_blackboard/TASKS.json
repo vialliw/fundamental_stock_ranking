@@ -1710,7 +1710,7 @@
     "id": "P42-T7",
     "title": "P4.2 inference calibration round: power/MDE analysis for innovation IC, non-identifying verdict language, Spearman-Pearson null correction, MC resolution",
     "role": "executor",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "P42-T6"
     ],
