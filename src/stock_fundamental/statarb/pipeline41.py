@@ -779,8 +779,9 @@ def _holdout_eval_a(cfg: dict, cfg_a: dict, panel: pd.DataFrame,
         weekly0, diag = simulate_sw_with_trades(
             pred[["date", "ticker", "pred"]], lab5, groups, vol20, beta, cfg,
             rebalance_every=cfg["experiments"]["a_rebalance_weeks"])
+        uf_h, _uf_audit_h = execution_unit_factor_events(cfg, panel)
         weekly, _cost_audit = apply_book_cost_model(
-            weekly0, execution_open_prices_by_decision_date(panel), dv_h, cfg, model="retail")
+            weekly0, execution_open_prices_by_decision_date(panel, unit_factors=uf_h), dv_h, cfg, model="retail")
     else:
         weekly, diag = simulate_sw(pred[["date", "ticker", "pred"]], lab5, groups, vol20, beta, cfg,
                                    rebalance_every=cfg["experiments"]["a_rebalance_weeks"])
@@ -817,12 +818,15 @@ def _holdout_eval_b(cfg: dict, panel: pd.DataFrame, holdout_start: pd.Timestamp,
     from .prices import pivot
     raw_close = pivot(panel, "RawClose") if "RawClose" in panel.columns else pivot(panel, "Close")
     pos_w = float(cfg.get("portfolio", {}).get("name_cap", 0.01))
+    uf_h, _uf_audit_h = execution_unit_factor_events(cfg, panel)
     trades_df, weekly_b = simulate_ou_trades(
         fridays, ss_fri, lab5, dv, cm, thr,
-        prices=execution_open_prices_by_decision_date(panel), position_weight=pos_w)
+        prices=execution_open_prices_by_decision_date(panel, unit_factors=uf_h), position_weight=pos_w)
     if selected_cost_model(cfg) == "retail":
+        ticket = float((cfg.get("retail", {}) or {}).get("b_primary_ticket_dollars", 5000.0))
         trades_df, weekly_b, _retail_audit = reprice_ou_trades_retail(
-            trades_df, weekly_b, retail_settings(cfg), position_weight=pos_w)
+            trades_df, weekly_b, retail_settings(cfg), position_weight=pos_w,
+            ticket_dollars=ticket)
     stats = per_trade_expectancy(trades_df) if len(trades_df) else {"n_trades": 0}
     stats["summary"] = (f"holdout trades={stats.get('n_trades', 0)} "
                         f"ratio={stats.get('ratio', float('nan')):.2f} "
@@ -830,17 +834,20 @@ def _holdout_eval_b(cfg: dict, panel: pd.DataFrame, holdout_start: pd.Timestamp,
     return stats
 
 
-def execution_open_prices_by_decision_date(panel: pd.DataFrame) -> pd.DataFrame:
-    """Raw executable next-session open aligned to each decision/formation date.
+def execution_open_prices_by_decision_date(panel: pd.DataFrame,
+                                           unit_factors=None) -> pd.DataFrame:
+    """Historical-traded-unit executable next-session open by decision date.
 
     Labels and the book contract enter at the first trading session after D.
     The price service stores total-return-adjusted Open/Close plus raw Close;
-    raw open is therefore reconstructed as ``Open * RawClose / Close`` (the
-    standard same-day corporate-action adjustment ratio), then shifted back one
-    observed trading session so row D contains the executable open at which
-    D's trade is modeled.  If the ratio is unavailable, raw close is the
-    fallback before alignment; final-session holes remain NaN and are audited
-    by the cost layer's conservative cap fallback.
+    both are split-adjusted to current share units.  The open is first converted
+    to a dividend/raw close basis as ``Open * RawClose / Close``, shifted back
+    one observed trading session, and then multiplied by the AM7 cumulative
+    split-unit factor u at the EXECUTION session (AM22(a)).  Consequently the
+    split boundary is exact: an execution on/after the split-effective session
+    uses post-split units, while the prior session uses pre-split units.
+    ``unit_factors`` may be the mcap event mapping {ticker: [(date, factor)]}
+    or a date x ticker matrix keyed by execution-session dates.
     """
     from .prices import pivot
     close = pivot(panel, "Close")
@@ -852,7 +859,144 @@ def execution_open_prices_by_decision_date(panel: pd.DataFrame) -> pd.DataFrame:
         raw_open = raw_open.where(np.isfinite(raw_open) & (raw_open > 0), raw_close)
     else:
         raw_open = raw_close
-    return raw_open.shift(-1)
+    aligned = raw_open.shift(-1)
+    if unit_factors is not None:
+        if isinstance(unit_factors, pd.DataFrame):
+            uf = unit_factors.copy()
+        else:
+            from .mcap import unit_factor_matrix
+            uf = unit_factor_matrix(unit_factors, raw_open.index, raw_open.columns)
+        uf = uf.reindex(index=raw_open.index, columns=raw_open.columns).fillna(1.0)
+        aligned = aligned * uf.shift(-1).fillna(1.0)
+    return aligned
+
+
+def _market_split_timing_rows(db_path: str = "data/fundamentals.duckdb") -> dict[str, list]:
+    """Read stock-split timing rows for AM22 execution-unit boundaries.
+
+    AM15's confirmed corpus is intentionally conservative for validating share
+    jumps.  Timing, by contrast, is needed only after the AM7 share-count
+    machinery has independently validated a round split; therefore provider
+    rows whose classification remains UNVERIFIED (notably CMG 2024-06-26) may
+    still supply the ex-date when their factor exactly matches the validated
+    AM7 factor inside the share-print interval.  No timing row creates a split
+    factor by itself.
+    """
+    try:
+        import duckdb
+        con = duckdb.connect(db_path, read_only=True)
+        df = con.execute(
+            """SELECT ticker, ex_date, capital_adjustment_factor, share_count_factor,
+                      provider_event_type
+               FROM market_corporate_actions
+               WHERE capital_adjustment_factor IS NOT NULL"""
+        ).df()
+        con.close()
+    except Exception:
+        return {}
+    out: dict[str, list] = {}
+    for t, g in df.groupby("ticker"):
+        rows = []
+        for r in g.itertuples():
+            f = r.share_count_factor
+            if f is None or not np.isfinite(float(f)):
+                f = r.capital_adjustment_factor
+            try:
+                f = float(f)
+            except Exception:
+                continue
+            if np.isfinite(f) and f > 0:
+                rows.append((pd.Timestamp(r.ex_date), f, str(getattr(r, "provider_event_type", ""))))
+        if rows:
+            out[str(t)] = rows
+    return out
+
+
+def execution_unit_factor_events(cfg: dict, panel: pd.DataFrame) -> tuple[dict, dict]:
+    """AM22(a) execution-date split-unit event ordering and audit.
+
+    The conversion factors themselves are reused verbatim from
+    ``mcap.build_share_unit_factors``.  Their detection keys are share-filing
+    ordering dates, so this function overlays exact split ex-dates from
+    market_corporate_actions when a provider split row (a) falls within the
+    AM15 +/-120-day corroboration horizon around the share-print interval that
+    detected the AM7 event and (b) matches the validated share-count factor
+    within 5%.  Without a match, the AM7
+    ordering date is retained and disclosed as a fallback.
+    """
+    from .mcap import (build_share_unit_factors, preferred_share_events,
+                       quantify_fallback)
+
+    rpath = _out(cfg, "pit_regime.parquet")
+    if not rpath.exists():
+        return {}, {"error": f"{rpath} absent", "n_factor_events": 0}
+    regime = pd.read_parquet(rpath)
+    cfg_m = cfg.get("mcap", {}) or {}
+    fb = quantify_fallback(regime, cfg_m)
+    share_events = preferred_share_events(regime, cfg_m, not fb["fallback_rejected"])
+    upath = _out(cfg, cfg.get("paths", {}).get("universe", "universe.parquet"))
+    if upath.exists():
+        active = sorted(pd.read_parquet(upath)["ticker"].unique())
+    else:
+        active = sorted(pd.Series(panel["Ticker"]).unique())
+    dates = pd.DatetimeIndex(sorted(panel["Date"].unique()))
+    factors, _unval, audit = build_share_unit_factors(
+        share_events, dates, cfg_m, active_universe_tickers=active)
+    timing_rows = _market_split_timing_rows()
+    timed: dict[str, list] = {}
+    timing_audit_rows = []
+    n_exact = 0
+    n_fallback = 0
+    for t, events in factors.items():
+        sh = share_events.get(t, pd.DataFrame(columns=["effective_date", "value"]))
+        sh = sh.sort_values("effective_date") if not sh.empty else sh
+        sh_dates = list(pd.to_datetime(sh.get("effective_date", pd.Series(dtype="datetime64[ns]"))))
+        for det_date, factor in sorted(events):
+            det_date = pd.Timestamp(det_date)
+            prior = max([d for d in sh_dates if d < det_date], default=det_date - pd.Timedelta(days=180))
+            matches = []
+            for ex_date, tf, provider_type in timing_rows.get(t, []):
+                # Share counts reach the PIT regime only when filed, often one
+                # or more quarters after the economic ex-date.  Use the same
+                # +/-120d corroboration horizon as AM15 rather than requiring
+                # the ex-date to fall inside the filing-print interval itself.
+                if not (prior - pd.Timedelta(days=120) <= ex_date <= det_date + pd.Timedelta(days=120)):
+                    continue
+                if abs(tf / float(factor) - 1.0) <= 0.05 + 1e-12:
+                    matches.append((ex_date, tf, provider_type))
+            if matches:
+                # Deterministic: closest in time to the detection interval midpoint,
+                # then earliest ex-date for exact ties.
+                mid = prior + (det_date - prior) / 2
+                matches.sort(key=lambda x: (abs(x[0] - mid), x[0]))
+                ex_date, tf, provider_type = matches[0]
+                boundary = ex_date
+                source = "market_corporate_actions_ex_date"
+                n_exact += 1
+            else:
+                tf, provider_type = np.nan, ""
+                boundary = det_date
+                source = "am7_share_ordering_date_fallback"
+                n_fallback += 1
+            timed.setdefault(t, []).append((boundary, float(factor)))
+            timing_audit_rows.append({
+                "ticker": t, "factor": float(factor), "share_detection_date": det_date,
+                "execution_boundary_date": boundary, "timing_source": source,
+                "provider_factor": float(tf) if np.isfinite(tf) else None,
+                "provider_event_type": provider_type,
+                "share_interval_start": prior, "share_interval_end": det_date,
+            })
+    for t in timed:
+        timed[t] = sorted(timed[t], key=lambda x: pd.Timestamp(x[0]))
+    audit_out = {
+        "method": "AM22 AM7 factors with exact market split ex-date execution boundaries when factor-matched",
+        "n_factor_events": int(sum(len(v) for v in timed.values())),
+        "n_exact_ex_date_boundaries": int(n_exact),
+        "n_share_ordering_fallback_boundaries": int(n_fallback),
+        "events": timing_audit_rows,
+        "am7_event_count": int(len((audit or {}).get("events", []))),
+    }
+    return timed, audit_out
 
 
 def experiment_c_week_costs(dv_d: pd.Series, tercile: int,
@@ -1083,7 +1227,7 @@ def run_experiments(cfg: dict, panel: pd.DataFrame) -> dict:
     from .backtest import run_backtest, _load_matrix
     from .book import simulate_sw
     from .experiments import (apply_book_cost_model, artifact_hashes, claim_holdout_once,
-                              gate_a, gate_c, holdout_selection, holdout_start_date,
+                              compute_verdict, gate_a, gate_c, holdout_selection, holdout_start_date,
                               ou_sscores, pca_residuals, per_trade_expectancy,
                               preholdout_feat_mask, record_holdout_result,
                               reprice_ou_trades_retail, retail_settings,
@@ -1109,7 +1253,8 @@ def run_experiments(cfg: dict, panel: pd.DataFrame) -> dict:
     lab5["date"] = pd.to_datetime(lab5["date"]).astype("datetime64[ns]")
     from .prices import pivot
     raw_close = pivot(panel, "RawClose") if "RawClose" in panel.columns else pivot(panel, "Close")
-    exec_prices = execution_open_prices_by_decision_date(panel)
+    unit_factors, unit_factor_audit = execution_unit_factor_events(cfg, panel)
+    exec_prices = execution_open_prices_by_decision_date(panel, unit_factors=unit_factors)
     dv = (raw_close * pivot(panel, "Volume")).rolling(20, min_periods=20).median()
     primary_cost_model = selected_cost_model(cfg)
     retail_cfg = retail_settings(cfg)
@@ -1119,6 +1264,7 @@ def run_experiments(cfg: dict, panel: pd.DataFrame) -> dict:
         "retail_config": retail_cfg,
         "book_size_sensitivity_dollars": (cfg.get("retail", {}) or {}).get(
             "sensitivity_book_sizes_dollars", [100000, 250000, 500000]),
+        "execution_unit_factor_audit": unit_factor_audit,
     }
     min_weeks = cfg.get("experiments", {}).get("min_ic_weeks", 100)
 
@@ -1184,6 +1330,9 @@ def run_experiments(cfg: dict, panel: pd.DataFrame) -> dict:
                                    "gate_pass": bool(gate_a(ic_a, sh_bs, min_weeks)["gate_pass"]),
                                    "mean_cost_bps_book": float(wk_bs["cost"].mean() * 1e4) if len(wk_bs) else np.nan,
                                    "participation_max": audit_bs.get("max_participation"),
+                                   "participation_pass": bool(audit_bs.get("participation_pass", False)),
+                                   "zero_impact_verdict": ("ZERO-IMPACT-PARTICIPATION-PASS" if audit_bs.get("participation_pass", False)
+                                                           else "INVALID-IMPACT-UNVERIFIED"),
                                    "commission_share_partial_adjustment": audit_bs.get("commission_share_partial_adjustment"),
                                    "commission_share_full_rebalance": audit_bs.get("commission_share_full_rebalance")})
     out["A"] = {"gate": ga, "n_infeasible": diag_a["n_infeasible_rebalances"],
@@ -1259,8 +1408,25 @@ def run_experiments(cfg: dict, panel: pd.DataFrame) -> dict:
         fridays, ss_fri, lab5, dv, cm, thr,
         groups=groups, entry_dates=entry_fridays,
         prices=exec_prices, position_weight=b_position_weight)
+
+    retail_section = cfg.get("retail", {}) or {}
+    ticket_grid = [float(x) for x in retail_section.get(
+        "b_ticket_grid_dollars", [1000.0, 2500.0, 5000.0, 8000.0])]
+    if any(x > 8000.0 + 1e-12 for x in ticket_grid):
+        raise ValueError("AM22 user lock violated: experiment-B ticket grid may not exceed USD 8000")
+    primary_ticket = float(retail_section.get("b_primary_ticket_dollars", 5000.0))
+    if primary_ticket > 8000.0 + 1e-12:
+        raise ValueError("AM22 user lock violated: primary experiment-B ticket may not exceed USD 8000")
+    if primary_ticket not in ticket_grid:
+        ticket_grid.append(primary_ticket)
+        ticket_grid = sorted(set(ticket_grid))
+
+    # AM22(c): the explicit ticket is the gate measurement.  The former
+    # name_cap x book calculation is retained only as a labelled optimistic
+    # lower-bound comparison because the $1 minimum is nonlinear in ticket size.
     trades_ret, weekly_b_ret, retail_b_audit = reprice_ou_trades_retail(
-        trades_inst, weekly_b_inst, retail_cfg, position_weight=b_position_weight)
+        trades_inst, weekly_b_inst, retail_cfg, position_weight=b_position_weight,
+        ticket_dollars=primary_ticket)
 
     def _b_gate_eval(trades_x, n_boot: int = 500):
         res = (per_trade_expectancy(trades_x, n_boot=n_boot) if len(trades_x)
@@ -1282,21 +1448,69 @@ def run_experiments(cfg: dict, panel: pd.DataFrame) -> dict:
             "audit": retail_b_audit,
         },
     }
-    # Book-size sensitivity reprices the same cost-independent trade tape.
+    b_cost["retail"]["gate"].update({
+        "ticket_dollars": primary_ticket,
+        "book_size_dollars": float(retail_cfg["book_size_dollars"]),
+        "gate_statement": (f"B {'passes' if b_cost['retail']['gate'].get('gate_pass') else 'fails'} "
+                           f"at ticket size ${primary_ticket:,.0f} within book-size "
+                           f"${float(retail_cfg['book_size_dollars']):,.0f}"),
+        "cap_weight_pricing_excluded_from_gate": True,
+    })
+
+    # AM22(c): full ticket x book grid.  Each cell carries its own explicit
+    # pass/fail statement, participation binding, and position-count feasibility.
     b_size_sensitivity = []
+    max_open_positions = int(weekly_b_inst["n_open"].max()) if len(weekly_b_inst) and "n_open" in weekly_b_inst else 0
     for bs in cost_model_comparison["book_size_sensitivity_dollars"]:
-        tr_bs, wk_bs, au_bs = reprice_ou_trades_retail(
+        for tick in ticket_grid:
+            tr_bs, wk_bs, au_bs = reprice_ou_trades_retail(
+                trades_inst, weekly_b_inst, retail_cfg, position_weight=b_position_weight,
+                book_size_dollars=float(bs), ticket_dollars=float(tick))
+            gate_bs = _b_gate_eval(tr_bs, n_boot=0)   # sensitivity needs ratio/gate, not another bootstrap CI
+            part_pass = bool(au_bs.get("participation_pass", False))
+            allowed_positions = int(float(bs) // float(tick))
+            feasible = bool(max_open_positions <= allowed_positions)
+            b_size_sensitivity.append({
+                "book_size_dollars": float(bs),
+                "ticket_dollars": float(tick),
+                "expectancy_cost_ratio": gate_bs.get("ratio", np.nan),
+                "mean_cost_bps": gate_bs.get("mean_cost_bps", np.nan),
+                "mean_net_bps": gate_bs.get("mean_net_bps", np.nan),
+                "gate_pass": bool(gate_bs.get("gate_pass", False)),
+                "gate_statement": (f"B {'passes' if gate_bs.get('gate_pass') else 'fails'} at ticket size "
+                                    f"${float(tick):,.0f} within book-size ${float(bs):,.0f}"),
+                "net_sharpe_2x": validation_sharpe_2x(wk_bs) if len(wk_bs) > 8 else np.nan,
+                "participation_max": au_bs.get("max_participation"),
+                "participation_pass": part_pass,
+                "zero_impact_verdict": ("ZERO-IMPACT-PARTICIPATION-PASS" if part_pass
+                                        else "INVALID-IMPACT-UNVERIFIED"),
+                "max_concurrent_positions_observed": max_open_positions,
+                "max_positions_allowed_at_1x": allowed_positions,
+                "position_count_feasible_at_1x": feasible,
+                "position_feasibility_disclosure": (
+                    f"${float(tick):,.0f} tickets in a ${float(bs):,.0f} book imply at most "
+                    f"{allowed_positions} concurrent positions at 1x; observed maximum was "
+                    f"{max_open_positions}"),
+                "same_session_reversal_net_orders": au_bs.get("same_session_reversal_net_orders"),
+                "commission_share_partial_adjustment": au_bs.get("commission_share_partial_adjustment"),
+                "commission_share_full_rebalance": au_bs.get("commission_share_full_rebalance")})
+
+    cap_weight_lower_bound = []
+    for bs in cost_model_comparison["book_size_sensitivity_dollars"]:
+        tr_lb, _wk_lb, au_lb = reprice_ou_trades_retail(
             trades_inst, weekly_b_inst, retail_cfg, position_weight=b_position_weight,
             book_size_dollars=float(bs))
-        gate_bs = _b_gate_eval(tr_bs, n_boot=0)   # sensitivity needs ratio/gate, not another bootstrap CI
-        b_size_sensitivity.append({"book_size_dollars": float(bs),
-                                   "expectancy_cost_ratio": gate_bs.get("ratio", np.nan),
-                                   "mean_cost_bps": gate_bs.get("mean_cost_bps", np.nan),
-                                   "gate_pass": bool(gate_bs.get("gate_pass", False)),
-                                   "net_sharpe_2x": validation_sharpe_2x(wk_bs) if len(wk_bs) > 8 else np.nan,
-                                   "participation_max": au_bs.get("max_participation"),
-                                   "commission_share_partial_adjustment": au_bs.get("commission_share_partial_adjustment"),
-                                   "commission_share_full_rebalance": au_bs.get("commission_share_full_rebalance")})
+        gate_lb = _b_gate_eval(tr_lb, n_boot=0)
+        cap_weight_lower_bound.append({
+            "book_size_dollars": float(bs),
+            "ticket_dollars": float(b_position_weight * float(bs)),
+            "expectancy_cost_ratio": gate_lb.get("ratio", np.nan),
+            "mean_cost_bps": gate_lb.get("mean_cost_bps", np.nan),
+            "label": "LOWER-BOUND-ONLY-NOT-GATE-MEASUREMENT",
+            "participation_max": au_lb.get("max_participation"),
+            "participation_pass": au_lb.get("participation_pass"),
+        })
+
     exp_b = b_cost[primary_cost_model]["gate"]
     weekly_b = b_cost[primary_cost_model]["weekly"]
     trades_df = b_cost[primary_cost_model]["trades"]
@@ -1308,14 +1522,19 @@ def run_experiments(cfg: dict, panel: pd.DataFrame) -> dict:
                                            "cost_audit": b_cost[m]["audit"]}
                                        for m in b_cost},
                 "retail_book_size_sensitivity": b_size_sensitivity,
+                "ticket_grid_dollars": ticket_grid,
+                "primary_ticket_dollars": primary_ticket,
+                "cap_weight_lower_bound": cap_weight_lower_bound,
+                "position_count_feasibility_disclosure": (
+                    "max_positions_allowed_at_1x = floor(book_size / ticket); observed max concurrent "
+                    "OU positions are disclosed per grid cell"),
                 "n_validation_weeks": int(len(weekly_b)),
                 "validation_fold_years": sorted(val_years),
                 "entry_date_min": str(entry_fridays.min().date()) if len(entry_fridays) else None,
                 "entry_date_max": str(entry_fridays.max().date()) if len(entry_fridays) else None,
                 "simulation_timeline_max": str(fridays.max().date()) if len(fridays) else None}
     print(f"  exp B ({primary_cost_model}): trades={exp_b['n_trades']} ratio={exp_b.get('ratio', float('nan')):.2f} "
-          f"sharpe2x={sharpe_b_2x:.2f} gate={exp_b['gate_pass']}")
-
+          f"ticket=${primary_ticket:,.0f} sharpe2x={sharpe_b_2x:.2f} gate={exp_b['gate_pass']}")
     # ---------- Experiment C — liquidity/cost study ----------
     # certified-book (score-weighted) net alpha per ADV tercile at 1x exact
     # per-traded-name ADV-scaled cost on REALIZED position changes; validation
@@ -1352,6 +1571,9 @@ def run_experiments(cfg: dict, panel: pd.DataFrame) -> dict:
                                    "gate_pass": bool(gate_bs.get("gate_pass", False)),
                                    "tercile_net_mean": {int(r["tercile"]): r.get("net_mean") for r in rows_bs},
                                    "participation_max": (audit_bs.get("retail") or {}).get("max_participation"),
+                                   "participation_pass": bool((audit_bs.get("retail") or {}).get("participation_pass", False)),
+                                   "zero_impact_verdict": ("ZERO-IMPACT-PARTICIPATION-PASS" if (audit_bs.get("retail") or {}).get("participation_pass", False)
+                                                           else "INVALID-IMPACT-UNVERIFIED"),
                                    "commission_share_partial_adjustment": (audit_bs.get("retail") or {}).get("commission_share_partial_adjustment"),
                                    "commission_share_full_rebalance": (audit_bs.get("retail") or {}).get("commission_share_full_rebalance")})
     terc_rows = c_cost[primary_cost_model]["tercile_stats"]
@@ -1412,13 +1634,33 @@ def run_experiments(cfg: dict, panel: pd.DataFrame) -> dict:
         max(sens_part_values) if sens_part_values else np.nan)
     combined_retail_audit["participation_pass_at_sensitivity_book_sizes"] = bool(
         sens_part_values and max(sens_part_values) < 0.01)
+    combined_retail_audit["zero_impact_verdict"] = (
+        "ZERO-IMPACT-PARTICIPATION-PASS" if combined_retail_audit["participation_pass_at_sensitivity_book_sizes"]
+        else "INVALID-IMPACT-UNVERIFIED")
+    participation_by_book: dict[float, dict] = {}
+    for sens in [a_size_sensitivity, b_size_sensitivity, c_size_sensitivity]:
+        for row in sens:
+            bs = float(row.get("book_size_dollars", np.nan))
+            v = row.get("participation_max")
+            if not np.isfinite(bs) or not isinstance(v, (int, float)) or not np.isfinite(v):
+                continue
+            rec = participation_by_book.setdefault(bs, {"book_size_dollars": bs, "max_participation": 0.0})
+            rec["max_participation"] = max(float(rec["max_participation"]), float(v))
+    for rec in participation_by_book.values():
+        rec["participation_pass"] = bool(rec["max_participation"] < 0.01)
+        rec["zero_impact_verdict"] = ("ZERO-IMPACT-PARTICIPATION-PASS" if rec["participation_pass"]
+                                      else "INVALID-IMPACT-UNVERIFIED")
+    combined_retail_audit["participation_by_book_size"] = [
+        participation_by_book[k] for k in sorted(participation_by_book)]
     combined_retail_audit["components"] = {
         "A": {k: a_cost["retail"]["audit"].get(k) for k in [
             "max_participation", "participation_pass", "commission_usd", "spread_usd", "cat_fee_usd",
             "commission_share_partial_adjustment", "commission_share_full_rebalance"]},
         "B": {k: b_cost["retail"]["audit"].get(k) for k in [
             "max_participation", "participation_pass", "commission_usd", "spread_usd", "cat_fee_usd",
-            "position_weight_assumption", "position_sizing_disclosure"]},
+            "position_weight_assumption", "position_sizing_disclosure", "ticket_dollars",
+            "ticket_is_explicit_choice", "cap_weight_pricing_status", "same_session_reversal_net_orders",
+            "inventory_accounting"]},
         "C": {k: (c_cost["retail"]["audit"].get("retail") or {}).get(k) for k in [
             "max_participation", "participation_pass", "commission_usd", "spread_usd", "cat_fee_usd",
             "commission_share_partial_adjustment", "commission_share_full_rebalance"]},
@@ -1508,6 +1750,41 @@ def run_experiments(cfg: dict, panel: pd.DataFrame) -> dict:
                                      "reason": "no holdout evaluation — selection hierarchy "
                                                "did not select a deployable configuration"}
         print("  no holdout evaluation per R5.5 (locked window untouched)")
+
+    # AM22(f): the experiments machine artifact itself carries the dual-cost
+    # verdict interpretations, not only the later markdown/report JSON.  The
+    # alternate model remains explicitly counterfactual if its selection would
+    # have touched the one-shot holdout.
+    dual_verdicts = {}
+    for model in ["retail", "institutional"]:
+        em = dict(out)
+        for name in ["A", "B", "C"]:
+            node = dict(out.get(name) or {})
+            res = (node.get("cost_model_results") or {}).get(model) or {}
+            if res.get("gate") is not None:
+                node["gate"] = res["gate"]
+            em[name] = node
+        em["selection"] = selections.get(model) or {}
+        if model != primary_cost_model:
+            em["holdout"] = None
+            em["holdout_access_log"] = {
+                "reason": "counterfactual cost-model comparison only; one-shot holdout is reserved for the primary cost model"}
+        vv = compute_verdict(em)
+        if model != primary_cost_model and (selections.get(model) or {}).get("touch_holdout"):
+            vv = dict(vv)
+            vv["verdict"] = "COUNTERFACTUAL-SELECTION-NOT-CERTIFIED"
+        if model == "retail":
+            primary_book = float(retail_cfg.get("book_size_dollars", 250000.0))
+            for brow in combined_retail_audit.get("participation_by_book_size") or []:
+                if abs(float(brow.get("book_size_dollars", 0.0)) - primary_book) < 1e-9 and not brow.get("participation_pass", False):
+                    vv = dict(vv)
+                    vv["verdict"] = "INVALID-IMPACT-UNVERIFIED"
+                    vv["body"] = (vv.get("body", "") +
+                                  " Retail zero-impact accounting is not certified at this book size because the binding participation audit breached 1%.")
+                    break
+        dual_verdicts[model] = vv
+    cost_model_comparison["cost_model_verdicts"] = dual_verdicts
+    out["cost_model_comparison"] = cost_model_comparison
 
     (_out(cfg, "experiments_report.json")).write_text(
         json.dumps({k: v for k, v in out.items()}, indent=2, default=str))

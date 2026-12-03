@@ -2458,3 +2458,130 @@ def test_ou_terminal_force_close_cost_event_included_in_weekly_cost():
     assert len(weekly.loc[1, "cost_events"]) == 1
     assert weekly.loc[1, "cost"] == pytest.approx(50.0 / 1e4)
     assert weekly.loc[1, "cost_2x"] == pytest.approx(100.0 / 1e4)
+
+
+# ---------- P41-T33 — v14 AM22 retail cost correctness regression tests ----------
+
+def test_am22_execution_unit_boundary_exact_split_effective_session():
+    """u(D) is evaluated at the EXECUTION session: the decision row before a
+    split executes post-split, while the prior decision row executes pre-split."""
+    from stock_fundamental.statarb.pipeline41 import execution_open_prices_by_decision_date
+    days = pd.bdate_range("2024-01-04", periods=3)  # Thu/Fri/Mon; split effective Mon
+    panel = pd.DataFrame([
+        {"Date": d, "Ticker": "A", "Open": 25.0, "Close": 25.0, "RawClose": 25.0, "Volume": 1e6}
+        for d in days
+    ])
+    factors = {"A": [(days[2], 4.0)]}
+    px = execution_open_prices_by_decision_date(panel, unit_factors=factors)
+    # Thu decision executes Friday pre-split: 25 current units x u=4 = 100 historical dollars.
+    assert px.loc[days[0], "A"] == pytest.approx(100.0, rel=1e-12)
+    # Friday decision executes Monday, the split-effective session: post-split units u=1.
+    assert px.loc[days[1], "A"] == pytest.approx(25.0, rel=1e-12)
+
+
+def test_am22_real_data_split_execution_regressions_aapl_cmg_ge():
+    """Production-data regressions for AAPL 4:1, CMG 50:1, and GE 1:8 reverse.
+
+    The same execution print is compared in current adjusted units versus AM22
+    historical traded units, so fixed-notional share-count conversion differs by
+    exactly u at each pre-split execution.  Boundary rows are the split-effective
+    executions themselves and must have u=1.
+    """
+    from stock_fundamental.statarb.pipeline41 import (execution_open_prices_by_decision_date,
+                                                       execution_unit_factor_events)
+    from stock_fundamental.statarb.prices import load_config
+    panel_path = "data/output/statarb/price_panel.parquet"
+    regime_path = "data/output/statarb/pit_regime.parquet"
+    if not (__import__("pathlib").Path(panel_path).exists() and __import__("pathlib").Path(regime_path).exists()):
+        pytest.skip("production statarb panel/regime unavailable")
+    cfg = load_config()
+    cols = ["Date", "Ticker", "Open", "Close", "RawClose", "Volume"]
+    panel = pd.read_parquet(panel_path, columns=cols)
+    factors, audit = execution_unit_factor_events(cfg, panel)
+    hist = execution_open_prices_by_decision_date(panel, unit_factors=factors)
+    adjusted = execution_open_prices_by_decision_date(panel)
+    cases = [
+        # ticker, pre-split decision date, boundary decision date, u pre, approximate pre historical price
+        ("AAPL", "2020-08-27", "2020-08-28", 4.0, 500.0),   # executions 08-28 pre / 08-31 split-effective
+        ("CMG", "2024-06-21", "2024-06-25", 50.0, 3200.0),  # executions 06-24 pre / 06-26 split-effective
+        ("GE", "2021-07-29", "2021-07-30", 0.125, 8.0),     # executions 07-30 pre / 08-02 reverse-effective
+    ]
+    notional = 3200.0
+    for ticker, pre_decision, boundary_decision, u_expected, approx_pre_px in cases:
+        dp = pd.Timestamp(pre_decision)
+        db = pd.Timestamp(boundary_decision)
+        ratio_pre = adjusted.loc[dp, ticker] / hist.loc[dp, ticker]
+        assert ratio_pre == pytest.approx(1.0 / u_expected, rel=1e-10)
+        assert hist.loc[dp, ticker] == pytest.approx(approx_pre_px, rel=0.08)
+        assert hist.loc[db, ticker] == pytest.approx(adjusted.loc[db, ticker], rel=1e-12)
+        shares_hist = notional / hist.loc[dp, ticker]
+        shares_uncorrected = notional / adjusted.loc[dp, ticker]
+        assert shares_hist / shares_uncorrected == pytest.approx(1.0 / u_expected, rel=1e-10)
+    events = {(e["ticker"], str(pd.Timestamp(e["execution_boundary_date"]).date())): e
+              for e in audit["events"]}
+    assert ("AAPL", "2020-08-31") in events
+    assert ("CMG", "2024-06-26") in events
+    assert ("GE", "2021-08-02") in events
+    assert events[("CMG", "2024-06-26")]["factor"] == pytest.approx(50.0)
+    assert events[("GE", "2021-08-02")]["factor"] == pytest.approx(0.125)
+
+
+def test_am22_ou_exit_liquidates_entry_inventory_not_fresh_exit_dollar_size():
+    """A $2,500/100 = 25-share entry liquidates exactly 25 shares at exit 110;
+    exit fees use 25 shares and $2,750 market value, not a fresh 22.727-share ticket."""
+    from stock_fundamental.statarb.experiments import simulate_ou_trades, reprice_ou_trades_retail
+    fridays = pd.date_range("2024-01-05", periods=2, freq="7D")
+    ss = pd.DataFrame({"A": [-2.0, 0.0]}, index=fridays)
+    lab = pd.DataFrame({"date": fridays, "ticker": "A", "fwd_ret": [0.10, 0.0]})
+    dv = pd.DataFrame({"A": [1e9, 1e9]}, index=fridays)
+    px = pd.DataFrame({"A": [100.0, 110.0]}, index=fridays)
+    trades, weekly = simulate_ou_trades(
+        fridays, ss, lab, dv, {"base_bps": 0.0, "k_bps_adv_millions": 0.0},
+        1.5, prices=px, position_weight=0.01)
+    tr, _wk, audit = reprice_ou_trades_retail(
+        trades, weekly, {"book_size_dollars": 250000.0, "spread_s0": 0.0, "spread_s1": 0.0},
+        position_weight=0.01, ticket_dollars=2500.0)
+    assert tr.loc[0, "entry_shares"] == pytest.approx(25.0, rel=1e-12)
+    assert tr.loc[0, "exit_shares"] == pytest.approx(25.0, rel=1e-12)
+    assert tr.loc[0, "exit_notional_usd"] == pytest.approx(2750.0, rel=1e-12)
+    assert audit["ticket_dollars"] == pytest.approx(2500.0)
+    assert audit["inventory_accounting"].startswith("entry shares = ticket dollars")
+
+
+def test_am22_same_session_reversal_is_one_net_order_and_carries_inventory():
+    """Long 25 -> short 25 in one session is a single sell of 50 shares: one
+    $1 minimum commission allocated across the two legs, and the short keeps
+    the same 25-share inventory through its later exit."""
+    from stock_fundamental.statarb.experiments import simulate_ou_trades, reprice_ou_trades_retail
+    fridays = pd.date_range("2024-01-05", periods=2, freq="7D")
+    ss = pd.DataFrame({"A": [-2.0, 2.0]}, index=fridays)  # long, then reverse short
+    lab = pd.DataFrame({"date": fridays, "ticker": "A", "fwd_ret": [0.10, 0.0]})
+    dv = pd.DataFrame({"A": [1e9, 1e9]}, index=fridays)
+    px = pd.DataFrame({"A": [100.0, 110.0]}, index=fridays)
+    trades, weekly = simulate_ou_trades(
+        fridays, ss, lab, dv, {"base_bps": 0.0, "k_bps_adv_millions": 0.0},
+        1.5, prices=px, position_weight=0.01)
+    tr, _wk, audit = reprice_ou_trades_retail(
+        trades, weekly, {"book_size_dollars": 250000.0, "spread_s0": 0.0, "spread_s1": 0.0},
+        position_weight=0.01, ticket_dollars=2500.0)
+    assert tr.loc[1, "entry_shares"] == pytest.approx(25.0, rel=1e-12)
+    assert tr.loc[1, "exit_shares"] == pytest.approx(25.0, rel=1e-12)
+    assert tr.loc[0, "exit_commission_usd"] == pytest.approx(0.5, rel=1e-12)
+    assert tr.loc[1, "entry_commission_usd"] == pytest.approx(0.5, rel=1e-12)
+    assert tr.loc[0, "exit_commission_usd"] + tr.loc[1, "entry_commission_usd"] == pytest.approx(1.0)
+    assert audit["same_session_reversal_net_orders"] == 1
+    assert audit["same_session_reversal_netting_savings_usd"] == pytest.approx(1.0, rel=1e-12)
+
+
+def test_am22_participation_breach_marks_zero_impact_invalid_unverified():
+    from stock_fundamental.statarb.experiments import retail_cost_for_trades_detailed, summarize_retail_cost_audits
+    detail = {"X": {"signed_change": 0.01, "previous_weight": 0.0,
+                    "new_weight": 0.01, "target_weight": 0.01, "trade_type": "entry"}}
+    _cost, audit = retail_cost_for_trades_detailed(
+        {"X": 0.01}, {"X": 100.0}, {"X": 0.1},
+        {"book_size_dollars": 500000.0, "spread_s0": 0.0, "spread_s1": 0.0},
+        positions={"X": 0.01}, traded_detail=detail)
+    assert audit["max_participation"] > 0.01
+    summary = summarize_retail_cost_audits([audit])
+    assert not summary["participation_pass"]
+    assert summary["zero_impact_verdict"] == "INVALID-IMPACT-UNVERIFIED"

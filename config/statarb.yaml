@@ -139,6 +139,10 @@ statarb:
     taf_per_share: 0.000166        # sell-side FINRA TAF, dollars per share
     cat_per_share: 0.000003        # CAT pass-through, dollars per share, both sides
     sensitivity_book_sizes_dollars: [100000, 250000, 500000]
+    # AM22(c): Experiment-B ticket size is an explicit retail choice variable,
+    # not the uncertified portfolio name cap.  User-locked cap: no ticket > $8k.
+    b_ticket_grid_dollars: [1000, 2500, 5000, 8000]
+    b_primary_ticket_dollars: 5000
 
   # P4.1 R4 — PIT hardening
   pit_hardening:

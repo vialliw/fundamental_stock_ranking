@@ -352,7 +352,7 @@ def write_report41(cfg: dict, results: dict) -> Path:
             lines += [
                 f"- primary cost model: `{primary}` (config `cost_model.model`)",
                 f"- retail book size: ${float(rcfg.get('book_size_dollars', 250000.0)):,.0f}",
-                "- commission: exact IBKR Fixed per trade, `min(max($1.00, $0.005 x shares), 1% x trade value)`, shares = notional/raw executable price; production prices are next-session raw opens aligned to the decision date",
+                "- commission: exact IBKR Fixed per trade, `min(max($1.00, $0.005 x shares), 1% x trade value)`, shares = notional/historical-traded-unit executable price; production prices are next-session opens aligned to the decision date and converted by AM7 split-unit factors at the execution session",
                 f"- pass-throughs: SEC rate {rcfg.get('sec_fee_rate')} x notional (sell-side) + TAF {rcfg.get('taf_per_share')} x shares (sell-side) + CAT {rcfg.get('cat_per_share')} x shares (both sides)",
                 f"- half-spread proxy: {rcfg.get('spread_s0')} + {rcfg.get('spread_s1')} / sqrt(ADV $mm) bps per side",
                 "- market impact: zero at retail scale, audited by position/ADV participation rather than assumed",
@@ -365,8 +365,9 @@ def write_report41(cfg: dict, results: dict) -> Path:
             lines += [
                 "### retail zero-impact and commission decomposition audit", "",
                 f"- maximum position/ADV participation across costed trades: {_fmt(ra.get('max_participation'), pct=True)} "
-                f"({'PASS <1%' if ra.get('participation_pass') else 'FAIL >=1%'}); "
-                f"max across 100k/250k/500k sensitivity: {_fmt(ra.get('max_participation_at_sensitivity_book_sizes'), pct=True)}",
+                f"({'PASS <1%' if ra.get('participation_pass') else 'INVALID-IMPACT-UNVERIFIED'}); "
+                f"max across sensitivity book sizes: {_fmt(ra.get('max_participation_at_sensitivity_book_sizes'), pct=True)}; "
+                f"binding zero-impact verdict: {ra.get('zero_impact_verdict', 'INVALID-IMPACT-UNVERIFIED')}",
                 f"- total commission/spread/SEC/TAF/CAT dollars: {_fmt(ra.get('commission_usd'))} / "
                 f"{_fmt(ra.get('spread_usd'))} / {_fmt(ra.get('sec_fee_usd'))} / {_fmt(ra.get('taf_usd'))} / {_fmt(ra.get('cat_fee_usd'))}",
                 f"- commission share partial-adjustment vs full-rebalance/lifecycle: "
@@ -381,6 +382,16 @@ def write_report41(cfg: dict, results: dict) -> Path:
                 f"- aggregation caveat: {ra.get('aggregation_disclosure')}",
                 "",
             ]
+            book_rows = []
+            for brow in ra.get("participation_by_book_size") or []:
+                book_rows.append(
+                    f"| ${float(brow.get('book_size_dollars', 0.0)):,.0f} | "
+                    f"{_fmt(brow.get('max_participation'), pct=True)} | "
+                    f"{'PASS <1%' if brow.get('participation_pass') else 'FAIL >=1%'} | "
+                    f"{brow.get('zero_impact_verdict', 'INVALID-IMPACT-UNVERIFIED')} |")
+            if book_rows:
+                lines += ["| book size | max participation | participation audit | zero-impact verdict |",
+                          "|---|---|---|---|"] + book_rows + [""]
             comp_rows = []
             for comp_name in ["A", "B", "C"]:
                 compx = (ra.get("components") or {}).get(comp_name) or {}
@@ -414,6 +425,16 @@ def write_report41(cfg: dict, results: dict) -> Path:
                     em["holdout_access_log"] = {
                         "reason": "counterfactual cost-model comparison only; one-shot holdout is reserved for the primary retail/selected cost model"}
                 vv_m = compute_verdict(em)
+                if m == "retail":
+                    primary_book = float(rcfg.get("book_size_dollars", 250000.0))
+                    for brow in ra.get("participation_by_book_size") or []:
+                        if abs(float(brow.get("book_size_dollars", 0.0)) - primary_book) < 1e-9 and not brow.get("participation_pass", False):
+                            vv_m = dict(vv_m)
+                            vv_m["verdict"] = "INVALID-IMPACT-UNVERIFIED"
+                            vv_m["body"] = (vv_m.get("body", "") +
+                                            " Retail zero-impact accounting is not certified at this book size because the "
+                                            "binding participation audit breached 1%; impact is unverified rather than silently zero.")
+                            break
                 if m != primary and ((cmc.get("selections") or {}).get(m) or {}).get("touch_holdout"):
                     # The alternate model is a counterfactual comparison: its validation
                     # selection is shown, but the single locked-holdout touch is reserved
@@ -446,10 +467,35 @@ def write_report41(cfg: dict, results: dict) -> Path:
                       f"- divergence explanation: {div.get('explanation')}",
                       f"- observed gate/selection differences: {div.get('gate_differences') or 'none'}",
                       ""]
+            b_grid = (exp.get("B") or {}).get("retail_book_size_sensitivity") or []
+            if b_grid and any("ticket_dollars" in row for row in b_grid):
+                lines += ["#### experiment B retail ticket x book grid (AM22 gate measurement)", "",
+                          "| book | ticket | expectancy/cost | mean cost bps | gate statement | zero-impact verdict | feasible at 1x |",
+                          "|---|---|---|---|---|---|---|"]
+                for row in b_grid:
+                    lines.append(
+                        f"| ${float(row.get('book_size_dollars', 0.0)):,.0f} | "
+                        f"${float(row.get('ticket_dollars', 0.0)):,.0f} | "
+                        f"{_fmt(row.get('expectancy_cost_ratio'))} | {_fmt(row.get('mean_cost_bps'))} | "
+                        f"{row.get('gate_statement')} | {row.get('zero_impact_verdict')} | "
+                        f"{'yes' if row.get('position_count_feasible_at_1x') else 'no'} "
+                        f"({row.get('max_concurrent_positions_observed')}/{row.get('max_positions_allowed_at_1x')} observed/allowed) |")
+                lines.append("")
+                lb_rows = (exp.get("B") or {}).get("cap_weight_lower_bound") or []
+                if lb_rows:
+                    lines += ["Cap-weight pricing is shown only as an optimistic nonlinear-commission lower bound and is **not** a gate measurement:", "",
+                              "| book | cap-weight ticket | expectancy/cost lower-bound | label |",
+                              "|---|---|---|---|"]
+                    for row in lb_rows:
+                        lines.append(
+                            f"| ${float(row.get('book_size_dollars', 0.0)):,.0f} | "
+                            f"${float(row.get('ticket_dollars', 0.0)):,.0f} | "
+                            f"{_fmt(row.get('expectancy_cost_ratio'))} | {row.get('label')} |")
+                    lines.append("")
             for name in ["A", "B", "C"]:
                 sens = (exp.get(name) or {}).get("retail_book_size_sensitivity") or []
                 if sens:
-                    lines += [f"#### experiment {name} retail book-size sensitivity", "", "```json",
+                    lines += [f"#### experiment {name} retail book-size sensitivity machine payload", "", "```json",
                               json.dumps(sens, indent=2, default=str)[:1800], "```", ""]
         sel = exp.get("selection") or {}
         lines += ["### R5.5 selection", "",

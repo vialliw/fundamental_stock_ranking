@@ -117,6 +117,7 @@ def simulate_ou_trades(fridays: pd.DatetimeIndex, ss_fri: pd.DataFrame,
     trades = []
     weekly_rows = []
     positions: dict[str, dict] = {}
+    next_position_id = 1
     fridays = pd.DatetimeIndex(fridays)
     # AM21 metadata.  The OU research simulator has no certified portfolio
     # weights; ``position_weight`` is the explicit per-name weight assumption
@@ -206,8 +207,15 @@ def simulate_ou_trades(fridays: pd.DatetimeIndex, ss_fri: pd.DataFrame,
                 cost_bps = positions[t].get("entry_side_bps", side_bps) + side_bps
                 exit_event = _event(d, t, -positions[t]["sign"] * position_weight)
                 entry_event = positions[t].get("entry_event", {})
+                exit_event.update({
+                    "leg": "exit",
+                    "position_id": positions[t].get("position_id"),
+                    "entry_price": entry_event.get("price", np.nan),
+                    "entry_date": positions[t].get("entry_date"),
+                })
                 trades.append({"ticker": t, "exit_date": d,
                                "entry_date": positions[t].get("entry_date"),
+                               "position_id": positions[t].get("position_id"),
                                "gross_bps": positions[t]["cum"] * 1e4,
                                "net_bps": positions[t]["cum"] * 1e4 - cost_bps,
                                "cost_bps": cost_bps,
@@ -233,11 +241,14 @@ def simulate_ou_trades(fridays: pd.DatetimeIndex, ss_fri: pd.DataFrame,
                 wk_cost += side_bps / 1e4
                 sign = -np.sign(s)
                 entry_event = _event(d, t, sign * position_weight)
+                entry_event.update({"leg": "entry", "position_id": next_position_id})
                 wk_events.append(entry_event)
                 positions[t] = {"sign": sign, "entry_date": d,
                                 "ret_date": d, "cum": 0.0,
                                 "entry_side_bps": side_bps,
-                                "entry_event": entry_event}
+                                "entry_event": entry_event,
+                                "position_id": next_position_id}
+                next_position_id += 1
 
         n_open = max(len(positions), 1)
         gross = float(np.mean(pos_rets)) if pos_rets else 0.0
@@ -257,11 +268,18 @@ def simulate_ou_trades(fridays: pd.DatetimeIndex, ss_fri: pd.DataFrame,
             side_bps = base + k / max(adv_m(d, t), 0.1)
             cost_bps = positions[t].get("entry_side_bps", side_bps) + side_bps
             exit_event = _event(d, t, -positions[t]["sign"] * position_weight)
+            entry_event = positions[t].get("entry_event", {})
+            exit_event.update({
+                "leg": "exit",
+                "position_id": positions[t].get("position_id"),
+                "entry_price": entry_event.get("price", np.nan),
+                "entry_date": positions[t].get("entry_date"),
+            })
             forced_events.append(exit_event)
             forced_cost += side_bps / 1e4
-            entry_event = positions[t].get("entry_event", {})
             trades.append({"ticker": t, "exit_date": d,
                            "entry_date": positions[t].get("entry_date"),
+                           "position_id": positions[t].get("position_id"),
                            "gross_bps": positions[t]["cum"] * 1e4,
                            "net_bps": positions[t]["cum"] * 1e4 - cost_bps,
                            "cost_bps": cost_bps,
@@ -404,13 +422,16 @@ def _resolve_adv_millions(ticker: str, adv_millions: pd.Series,
 
 def retail_event_cost_details(signed_weight: float, price: float, adv_millions: float,
                               retail_cfg: dict | None = None,
-                              book_size_dollars: float | None = None) -> dict:
+                              book_size_dollars: float | None = None,
+                              shares: float | None = None) -> dict:
     """All-in AM21 retail cost for one signed portfolio-weight trade event.
 
     Positive signed weight is a buy/cover; negative is a sell/short sale.  SEC
     and TAF apply only to negative (sell-side) events; the CAT pass-through
     applies to both sides.  The 2x sensitivity field doubles commission+spread
     as AM21 specifies and leaves fixed regulatory pass-throughs at 1x.
+    ``shares`` may supply an exact inventory count (AM22 OU accounting); when
+    omitted it is recomputed as notional/price for ordinary one-off orders.
     """
     r = retail_settings(overrides=retail_cfg or {})
     if book_size_dollars is not None:
@@ -426,7 +447,13 @@ def retail_event_cost_details(signed_weight: float, price: float, adv_millions: 
                 "total_2x_usd": 0.0, "commission_bps": 0.0, "spread_bps": 0.0,
                 "regulatory_bps": 0.0, "total_bps": 0.0, "total_2x_bps": 0.0,
                 "cost_return": 0.0, "cost_2x_return": 0.0, "is_sell": False}
-    commission, shares = ibkr_fixed_commission(notional, price)
+    if shares is None:
+        commission, shares = ibkr_fixed_commission(notional, price)
+    else:
+        shares = abs(float(shares))
+        if not np.isfinite(shares) or shares < 0:
+            raise ValueError("nonnegative finite inventory share count is required")
+        commission = min(max(1.00, 0.005 * shares), 0.01 * notional) if notional > 0 else 0.0
     is_sell = signed_weight < 0
     sec = float(r["sec_fee_rate"]) * notional if is_sell else 0.0
     taf = float(r["taf_per_share"]) * shares if is_sell else 0.0
@@ -638,6 +665,8 @@ def summarize_retail_cost_audits(audits: list[dict]) -> dict:
     out["max_participation"] = float(maxa.get("max_participation", 0.0))
     out["max_participation_ticker"] = maxa.get("max_participation_ticker")
     out["participation_pass"] = bool(out["n_traded_names"] > 0 and out["max_participation"] < 0.01)
+    out["zero_impact_verdict"] = ("ZERO-IMPACT-PARTICIPATION-PASS" if out["participation_pass"]
+                                  else "INVALID-IMPACT-UNVERIFIED")
     comm = out["commission_usd"]
     part = out["commission_by_type_usd"].get("partial_adjustment", 0.0)
     out["commission_share_partial_adjustment"] = part / comm if comm else np.nan
@@ -721,64 +750,220 @@ def apply_book_cost_model(weekly: pd.DataFrame, prices: pd.DataFrame,
 def reprice_ou_trades_retail(trades: pd.DataFrame, weekly: pd.DataFrame,
                              retail_cfg: dict | None = None,
                              position_weight: float = 0.01,
-                             book_size_dollars: float | None = None) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
-    """Reprice Experiment B's cost-independent OU trades under AM21 retail costs.
+                             book_size_dollars: float | None = None,
+                             ticket_dollars: float | None = None) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+    """Reprice Experiment B's cost-independent OU trades under AM22 retail costs.
 
-    The OU simulator is an equal-notional research approximation and has no
-    certified portfolio weights.  AM21 therefore uses an explicit per-name
-    ``position_weight`` (production: ``portfolio.name_cap``) times the
-    configured book size as each trade's dollar notional.  Round-trip expectancy
-    uses exact per-side bps; the weekly Sharpe approximation retains the legacy
-    average-cost-rate-per-open-position normalization while replacing the rate
-    with exact retail per-trade rates.
+    AM22(b): entry share inventory is fixed at entry-ticket dollars divided by
+    the entry execution price in historical traded units; the exit liquidates
+    exactly that inventory even though its dollar market value has moved.
+    AM22(c): ``ticket_dollars`` is the retail choice variable.  If omitted,
+    ``position_weight x book`` is retained only as the explicitly labelled
+    cap-weight LOWER-BOUND comparison, never as a certified gate measurement.
+    AM22(d): an exit and opposite-direction re-entry of the same name in the
+    same session are one net order, so the nonlinear IBKR commission is charged
+    once on the combined share count and allocated back to the two legs in
+    proportion to shares.
     """
     r = retail_settings(overrides=retail_cfg or {})
     if book_size_dollars is not None:
         r["book_size_dollars"] = float(book_size_dollars)
-    book = r["book_size_dollars"]
+    book = float(r["book_size_dollars"])
+    cap_weight_ticket = abs(float(position_weight)) * book
+    explicit_ticket = ticket_dollars is not None
+    ticket = float(ticket_dollars) if explicit_ticket else float(cap_weight_ticket)
+    if not np.isfinite(ticket) or ticket <= 0:
+        raise ValueError("positive finite OU ticket_dollars is required")
+
+    def _sign(x, default=1.0) -> float:
+        try:
+            v = float(x)
+        except Exception:
+            return float(default)
+        if not np.isfinite(v) or v == 0.0:
+            return float(default)
+        return 1.0 if v > 0 else -1.0
+
+    def _fallback_detail(direction: float, adv, notional: float, shares_est: float) -> dict:
+        commission = 0.01 * notional
+        is_sell = direction < 0
+        sec = r["sec_fee_rate"] * notional if is_sell else 0.0
+        taf = r["taf_per_share"] * shares_est if is_sell else 0.0
+        cat = r["cat_per_share"] * shares_est
+        adv_pos = _positive_float(adv)
+        sp = half_spread_bps(adv_pos if np.isfinite(adv_pos) else 0.1, r)
+        spread = notional * sp / 1e4
+        total = commission + sec + taf + cat + spread
+        total2 = 2.0 * (commission + spread) + sec + taf + cat
+        return {"commission_usd": commission, "sec_fee_usd": sec, "taf_usd": taf,
+                "cat_fee_usd": cat, "spread_usd": spread, "total_usd": total,
+                "total_2x_usd": total2,
+                "total_bps": total / notional * 1e4 if notional else 0.0,
+                "total_2x_bps": total2 / notional * 1e4 if notional else 0.0,
+                "cost_return": total / book, "cost_2x_return": total2 / book,
+                "notional_usd": notional, "shares": shares_est, "is_sell": is_sell,
+                "signed_weight": direction * notional / book,
+                "weight_abs": notional / book, "spread_bps": sp,
+                "commission_bps": commission / notional * 1e4 if notional else 0.0,
+                "regulatory_bps": (sec + taf + cat) / notional * 1e4 if notional else 0.0}
+
+    def _inventory_leg_detail(side: str, direction: float, price, adv,
+                              entry_price=np.nan, inventory_override=np.nan) -> dict:
+        """Cost one entry/exit leg with exact AM22 share inventory."""
+        px = _positive_float(price)
+        entry_px = _positive_float(entry_price)
+        override = _positive_float(inventory_override)
+        if side == "entry":
+            if np.isfinite(override) and np.isfinite(px):
+                # AM22(b): in a same-session reversal the flip carries the
+                # existing share inventory through; it is not a fresh fixed-
+                # dollar entry sized off the reversal price.
+                inv_shares = override
+                notional = inv_shares * px
+            elif np.isfinite(px):
+                notional = ticket
+                inv_shares = ticket / px
+            else:
+                notional = ticket
+                inv_shares = ticket / 5.0
+        else:
+            if np.isfinite(override):
+                inv_shares = override
+            elif np.isfinite(entry_px):
+                inv_shares = ticket / entry_px
+            elif np.isfinite(px):
+                # Legacy tapes without entry-inventory metadata are degraded to
+                # same-price inventory rather than silently inventing zero cost.
+                inv_shares = ticket / px
+            else:
+                inv_shares = ticket / 5.0
+            notional = inv_shares * px if np.isfinite(px) else ticket
+        if np.isfinite(px):
+            det = retail_event_cost_details(direction * notional / book, px,
+                                            adv if np.isfinite(_positive_float(adv)) else 0.1,
+                                            r, book, shares=inv_shares)
+        else:
+            det = _fallback_detail(direction, adv, notional, inv_shares)
+        det["ticket_dollars"] = ticket
+        det["inventory_shares"] = inv_shares
+        det["unnetted_commission_usd"] = det["commission_usd"]
+        return det
+
+    def _refresh_commission(det: dict, commission: float) -> dict:
+        old_total = float(det["total_usd"])
+        old_comm = float(det["commission_usd"])
+        noncomm = old_total - old_comm
+        det["commission_usd"] = float(commission)
+        det["total_usd"] = noncomm + float(commission)
+        det["total_2x_usd"] = (2.0 * (float(commission) + float(det.get("spread_usd", 0.0)))
+                               + float(det.get("sec_fee_usd", 0.0))
+                               + float(det.get("taf_usd", 0.0))
+                               + float(det.get("cat_fee_usd", 0.0)))
+        notional = float(det.get("notional_usd", 0.0))
+        det["commission_bps"] = float(commission) / notional * 1e4 if notional else 0.0
+        det["total_bps"] = det["total_usd"] / notional * 1e4 if notional else 0.0
+        det["total_2x_bps"] = det["total_2x_usd"] / notional * 1e4 if notional else 0.0
+        det["cost_return"] = det["total_usd"] / book if book else 0.0
+        det["cost_2x_return"] = det["total_2x_usd"] / book if book else 0.0
+        return det
+
     tr = trades.copy()
     audits = []
+    leg_details: dict[tuple, dict] = {}
+    n_net_orders = 0
+    net_savings = 0.0
     if len(tr):
+        # First pass: exact entry inventory and inventory-liquidating exits.
         for idx, row in tr.iterrows():
-            side_details = []
-            for prefix in ["entry", "exit"]:
-                signed = row.get(f"{prefix}_signed_weight", np.nan)
-                px = row.get(f"{prefix}_price", np.nan)
-                adv = row.get(f"{prefix}_adv_millions", np.nan)
-                if not np.isfinite(float(signed if signed is not None else np.nan)):
-                    signed = (position_weight if prefix == "entry" else -position_weight)
-                if not np.isfinite(float(px if px is not None else np.nan)) or float(px) <= 0:
-                    # Conservative cap fallback mirrors the portfolio-cost path;
-                    # exact production prices should make this vanishingly rare.
-                    notional = abs(float(signed)) * book
-                    commission = 0.01 * notional
-                    shares = notional / 5.0
-                    is_sell = float(signed) < 0
-                    sec = r["sec_fee_rate"] * notional if is_sell else 0.0
-                    taf = r["taf_per_share"] * shares if is_sell else 0.0
-                    cat = r["cat_per_share"] * shares
-                    adv_pos = _positive_float(adv)
-                    sp = half_spread_bps(adv_pos if np.isfinite(adv_pos) else 0.1, r)
-                    spread = notional * sp / 1e4
-                    total = commission + sec + taf + cat + spread
-                    total2 = 2.0 * (commission + spread) + sec + taf + cat
-                    det = {"commission_usd": commission, "sec_fee_usd": sec, "taf_usd": taf,
-                           "cat_fee_usd": cat,
-                           "spread_usd": spread, "total_usd": total, "total_2x_usd": total2,
-                           "total_bps": total / notional * 1e4 if notional else 0.0,
-                           "total_2x_bps": total2 / notional * 1e4 if notional else 0.0,
-                           "cost_return": total / book, "cost_2x_return": total2 / book,
-                           "notional_usd": notional, "shares": shares, "is_sell": is_sell,
-                           "signed_weight": float(signed), "weight_abs": abs(float(signed))}
-                else:
-                    adv_pos = _positive_float(adv)
-                    det = retail_event_cost_details(float(signed), float(px),
-                                                    adv_pos if np.isfinite(adv_pos) else 0.1,
-                                                    r, book)
-                det["side"] = prefix
-                det["adv_source"] = row.get(f"{prefix}_adv_source")
-                det["price_source"] = row.get(f"{prefix}_price_source")
-                side_details.append(det)
+            entry_dir = _sign(row.get("entry_signed_weight", position_weight), 1.0)
+            exit_dir = _sign(row.get("exit_signed_weight", -entry_dir * position_weight), -entry_dir)
+            en = _inventory_leg_detail(
+                "entry", entry_dir, row.get("entry_price", np.nan),
+                row.get("entry_adv_millions", np.nan))
+            ex = _inventory_leg_detail(
+                "exit", exit_dir, row.get("exit_price", np.nan),
+                row.get("exit_adv_millions", np.nan),
+                entry_price=row.get("entry_price", np.nan))
+            en["side"] = "entry"; ex["side"] = "exit"
+            en["adv_source"] = row.get("entry_adv_source"); ex["adv_source"] = row.get("exit_adv_source")
+            en["price_source"] = row.get("entry_price_source"); ex["price_source"] = row.get("exit_price_source")
+            leg_details[(idx, "entry")] = en
+            leg_details[(idx, "exit")] = ex
+
+        # AM22(d): pair same-name/same-session reversal exit+entry orders.
+        entries: dict[tuple, list] = {}
+        for idx, row in tr.iterrows():
+            try:
+                key = (row.get("ticker"), pd.Timestamp(row.get("entry_date")))
+            except Exception:
+                continue
+            entries.setdefault(key, []).append(idx)
+        used_entries = set()
+        net_order_id = 0
+        for idx, row in tr.iterrows():
+            try:
+                key = (row.get("ticker"), pd.Timestamp(row.get("exit_date")))
+            except Exception:
+                continue
+            for jdx in entries.get(key, []):
+                if jdx in used_entries or jdx == idx:
+                    continue
+                erow = tr.loc[jdx]
+                old_pos_sign = _sign(row.get("entry_signed_weight", position_weight), 1.0)
+                new_pos_sign = _sign(erow.get("entry_signed_weight", position_weight), 1.0)
+                exit_det = leg_details[(idx, "exit")]
+                entry_det = leg_details[(jdx, "entry")]
+                order_exit = -1.0 if exit_det.get("is_sell") else 1.0
+                order_entry = -1.0 if entry_det.get("is_sell") else 1.0
+                if old_pos_sign == new_pos_sign or order_exit != order_entry:
+                    continue
+                sh1 = float(exit_det.get("inventory_shares", 0.0))
+                if not (np.isfinite(sh1) and sh1 > 0):
+                    continue
+                # Reversal inventory carries through the flip: the re-entry
+                # inherits exactly the closed share count, so long X -> short X
+                # is one order for 2X shares (AM22(b)/(d)).
+                entry_dir = _sign(erow.get("entry_signed_weight", position_weight), 1.0)
+                entry_det = _inventory_leg_detail(
+                    "entry", entry_dir, erow.get("entry_price", np.nan),
+                    erow.get("entry_adv_millions", np.nan), inventory_override=sh1)
+                entry_det["side"] = "entry"
+                entry_det["adv_source"] = erow.get("entry_adv_source")
+                entry_det["price_source"] = erow.get("entry_price_source")
+                leg_details[(jdx, "entry")] = entry_det
+                # The carried inventory remains the position inventory until
+                # that re-entered position itself exits.
+                exit_j_dir = _sign(erow.get("exit_signed_weight", -entry_dir * position_weight), -entry_dir)
+                exit_j_det = _inventory_leg_detail(
+                    "exit", exit_j_dir, erow.get("exit_price", np.nan),
+                    erow.get("exit_adv_millions", np.nan), inventory_override=sh1)
+                exit_j_det["side"] = "exit"
+                exit_j_det["adv_source"] = erow.get("exit_adv_source")
+                exit_j_det["price_source"] = erow.get("exit_price_source")
+                leg_details[(jdx, "exit")] = exit_j_det
+                sh2 = float(entry_det.get("inventory_shares", 0.0))
+                combined_shares = sh1 + sh2
+                combined_notional = float(exit_det.get("notional_usd", 0.0)) + float(entry_det.get("notional_usd", 0.0))
+                combined_commission = min(max(1.00, 0.005 * combined_shares), 0.01 * combined_notional)
+                prior_commission = float(exit_det["commission_usd"]) + float(entry_det["commission_usd"])
+                c1 = combined_commission * sh1 / combined_shares
+                c2 = combined_commission * sh2 / combined_shares
+                _refresh_commission(exit_det, c1)
+                _refresh_commission(entry_det, c2)
+                net_order_id += 1
+                n_net_orders += 1
+                net_savings += prior_commission - combined_commission
+                for det in [exit_det, entry_det]:
+                    det["reversal_net_order"] = True
+                    det["reversal_net_order_id"] = net_order_id
+                    det["reversal_net_shares"] = combined_shares
+                    det["reversal_net_notional_usd"] = combined_notional
+                used_entries.add(jdx)
+                break
+
+        # Second pass: write round-trip economics and per-trade audit rows.
+        for idx, row in tr.iterrows():
+            side_details = [leg_details[(idx, "entry")], leg_details[(idx, "exit")]]
             cost_bps = float(sum(x["total_bps"] for x in side_details))
             gross_bps = float(row.get("gross_bps", row.get("net_bps", 0.0) + row.get("cost_bps", 0.0)))
             tr.loc[idx, "cost_bps"] = cost_bps
@@ -789,16 +974,20 @@ def reprice_ou_trades_retail(trades: pd.DataFrame, weekly: pd.DataFrame,
             tr.loc[idx, "exit_commission_usd"] = side_details[1]["commission_usd"]
             tr.loc[idx, "entry_spread_bps"] = side_details[0]["spread_bps"]
             tr.loc[idx, "exit_spread_bps"] = side_details[1]["spread_bps"]
+            tr.loc[idx, "ticket_dollars"] = ticket
+            tr.loc[idx, "entry_shares"] = side_details[0]["inventory_shares"]
+            tr.loc[idx, "exit_shares"] = side_details[1]["inventory_shares"]
+            tr.loc[idx, "entry_notional_usd"] = side_details[0]["notional_usd"]
+            tr.loc[idx, "exit_notional_usd"] = side_details[1]["notional_usd"]
+            tr.loc[idx, "reversal_net_order"] = bool(side_details[0].get("reversal_net_order") or
+                                                     side_details[1].get("reversal_net_order"))
             price_keys = ["current", "last_known_own_price", "unavailable_price_conservative_cap"]
             part_vals = []
             for x in side_details:
                 av = _positive_float(row.get(f"{x['side']}_adv_millions", np.nan))
-                # The event resolver normally guarantees positive ADV; if a
-                # malformed legacy tape does not, use the conservative floor
-                # rather than silently dropping the participation audit.
                 if not np.isfinite(av):
                     av = 0.1
-                part_vals.append((abs(x["signed_weight"]) * book) / (av * 1e6))
+                part_vals.append(float(x["notional_usd"]) / (av * 1e6))
             audits.append({"n_traded_names": 2,
                            "commission_usd": sum(x["commission_usd"] for x in side_details),
                            "sec_fee_usd": sum(x["sec_fee_usd"] for x in side_details),
@@ -814,49 +1003,94 @@ def reprice_ou_trades_retail(trades: pd.DataFrame, weekly: pd.DataFrame,
                            "commission_by_type_usd": {"full_rebalance": sum(x["commission_usd"] for x in side_details)},
                            "max_participation": max(part_vals) if part_vals else 0.0,
                            "max_participation_ticker": row.get("ticker")})
+
     wk = weekly.copy()
+    weekly_net_orders = 0
     if len(wk):
         costs = []
         costs2 = []
+        inventory_by_position: dict[object, float] = {}
         for _, row in wk.iterrows():
             n_open = max(int(row.get("n_open", 1) or 1), 1)
-            rates = []
-            rates2 = []
+            events = []
             for ev in (row.get("cost_events", []) or []):
-                px = ev.get("price", np.nan)
-                adv = ev.get("adv_millions", 0.1)
-                signed = ev.get("signed_weight", 0.0)
-                if np.isfinite(float(px if px is not None else np.nan)) and float(px) > 0:
-                    det = retail_event_cost_details(float(signed), float(px), float(adv), r, book)
-                else:
-                    notional = abs(float(signed)) * book
-                    commission = 0.01 * notional
-                    adv_pos = _positive_float(adv)
-                    sp = half_spread_bps(adv_pos if np.isfinite(adv_pos) else 0.1, r)
-                    is_sell = float(signed) < 0
-                    shares = notional / 5.0
-                    sec = r["sec_fee_rate"] * notional if is_sell else 0.0
-                    taf = r["taf_per_share"] * shares if is_sell else 0.0
-                    cat = r["cat_per_share"] * shares
-                    spread = notional * sp / 1e4
-                    det = {"total_bps": (commission + sec + taf + cat + spread) / notional * 1e4 if notional else 0.0,
-                           "total_2x_bps": (2.0 * (commission + spread) + sec + taf + cat) / notional * 1e4 if notional else 0.0}
-                rates.append(float(det["total_bps"]) / 1e4)
-                rates2.append(float(det["total_2x_bps"]) / 1e4)
+                side = ev.get("leg") or ("exit" if _sign(ev.get("signed_weight", 1.0)) < 0 else "entry")
+                direction = _sign(ev.get("signed_weight", 1.0), 1.0)
+                pid = ev.get("position_id")
+                carry = inventory_by_position.get(pid, np.nan) if side == "exit" and pid is not None else np.nan
+                det = _inventory_leg_detail(
+                    side, direction, ev.get("price", np.nan),
+                    ev.get("adv_millions", 0.1),
+                    entry_price=ev.get("entry_price", ev.get("price", np.nan)),
+                    inventory_override=carry)
+                if side == "exit" and pid is not None:
+                    inventory_by_position.pop(pid, None)
+                elif side == "entry" and pid is not None:
+                    inventory_by_position[pid] = float(det.get("inventory_shares", np.nan))
+                det["ticker"] = ev.get("ticker")
+                det["leg"] = side
+                det["position_id"] = ev.get("position_id")
+                det["event_price"] = ev.get("price", np.nan)
+                det["event_adv_millions"] = ev.get("adv_millions", 0.1)
+                events.append(det)
+            # Net one exit/entry pair per name per session.  OU state permits at
+            # most one such reversal per ticker per weekly decision session.
+            used = set()
+            for i, a in enumerate(events):
+                if i in used or a.get("leg") != "exit":
+                    continue
+                for j, b in enumerate(events):
+                    if j in used or b.get("leg") != "entry" or a.get("ticker") != b.get("ticker"):
+                        continue
+                    if bool(a.get("is_sell")) != bool(b.get("is_sell")):
+                        continue
+                    sh1 = float(a["inventory_shares"])
+                    if sh1 <= 0:
+                        continue
+                    bdir = -1.0 if b.get("is_sell") else 1.0
+                    bnew = _inventory_leg_detail(
+                        "entry", bdir, b.get("event_price", np.nan),
+                        b.get("event_adv_millions", 0.1), inventory_override=sh1)
+                    for key in ["ticker", "leg", "position_id", "event_price", "event_adv_millions"]:
+                        bnew[key] = b.get(key)
+                    events[j] = bnew
+                    if bnew.get("position_id") is not None:
+                        inventory_by_position[bnew.get("position_id")] = sh1
+                    b = bnew
+                    sh2 = float(b["inventory_shares"])
+                    combined_shares = sh1 + sh2
+                    combined_notional = float(a["notional_usd"]) + float(b["notional_usd"])
+                    combined_commission = min(max(1.00, 0.005 * combined_shares), 0.01 * combined_notional)
+                    _refresh_commission(a, combined_commission * sh1 / combined_shares)
+                    _refresh_commission(b, combined_commission * sh2 / combined_shares)
+                    weekly_net_orders += 1
+                    used.add(i); used.add(j)
+                    break
+            rates = [float(x["total_bps"]) / 1e4 for x in events]
+            rates2 = [float(x["total_2x_bps"]) / 1e4 for x in events]
             costs.append(float(sum(rates) / n_open))
             costs2.append(float(sum(rates2) / n_open))
         wk["cost"] = costs
         wk["cost_2x"] = costs2
+
     audit = summarize_retail_cost_audits(audits)
     audit.update({"cost_model": "retail_ibkr_fixed_plus_half_spread",
                   "book_size_dollars": book,
+                  "ticket_dollars": ticket,
+                  "ticket_is_explicit_choice": bool(explicit_ticket),
                   "position_weight_assumption": float(position_weight),
+                  "cap_weight_ticket_dollars": float(cap_weight_ticket),
+                  "cap_weight_pricing_status": ("LOWER-BOUND-ONLY-NOT-GATE-MEASUREMENT"
+                                                 if not explicit_ticket else "not used"),
+                  "same_session_reversal_net_orders": int(max(n_net_orders, weekly_net_orders)),
+                  "same_session_reversal_netting_savings_usd": float(net_savings),
+                  "inventory_accounting": ("entry shares = ticket dollars / historical-unit entry execution price; "
+                                           "exit liquidates exactly that inventory; reversal flips carry the inventory through"),
                   "position_sizing_disclosure": (
-                      "OU experiment B has no certified portfolio weights; each trade is priced "
-                      "at position_weight x book_size_dollars (production uses portfolio.name_cap), "
-                      "while the weekly Sharpe remains the pre-existing equal-notional research approximation")})
+                      "OU experiment B has no certified portfolio weights; retail cost is evaluated on an explicit "
+                      "ticket-size grid. Cap-weight pricing is a LOWER BOUND only and is never the gate measurement. "
+                      "The weekly Sharpe remains the pre-existing equal-notional research approximation")})
     return tr, wk, audit
-
 
 def adv_cost_for_trades_detailed(traded_notional: dict[str, float],
                                  adv_millions: pd.Series, cost_cfg: dict,
