@@ -1,1628 +1,1669 @@
 [
-  {
-    "id": "PERF-T1",
-    "title": "Profile rank/valuation phase — ~3.9h bottleneck in post-promotion daily run (2026-11-06 rerun)",
-    "role": "executor",
-    "status": "done",
-    "depends_on": [],
-    "input_files": [
-      "src/stock_fundamental/cli.py",
-      "src/stock_fundamental/valuation/consumer.py",
-      "src/stock_fundamental/valuation/bindings.py",
-      "data/output/daily_2026-11-06_rerun.log",
-      "data/output/daily_run_daily-20261108T122401.json"
-    ],
-    "output_files": [
-      "docs/tasks/PERF_rank_phase_profile.md",
-      "scripts/profile_rank_phase.py"
-    ],
-    "acceptance_criteria": "Investigate-only task (no production code changes): instrument/reproduce the rank+valuation phase on a TEMP COPY of data/fundamentals.duckdb (prod may be Flight/service-locked; NEVER write prod). The 2026-11-06 post-promotion run spent ~3.9h inside the rank phase vs ~2min metrics and ~29min prices — hypothesized per-issuer query/inventory-build N+1 in compute_valuation_with_registry (registry resolution + share roll + R8 class_inventory per issuer x 1125). Deliverables: (1) cProfile/line-profile of compute_valuation_with_registry + apply_registry_market_cap over the full issuer set, identifying the dominant cost (per-issuer SQL roundtrips? inventory rebuild per row? share-roll event scans? rate-limit sleeps?); (2) quantify: per-issuer mean/p95 cost, total DB query count, whether registry issuers are disproportionately expensive; (3) written report docs/tasks/PERF_rank_phase_profile.md with root-cause evidence + ranked fix options (e.g., batched inventory, cached resolver, set-based share roll) + estimated speedup; (4) profile harness scripts/profile_rank_phase.py reproducible on temp copy. Report must distinguish registry-path cost vs pre-existing valuation cost (compare with/without registry overlay active).",
-    "assigned_to": "B"
-  },
-  {
-    "id": "PERF-T1",
-    "title": "Metrics engine: cik-partitioned facts + shared frame in daily",
-    "role": "executor",
-    "status": "done",
-    "depends_on": [],
-    "input_files": [
-      "src/stock_fundamental/fundamentals/metrics.py",
-      "src/stock_fundamental/cli.py"
-    ],
-    "output_files": [
-      "src/stock_fundamental/fundamentals/metrics.py",
-      "src/stock_fundamental/cli.py"
-    ],
-    "acceptance_criteria": "facts partitioned by cik once; per-company scans use slices; daily computes metrics once and rank reuses frame; semantics unchanged (tests pass)",
-    "assigned_to": "A (orchestrator-implemented, disclosed override)"
-  },
-  {
-    "id": "PERF-T2",
-    "title": "Prices: delta fetch bounded by stored coverage (14d overlap)",
-    "role": "executor",
-    "status": "done",
-    "depends_on": [],
-    "input_files": [
-      "src/stock_fundamental/marketdata/runner.py"
-    ],
-    "output_files": [
-      "src/stock_fundamental/marketdata/runner.py"
-    ],
-    "acceptance_criteria": "per-ticker start = max(global_start, last_stored_date - 14d); full window when no stored rows; action stream + invalidation path untouched; tests pass",
-    "assigned_to": "A (orchestrator-implemented, disclosed override)"
-  },
-  {
-    "id": "PERF-T3",
-    "title": "Challenger review of PERF-T1 + PERF-T2 diffs",
-    "role": "challenger",
-    "status": "done",
-    "depends_on": [
-      "PERF-T1",
-      "PERF-T2"
-    ],
-    "input_files": [
-      "src/stock_fundamental/fundamentals/metrics.py",
-      "src/stock_fundamental/marketdata/runner.py",
-      "src/stock_fundamental/cli.py"
-    ],
-    "output_files": [
-      "devin_blackboard/EVENTS.log",
-      "devin_blackboard/STATE.md"
-    ],
-    "acceptance_criteria": "adversarial review of both diffs: correctness, semantic drift, edge cases (empty facts, cik missing, backdated --date, no stored prices, eff_start>fetch_end), test fidelity. Verdict APPROVED or NEEDS-WORK with file:line evidence.",
-    "assigned_to": "C"
-  },
-  {
-    "id": "PERF-T4",
-    "title": "Fix: daily --date metrics persisted under wrong label (C blocking finding)",
-    "role": "executor",
-    "status": "done",
-    "depends_on": [
-      "PERF-T3"
-    ],
-    "input_files": [
-      "src/stock_fundamental/cli.py"
-    ],
-    "output_files": [
-      "src/stock_fundamental/cli.py"
-    ],
-    "acceptance_criteria": "engine.store(m, ad) — metrics tagged with snapshot date not today",
-    "assigned_to": "A (orchestrator-implemented, disclosed override)"
-  },
-  {
-    "id": "PERF-T5",
-    "title": "Delta-vs-full-refresh parity harness for prices (ChatGPT high-priority followup)",
-    "role": "executor",
-    "status": "done",
-    "depends_on": [
-      "PERF-T2"
-    ],
-    "input_files": [
-      "src/stock_fundamental/marketdata/runner.py",
-      "src/stock_fundamental/marketdata/store.py",
-      "src/stock_fundamental/storage/duckdb.py"
-    ],
-    "output_files": [
-      "scripts/prices_parity_probe.py",
-      "tests/unit/test_parity_probe.py"
-    ],
-    "acceptance_criteria": "Probe runs on a temp copy of the DB (never production), compares delta-fetch reconstruction vs full-window reconstruction for representative tickers (split event, dividend-heavy, recent listing, UNAVAILABLE corpus): identical canonical close/normalized_close/price_status/reconstruction_status/factor_set_hash per (ticker,price_date); reports divergence table; unit test uses fake provider, not network",
-    "assigned_to": "B"
-  },
-  {
-    "id": "PERF-T6",
-    "title": "Critic re-verify of PERF-T5 parity harness (independent re-verification)",
-    "role": "critic",
-    "status": "done",
-    "depends_on": [
-      "PERF-T5"
-    ],
-    "input_files": [
-      "scripts/prices_parity_probe.py",
-      "tests/unit/test_parity_probe.py",
-      "src/stock_fundamental/marketdata/runner.py",
-      "src/stock_fundamental/marketdata/store.py"
-    ],
-    "output_files": [
-      "devin_blackboard/EVENTS.log",
-      "devin_blackboard/STATE.md"
-    ],
-    "acceptance_criteria": "Independent re-verification — do not trust B/C self-reports: re-run tests/unit/test_parity_probe.py; verify StoredReplayProvider fidelity (honors [start,end), replays stored V/provider_version vs hash inputs); confirm wiped-coverage full rebuild is genuine (price_coverage reads market_prices); confirm read-only source + WAL-copy safety; assess C advisories F1-F5 incl. 2446ba0 bundled-scope finding and V/version hash-divergence bucketing on real DB. Verdict PASS or FAIL with file:line evidence.",
-    "assigned_to": "D"
-  },
-  {
-    "id": "PERF-T7",
-    "title": "Parallel fetch pool (G): thread-safe rate limiter, parallel fetch_history only, serialized persist in ticker order",
-    "role": "executor",
-    "status": "done",
-    "depends_on": [
-      "PERF-T2"
-    ],
-    "input_files": [
-      "src/stock_fundamental/marketdata/runner.py",
-      "src/stock_fundamental/sec/client.py"
-    ],
-    "output_files": [
-      "src/stock_fundamental/marketdata/runner.py",
-      "src/stock_fundamental/sec/client.py",
-      "tests/unit/test_marketdata.py"
-    ],
-    "acceptance_criteria": "Lock on RateLimiter.acquire; network fetch parallelized; reconstruct/persist serialized in deterministic ticker order; outage counters + systemic-abort semantics preserved; sequential-vs-parallel parity verified via parity probe/tests",
-    "assigned_to": "B"
-  },
-  {
-    "id": "PERF-T8",
-    "title": "Batch price_row_asof (D): single QUALIFY query replaces ~1133 per-ticker lookups in valuation merge",
-    "role": "executor",
-    "status": "done",
-    "depends_on": [],
-    "input_files": [
-      "src/stock_fundamental/valuation/engine.py",
-      "src/stock_fundamental/marketdata/store.py"
-    ],
-    "output_files": [
-      "src/stock_fundamental/valuation/engine.py",
-      "src/stock_fundamental/marketdata/store.py"
-    ],
-    "acceptance_criteria": "one set-based QUALIFY row_number() query returns latest price row per ticker as-of date; valuation output identical (row-level diff on ranking_results price columns)",
-    "assigned_to": "B"
-  },
-  {
-    "id": "PERF-T9",
-    "title": "Critic re-verify of PERF-T8 batch price_rows_asof (independent re-verification)",
-    "role": "critic",
-    "status": "done",
-    "depends_on": [
-      "PERF-T8"
-    ],
-    "input_files": [
-      "src/stock_fundamental/marketdata/store.py",
-      "src/stock_fundamental/valuation/engine.py",
-      "tests/unit/test_price_rows_asof.py",
-      "src/stock_fundamental/storage/duckdb.py"
-    ],
-    "output_files": [
-      "devin_blackboard/EVENTS.log",
-      "devin_blackboard/STATE.md"
-    ],
-    "acceptance_criteria": "Independent re-verification — do not trust B/C self-reports: re-run tests/unit/test_price_rows_asof.py + tests/unit -k 'valuation or marketdata'; verify QUALIFY row selection == price_row_asof semantics incl. the PK tie-break claim (ticker,price_date,source — duckdb.py:293), source default resolution, NULL-close/UNAVAILABLE rows, missing tickers; verify hasattr fallback dispatch (FakePriceStore test seam stays per-ticker) and prefetch-set completeness (companies ∪ issuer member tickers vs every _price_row call site, engine.py:480/826); assess C advisories A1-A3 (undeclared test file in output_files, ~1133-param IN-list untested at scale, duck-typed hasattr). Verdict PASS or FAIL with file:line evidence.",
-    "assigned_to": "D"
-  },
-  {
-    "id": "PERF-T10",
-    "title": "Critic re-verify of PERF-T7 parallel fetch pool (independent re-verification)",
-    "role": "critic",
-    "status": "done",
-    "depends_on": [
-      "PERF-T7"
-    ],
-    "input_files": [
-      "src/stock_fundamental/marketdata/runner.py",
-      "src/stock_fundamental/sec/client.py",
-      "tests/unit/test_marketdata.py",
-      "src/stock_fundamental/marketdata/yfinance_provider.py"
-    ],
-    "output_files": [
-      "devin_blackboard/EVENTS.log",
-      "devin_blackboard/STATE.md"
-    ],
-    "acceptance_criteria": "Independent re-verification — do not trust B/C self-reports: re-run tests/unit/test_marketdata.py; verify RateLimiter lock bounds rate globally under N workers; verify serial-vs-parallel persisted-state parity (all market tables); verify exception/abort parity (consecutive_systemic, ProviderOutageError, rate abort); assess C findings F1 (except BaseException swallows KeyboardInterrupt during collect at runner.py:199-203) + F2 (dead getattr fetch_workers config shim, runner.py:183) + F4/F5/F6 advisories. Verdict PASS or FAIL with file:line evidence.",
-    "assigned_to": "D"
-  },
-  {
-    "id": "PERF-T11",
-    "title": "T7 advisories: KeyboardInterrupt-safe collect phase + real fetch_workers config knob",
-    "role": "executor",
-    "status": "done",
-    "depends_on": [
-      "PERF-T7"
-    ],
-    "input_files": [
-      "src/stock_fundamental/marketdata/runner.py",
-      "src/stock_fundamental/config/models.py",
-      "config/config.yaml"
-    ],
-    "output_files": [
-      "src/stock_fundamental/marketdata/runner.py",
-      "src/stock_fundamental/config/models.py",
-      "config/config.yaml"
-    ],
-    "acceptance_criteria": "collect-phase catches Exception not BaseException (KI/SE propagate immediately); fetch_workers config field wired end-to-end (models+config+runner getattr)",
-    "assigned_to": "B"
-  },
-  {
-    "id": "P38-T1",
-    "title": "P3.8 R0 full-universe root-cause ledger (spec AC1 gate)",
-    "role": "executor",
-    "status": "done",
-    "depends_on": [],
-    "input_files": [
-      "docs/tasks/P3.8_valuation_coverage_remediation.md",
-      "data/fundamentals.duckdb"
-    ],
-    "output_files": [
-      "docs/tasks/P3.8_r0_ledger.md"
-    ],
-    "acceptance_criteria": "docs/tasks/P3.8_r0_ledger.md exists; all 1,125 rows of the frozen 2026-10-30 P2.0 snapshot classified by mutually exclusive primary cause + secondary causes + PIT status + per-bucket projected scored recovery with assumptions; bucket counts sum to 1125; every bucket has >=3 named examples + the spec section clause it implicates; all 48 empty-reasons rows individually explained; verbatim EV formula verified against arch spec 4.1 and recorded",
-    "assigned_to": "B"
-  },
-  {
-    "id": "P38-T2",
-    "title": "Critic re-verify of P38-T1 R0 ledger counts (independent re-verification)",
-    "role": "critic",
-    "status": "done",
-    "depends_on": [
-      "P38-T1"
-    ],
-    "input_files": [
-      "docs/tasks/P3.8_r0_ledger.md",
-      "docs/tasks/P3.8_valuation_coverage_remediation.md",
-      "data/fundamentals.duckdb"
-    ],
-    "output_files": [
-      "devin_blackboard/EVENTS.log",
-      "devin_blackboard/STATE.md"
-    ],
-    "acceptance_criteria": "Independent re-verification — do not trust B/C self-reports: re-derive bucket distribution + per-row primary causes from ranking_results (2026-10-30, P2.0) and diff vs Appendix A; re-probe the 97-ticker ECS/CSSO absence at cik level incl. alternate share-concept sweep; re-verify the 48 empty-reasons mechanism, FOX/FOXA $119.44, (c) events, (g) 186/10/3 split, EV formula verbatim (P3_ARCHITECTURE_SPEC.md:798 vs engine.py:1069), 307/743 staleness named examples; adjudicate C advisories C-A1 (ISRG mis-cited as no-newer-raw example — raw mapped capex through 2026-06-30), C-A2 (all-six-percentiles-NULL false on 7/48), C-A3 (7/97 have zero dei rows), C-A4 (19 metric names; MISSING/STALE shorthand). Verdict PASS or FAIL with file:line/query evidence.",
-    "assigned_to": "D"
-  },
-  {
-    "id": "P38-I1",
-    "title": "P3.8 proof-of-mechanism: filing-level SEC extraction of shares concepts for the 97-ticker gap",
-    "role": "executor",
-    "status": "done",
-    "depends_on": [
-      "P38-T2"
-    ],
-    "input_files": [
-      "docs/tasks/P3.8_valuation_coverage_remediation.md",
-      "docs/tasks/P3.8_r0_ledger.md",
-      "data/fundamentals.duckdb"
-    ],
-    "output_files": [
-      "docs/tasks/P3.8_pom_report.md",
-      "data/output/p38_pom_evidence.json"
-    ],
-    "acceptance_criteria": "report demonstrates filing-level XBRL extraction (not companyfacts bulk) for >=5 representative tickers incl. >=1 multi-class issuer and >=1 ADR from the ledger's bucket-(a) list; per ticker: the shares fact (concept, value, unit, instant/period, member dimensions, accn, form, filed) with PIT eligibility vs analysis_date 2026-10-30 and class-binding determination (which security class it binds to, per O2 ruling); per-ticker verdict verified-recoverable or unresolved-stays-NULL; generalization assessment across the 97; evidence JSON contains the raw extracted rows",
-    "assigned_to": "B"
-  },
-  {
-    "id": "P38-I2",
-    "title": "P3.8 implementation: upstream SEC filing-level acquisition for bucket-(a) shares gap (97 tickers)",
-    "role": "executor",
-    "status": "done",
-    "depends_on": [
-      "P38-I1"
-    ],
-    "input_files": [
-      "docs/tasks/P3.8_valuation_coverage_remediation.md",
-      "docs/tasks/P3.8_pom_report.md",
-      "docs/tasks/P3.8_r0_ledger.md",
-      "data/fundamentals.duckdb"
-    ],
-    "output_files": [
-      "src/stock_fundamental/sec/filing_shares.py",
-      "src/stock_fundamental/sec/client.py",
-      "src/stock_fundamental/storage/duckdb.py",
-      "scripts/acquire_p38_shares.py",
-      "tests/unit/test_shares_acquisition.py",
-      "docs/tasks/P3.8_i2_acquisition_notes.md",
-      "data/output/p38_manifest_c.json",
-      "data/output/p38_shares_acquisition_report.json"
-    ],
-    "acceptance_criteria": "Implement per spec v8 AC2 + pom report sec.6 recommended path: submissions API -> latest 10-K/10-Q/20-F (8-K/S-1 fallback) -> iXBRL primary doc extraction of dei:ECS + us-gaap:CSSO instant-type xbrli:shares facts for all 97 ledger bucket-(a) tickers; explicitMember dims resolved; member->security-class map built per issuer (issuer_classes/issuer_class_fact_bindings populated); NON-COMMON members (Warrants/Preference/Founder etc.) excluded by member filter; extra dims (srt:ConsolidatedEntitiesAxis) handled by member-level filtering; per-fact accn/filed/instant provenance stored as raw_facts-compatible rows with R4 manifest entries; PIT eligibility filed<=D; class binding per O2 (no issuer-aggregate shortcuts); JD/YMM ADS conversion via live adr_ratio rows (r=2/r=20); per-ticker fallback ladder to stays-NULL with named clause. Gates: full test suite green; previously-valid market_caps preserved except verified corrections.",
-    "assigned_to": "B"
-  },
-  {
-    "id": "P38-I2-D",
-    "title": "Critic re-verify of P38-I2 upstream SEC shares acquisition incl. F1 repair (independent full gate)",
-    "role": "critic",
-    "status": "done",
-    "depends_on": [
-      "P38-I2"
-    ],
-    "input_files": [
-      "src/stock_fundamental/sec/filing_shares.py",
-      "scripts/acquire_p38_shares.py",
-      "src/stock_fundamental/storage/duckdb.py",
-      "src/stock_fundamental/sec/client.py",
-      "tests/unit/test_shares_acquisition.py",
-      "docs/tasks/P3.8_i2_acquisition_notes.md",
-      "data/fundamentals.duckdb",
-      "data/output/p38_manifest_c.json",
-      "data/output/p38_shares_acquisition_report.json"
-    ],
-    "output_files": [
-      "devin_blackboard/EVENTS.log",
-      "devin_blackboard/STATE.md"
-    ],
-    "acceptance_criteria": "Independent re-verification — do not trust B/C self-reports: re-run pytest tests/unit -q -k \"acquisition or shares or marketdata\"; re-probe data/fundamentals.duckdb read_only (sec_shares_facts 931/783 eligible, 0 fact_id dupes, append-only; runs 99 all ACQUIRED; filings 93/93/93/93 acceptance_datetime+primary_document+report_date populated incl. REGN 0000872589-26-000034 + DASH 0001792789-26-000070 accepted 2026-10-30); verify member->class decode + 8 exclusion cases + PIT gating on live rows; verify manifest-C 97 inputs + inputs_hash + unresolved=[]; verify --repair-filings semantics (submissions-only, INSERT OR REPLACE idempotent, no fact/run/manifest writes) and F1 root fix (filings_tried retains full parsed submissions dicts -> _filing_row -> insert_filings); adjudicate C advisories C-A1..C-A6 (run-count dedupe reconciliation now in notes, AGGREGATE-not-class-bound caveat, dead post ladder, entity_ok default, fact_id field scope, INSERT OR REPLACE mutation). Verdict PASS or FAIL with file:line/query evidence.",
-    "assigned_to": "D"
-  },
-  {
-    "id": "P38-I3",
-    "title": "P3.8 engine consumption: sec_shares_facts -> market_cap resolution + FOX-class NULL correction",
-    "role": "executor",
-    "status": "done",
-    "depends_on": [
-      "P38-I2"
-    ],
-    "input_files": [
-      "src/stock_fundamental/valuation/engine.py",
-      "src/stock_fundamental/sec/filing_shares.py",
-      "src/stock_fundamental/storage/duckdb.py"
-    ],
-    "output_files": [
-      "src/stock_fundamental/valuation/engine.py",
-      "src/stock_fundamental/sec/filing_shares.py",
-      "tests/unit/test_shares_acquisition.py"
-    ],
-    "acceptance_criteria": "eligible sec_shares_facts feed market_cap per spec v8 R1: per-class share count resolved per ticker (class-matched or proven issuer-aggregated per O2); multi-class aggregation prices all component classes on same price_asof session; ADR ratio from adr_ratio_history (JD r=2, YMM r=20); non-common/conversion/AGGREGATE-dimensionless never used; FOX/FOXA-class invalid bound-shares -> NULL with exception records (Q4); previously-valid market_caps preserved except verified corrections; PIT gating honored incl. filings.acceptance_datetime TIMESTAMP branch; unit tests cover multi-class, ADR, exclusion classes, and the FOX wrong-value correction",
-    "assigned_to": "B"
-  },
-  {
-    "id": "P38-I3-D",
-    "title": "Critic re-verify of P38-I3 engine consumption of sec_shares_facts + FOX correction (independent full gate)",
-    "role": "critic",
-    "status": "done",
-    "depends_on": [
-      "P38-I3"
-    ],
-    "input_files": [
-      "src/stock_fundamental/valuation/engine.py",
-      "src/stock_fundamental/sec/filing_shares.py",
-      "src/stock_fundamental/valuation/governance.py",
-      "tests/unit/test_shares_acquisition.py",
-      "data/fundamentals.duckdb"
-    ],
-    "output_files": [
-      "devin_blackboard/EVENTS.log",
-      "devin_blackboard/STATE.md"
-    ],
-    "acceptance_criteria": "Independent re-verification — do not trust B/C self-reports: copy production DB to %TEMP%, probe read_only, re-run own compute_valuation at 2026-10-30 on the 97-ticker sec-facts universe + FOX/FOXA + AAPL/MSFT; re-derive per-leg member->governed-letter bindings for every computed cap (no unproven binding priced); verify FOX/FOXA NULL + exception-record semantics (bindings_by_hash check at engine.py:1214-1218, issuer_class_fact_bindings EMPTY); verify NWS/NWSA same-session two-leg sum, JD/YMM ADR ratio direction (ordinary-per-ADS, r=2/r=20) and underlying sums, MSTR/STRC sibling-CIK NULL, COMBINED-overlap NULL (V), unmapped multi NULL (META/DASH/ABNB/SHOP/BRK-B), HRL/MKC same-precedence conflict NULL, AZN unvalidated-roll NULL; verify PIT TIMESTAMP branch on REGN/DASH accns; verify AAPL/MSFT byte-identical + FOX/FOXA are the ONLY baseline multi-leg caps changed; adjudicate C advisories C-A1 (conflict-drop survivor-universe len check, latent fail-open engine.py:358-415), C-A2 (ADR aggregate-member double-count latent), C-A3 (syntactic letter binding residual — external-review economic-equivalence risk), C-A4..C-A7; re-run pytest tests/unit -q -k 'valuation or shares or marketdata' expecting 253; scope = declared outputs + blackboard only. Verdict PASS or FAIL with file:line/query evidence.",
-    "assigned_to": "D"
-  },
-  {
-    "id": "P38-I4",
-    "title": "P3.8 manifest-C rerun + deterministic B->C diff + Q4 exception records",
-    "role": "executor",
-    "status": "done",
-    "depends_on": [
-      "P38-I3"
-    ],
-    "input_files": [
-      "docs/tasks/P3.8_valuation_coverage_remediation.md",
-      "data/output/p38_manifest_c.json"
-    ],
-    "output_files": [
-      "docs/tasks/P3.8_bc_diff_report.md",
-      "data/output/p38_bc_diff.json",
-      "docs/tasks/P3.8_q4_exceptions.md"
-    ],
-    "acceptance_criteria": "rerun valuation at analysis_date 2026-10-30 under manifest-C inputs on a temp DB copy (never production); row-level B->C diff vs frozen baseline: net_delta = newly_scored - newly_unscored with both sets reconciled to ledger buckets + manifest changes + exception records; zero changed values outside enumerated recoveries + exception records; FOX/FOXA + the 6 zero-cap tickers (HOOD/PINS/DDOG/CHYM/CWH/HIMS, D ruling) corrected to NULL with explicit exception records incl before/after evidence; channel-scoped reason check (48+34 relative-channel rows keep empty absolute {}); report written to docs/tasks/P3.8_bc_diff_report.md",
-    "assigned_to": "B"
-  },
-  {
-    "id": "P38-I4-D",
-    "title": "Critic re-verify of P38-I4 manifest-C rerun + B->C diff + Q4 exception records (independent full gate)",
-    "role": "critic",
-    "status": "done",
-    "depends_on": [
-      "P38-I4"
-    ],
-    "input_files": [
-      "docs/tasks/P3.8_valuation_coverage_remediation.md",
-      "docs/tasks/P3.8_bc_diff_report.md",
-      "docs/tasks/P3.8_q4_exceptions.md",
-      "data/output/p38_bc_diff.json",
-      "data/output/p38_manifest_c.json",
-      "data/fundamentals.duckdb"
-    ],
-    "output_files": [
-      "devin_blackboard/EVENTS.log",
-      "devin_blackboard/STATE.md"
-    ],
-    "acceptance_criteria": "Independent re-verification — do not trust B/C self-reports: copy production DB to %TEMP%, probe read_only; own compute_valuation @2026-10-30 under manifest-C on the copy incl. the 6 enumerated zero-cap corrections; re-derive the B->C diff independently (net_delta = 1-6 = -5; 6 NULL->valued recoveries + 8 valued->NULL exceptions + 0 non-NULL->non-NULL cap changes; all 217 diff rows attributable = 6+8+3+91+109); verify DIS/LYV/SIRI Entertainment cascade (p_fcf/fcf_yield obs 5->3 from FOX/FOXA removal) and the orchestrator ruling implementation; verify all 8 Q4 exception records' before/after evidence incl. bound CSSO=0.0 pools; verify 48+34 channel check and AC6 reason completeness; verify 585->580 coverage math and RNGR/JD/YMM/STZ/NWS/NWSA block reasons; verify production ranking_results untouched (1125 rows, FOX cap 119.44); scope = declared outputs + blackboard only; adjudicate C advisories C-A1..C-A3 (SS4 '138 rows' vs actual 151 relative-diff rows; O&G '23-29 obs' vs actual 17-29; exception group_drivers self-vs-group semantics). Verdict PASS or FAIL with file:line/query evidence.",
-    "assigned_to": "D"
-  },
-  {
-    "id": "P39-T1",
-    "title": "P3.9 registry schema + append-only machinery + deterministic as-of resolver (R0/R4/R10 core)",
-    "role": "executor",
-    "status": "done",
-    "depends_on": [],
-    "input_files": [
-      "docs/tasks/P3.9_class_binding_registry.md",
-      "docs/tasks/P3.9_class_binding_registry_review3.md",
-      "src/stock_fundamental/storage/duckdb.py"
-    ],
-    "output_files": [
-      "src/stock_fundamental/storage/duckdb.py",
-      "src/stock_fundamental/valuation/bindings.py",
-      "tests/test_p39_registry.py"
-    ],
-    "acceptance_criteria": "Per spec v4 R0/R4/R10/R7: DDL for class_bindings (no status col; immutable rows), binding_events (SUSPENDED/REINSTATED/TERMINATED w/ effective_from+evidence_known_at), binding_reviews (APPROVED/REJECTED/REVOKED + review_at), class_inventory; write-time supersession-cycle rejection; as-of resolver implementing the full usability predicate (effective_from<=cutoff AND evidence_accepted_at<=cutoff AND approved unrevoked review_at<=cutoff AND no active suspension/termination satisfying dual timestamps AND deterministic tie-break earliest accepted_at then lowest binding_id AND TERMINATED final); conflicting applicable rows -> NULL; issuer_class_fact_bindings documented as derived cache only (never independently authorizes); tests assert properties (usability windows, event ordering, tie-break, conflicts, cycle rejection, post-close-cutoff exclusion), not file existence. No production DB mutation — tests on temp DB copies.",
-    "assigned_to": "B"
-  },
-  {
-    "id": "P39-T2",
-    "title": "P3.9 seeding: evidence research + binding rows + verdicts for frozen 91-ticker population (R1/R2/R9)",
-    "role": "executor",
-    "status": "done",
-    "depends_on": [
-      "P39-T1"
-    ],
-    "input_files": [
-      "docs/tasks/P3.9_class_binding_registry.md",
-      "docs/tasks/P3.8_r0_ledger.md",
-      "data/fundamentals.duckdb"
-    ],
-    "output_files": [
-      "scripts/seed_p39_bindings.py",
-      "docs/tasks/P3.9_seed_verdicts.md",
-      "data/output/p39_seed_verdicts.json"
-    ],
-    "acceptance_criteria": "Per spec v4 R1/R2/R9 + AC1/AC2: the EXACT 91-ticker frozen ledger population; one binding row per issuer per disclosed member_class with filing citation (accn+section+sha256); LISTED_TICKER only on verifiable ticker==class identity; CONVERTIBLE_EQUIVALENT only on documented direction+ratio+restrictions+rights (bare 1:1 rejected); UNLISTED_EQUIVALENT only on documented identical economic rights; else NONBINDING w/ reason; ADR issuers linked to adr_ratio_history; verdict table per ticker x per class incl UNRESOLVED_EVIDENCE — no silent skips; equivalence-authorizing bindings inserted PENDING review (no self-approval); review packets prepared for approver sign-off recorded as binding_reviews; reconciliation to ledger bucket assignments; idempotent seeding (rerun appends nothing). Temp-DB workflow, production untouched.",
-    "assigned_to": "B"
-  },
-  {
-    "id": "P39-T3",
-    "title": "P3.9 engine consumption: R8 inventory gate + complete-capitalization aggregation + R10 cutoff in compute_valuation (R3/R8)",
-    "role": "executor",
-    "status": "done",
-    "depends_on": [
-      "P39-T1",
-      "P39-T2"
-    ],
-    "input_files": [
-      "docs/tasks/P3.9_class_binding_registry.md",
-      "src/stock_fundamental/valuation/consumer.py",
-      "src/stock_fundamental/valuation/bindings.py"
-    ],
-    "output_files": [
-      "src/stock_fundamental/valuation/consumer.py",
-      "src/stock_fundamental/valuation/bindings.py",
-      "tests/test_p39_engine.py"
-    ],
-    "acceptance_criteria": "Per spec v4 R3/R8/R10 + R4: market_cap computed ONLY when (a) R8 class_inventory complete as-of cutoff — every class-affecting filing accepted_at<=cutoff incorporated, else NULL; (b) every disclosed mutually-exclusive economic unit resolves to an APPROVED usable binding; partial capitalization -> NULL+MISSING_DENOMINATOR, never partial issuer cap; combined members decompose or excluded by stated rule (no double count); ADR vs underlying ordinary dedup; conversion ratios in documented direction; currency normalization w/ governed FX source + fail-closed; same-session pricing all legs; binding_ids+review provenance recorded in market_cap_components; pending/unapproved equivalence invisible at runtime; zero-regression: previously-valid caps byte-identical on temp-DB recompute; tests cover same-day pre/post-close cutoff, simultaneous lifecycle events, terminated-irreversibility, missing sibling price.",
-    "assigned_to": "B"
-  },
-  {
-    "id": "P39-T3-D",
-    "title": "Critic final gate: P39-T3 chain closure (registry consumption overlay) + residual adjudication",
-    "role": "critic",
-    "status": "done",
-    "depends_on": [
-      "P39-T3"
-    ],
-    "input_files": [
-      "docs/tasks/P3.9_class_binding_registry.md",
-      "src/stock_fundamental/valuation/bindings.py",
-      "src/stock_fundamental/valuation/consumer.py",
-      "tests/test_p39_engine.py",
-      "devin_blackboard/EVENTS.log"
-    ],
-    "output_files": [
-      "devin_blackboard/EVENTS.log",
-      "devin_blackboard/STATE.md"
-    ],
-    "acceptance_criteria": "Independent final gate over the P39-T3 registry-consumption overlay (commit f92785b), with Challenger C's adversarial APPROVED findings as input — NOT a re-run of C's probes: (1) confirm the overlay design is sound as the declared-scope consumption path (engine.py not a T3 output): apply_registry_market_cap touches only NULL-cap evaluated rows, previously-valid caps byte-identical (C verified 1017/1017 rows, 0 cell violations, all columns, on a fresh TEMP copy); (2) adjudicate C's advisories C-A1'..C-A5': _exists_foreign_pool reason-code reconstruction slightly broader than engine's (cosmetic reason-string only); Up-C pairing gate is regex-heuristic over certified terms (consumed real documented pairing language on all 4 flagged legs; SEI B passed without flag since its certified terms carry no Up-C hint); leg share-roll uses the target ticker's event stream; B's frame_registry.csv artifact carries float64 CSV round-trip noise (byte-identical holds in-memory only); 5 extra caps on non-baseline companies reconciled; (3) confirm the documented orchestrator/T4 note stands: cli.py:159 calls compute_valuation directly — production rank path not yet routed through compute_valuation_with_registry (cli.py outside T3 scope; T4 manifest-C rerun MUST call the wrapper); (4) confirm 59 registry caps carry complete binding+review+inventory provenance, 19-incomplete + unpriced-target issuers fail closed NULL+MISSING_DENOMINATOR, DASH R10-gated, HRL/MKC conflation-gated, FOX/FOXA diff = documented P38 stale stored baseline (engine fail-closed, not an overlay regression); (5) verdict whether T3 acceptance criteria (spec v4 R3/R8/R10+R4) are met and P39-T4 may proceed. PASS or FAIL with evidence.",
-    "assigned_to": "D"
-  },
-  {
-    "id": "P39-T4",
-    "title": "P3.9 acceptance evidence: frozen-baseline manifest-C rerun + deterministic B->C diff + verification records (AC3-AC6)",
-    "role": "executor",
-    "status": "done",
-    "depends_on": [
-      "P39-T3",
-      "P39-T2-F2"
-    ],
-    "input_files": [
-      "docs/tasks/P3.9_class_binding_registry.md",
-      "data/output/p38_manifest_c.json",
-      "data/fundamentals.duckdb"
-    ],
-    "output_files": [
-      "src/stock_fundamental/cli.py",
-      "data/output/p39_bc_diff.json",
-      "data/output/p39_manifest_c.json",
-      "docs/tasks/P3.9_bc_diff_report.md"
-    ],
-    "acceptance_criteria": "Per spec v4 AC3-AC6 on frozen 2026-10-30 baseline (temp-DB copy, production untouched): manifest-C provenance for every input row (source hashes, filing accepted_at, event known_at, review approval_at — all <= exact cutoff instant; later approvals must not appear); every newly-computed market_cap traces to complete R8 inventory + full binding set + APPROVED reviews; zero caps from partial capitalization/unproven bindings; previously-valid caps byte-identical; net_delta = newly_scored - newly_unscored fully reconciled; exception records for scored->unscored corrections; 100% independent-verification records for every valuation-authorizing binding used (>=10 NONBINDING spot-checks supplementary only); report quotes ACs verbatim; R5/R6 tests pass. | MANDATORY per D ruling: cli.py:159 rank path must route through compute_valuation_with_registry (production wiring), with evidence the rerun used the registry path.",
-    "assigned_to": "B"
-  },
-  {
-    "id": "P39-T1-D",
-    "title": "Critic re-verify of P39-T1 registry schema + append-only machinery + as-of resolver (independent full gate)",
-    "role": "critic",
-    "status": "done",
-    "depends_on": [
-      "P39-T1"
-    ],
-    "input_files": [
-      "docs/tasks/P3.9_class_binding_registry.md",
-      "docs/tasks/P3.9_class_binding_registry_review3.md",
-      "src/stock_fundamental/storage/duckdb.py",
-      "src/stock_fundamental/valuation/bindings.py",
-      "tests/test_p39_registry.py"
-    ],
-    "output_files": [
-      "devin_blackboard/EVENTS.log",
-      "devin_blackboard/STATE.md"
-    ],
-    "acceptance_criteria": "Independent re-verification — do not trust B/C self-reports: re-run tests/test_p39_registry.py on fresh tmp DBs; re-derive the usability predicate (dual PIT instants <= cutoff, latest-decision-APPROVED R9 gate, event replay (effective_from,known_at,event_id) with TERMINATED final, usable-descendant transitive shadowing, conflicting terms -> NULL, tie-break earliest accepted_at then lowest binding_id) with own adversarial probes; verify write-time supersession-cycle rejection on self/2-cycle/N-cycle/forward-dangling/intra-batch paths; verify zero UPDATE/DELETE on the 4 registry tables; verify duckdb.py diff has zero deletions to pre-existing DDL; verify scope = declared outputs + blackboard only; adjudicate C advisories C-A1..C-A8 (esp. C-A1 inventory created_at non-PIT retroactive-certification design, C-A2 UNLISTED_EQUIVALENT rights-field gap); production DB untouched.",
-    "assigned_to": "D"
-  },
-  {
-    "id": "P39-T2-F1",
-    "title": "P3.9 seed fix: remove self-approvals, emit review packets, fix Zillow citation + advisory items",
-    "role": "executor",
-    "status": "done",
-    "depends_on": [
-      "P39-T2"
-    ],
-    "input_files": [
-      "scripts/seed_p39_bindings.py",
-      "docs/tasks/P3.9_seed_verdicts.md",
-      "data/output/p39_seed_verdicts.json",
-      "devin_blackboard/EVENTS.log"
-    ],
-    "output_files": [
-      "scripts/seed_p39_bindings.py",
-      "docs/tasks/P3.9_seed_verdicts.md",
-      "data/output/p39_seed_verdicts.json",
-      "data/output/p39_review_packets.json"
-    ],
-    "acceptance_criteria": "Orchestrator rulings R-P39-1/2/3 (EVENTS.log): (1) seeder writes ZERO APPROVED reviews for valuation-authorizing bindings — emits data/output/p39_review_packets.json (per binding: id, type, target, terms, evidence {accn,section,sha256,accepted_at}, quoted passage where available); NONBINDING verdicts may carry B's research review as informational or none; (2) Zillow CLASS_B either re-cited to a filing actually containing class-conversion terms or downgraded NONBINDING; (3) advisory fixes folded in: BRK.B target -> BRK-B ticker convention; the 5 zero-row pending classes (EL/FLWS/MSGE/TEAM/UNF CLASS_B) get explicit rows or documented UNRESOLVED verdicts; (4) idempotent re-seed into fresh temp copy appends 0 on rerun; (5) verdict JSON/MD updated. Production DB untouched; all work on %TEMP% copy.",
-    "assigned_to": "B"
-  },
-  {
-    "id": "P39-T2-CERT",
-    "title": "P3.9 independent certification: verify evidence packets + write APPROVED binding_reviews",
-    "role": "critic",
-    "status": "done",
-    "depends_on": [
-      "P39-T2-F1"
-    ],
-    "input_files": [
-      "data/output/p39_review_packets.json",
-      "scripts/seed_p39_bindings.py",
-      "src/stock_fundamental/valuation/bindings.py",
-      "docs/tasks/P3.9_class_binding_registry.md"
-    ],
-    "output_files": [
-      "data/output/p39_cert_report.json",
-      "devin_blackboard/EVENTS.log",
-      "devin_blackboard/STATE.md"
-    ],
-    "acceptance_criteria": "Independent certifier (reviewer='critic-certification'): for EVERY valuation-authorizing binding packet — re-verify cited filing contains terms supporting the claimed binding (fetch/cache EDGAR docs, check accn+sha256, quoted passage); write APPROVED binding_reviews into the %TEMP% seed DB only where evidence verifies, review_at=2026-10-30T20:00Z cutoff instant per R-P39-2 retro-certification convention, rationale documenting retro-cert + evidence inspected; rejected/insufficient -> REJECTED review (binding stays unusable, fail closed); certification report JSON with per-binding verdicts + verification evidence; 100% coverage of authorizing packets (AC5 front-loaded); production DB untouched.",
-    "assigned_to": "D"
-  },
-  {
-    "id": "P39-T2-D",
-    "title": "Critic final gate: P39-T2 chain closure (seeding + rulings + cert) + residual adjudication",
-    "role": "critic",
-    "status": "done",
-    "depends_on": [
-      "P39-T2-CERT"
-    ],
-    "input_files": [
-      "docs/tasks/P3.9_class_binding_registry.md",
-      "data/output/p39_cert_report.json",
-      "data/output/p39_seed_verdicts.json",
-      "devin_blackboard/EVENTS.log"
-    ],
-    "output_files": [
-      "devin_blackboard/EVENTS.log",
-      "devin_blackboard/STATE.md"
-    ],
-    "acceptance_criteria": "Independent final gate — verify T2 chain holistically (not re-verifying all 166 packets; CERT did that): (1) audit seed DB %TEMP%/p39f1/seed.duckdb — every authorizing binding has exactly one certification review; R-P39-2 convention honored (review_at=cutoff, rationale documents retro-cert); no self-approval reviews on authorizing bindings; (2) adjudicate residuals: AZN REJECTION (blank TradingSymbol — correct fail-closed? is re-citation a T2-blocker or T3/T4 carryover?); H CLASS_B missed-candidate (certifier found conversion clause but mints no bindings — does seed need an addendum task?); 19-incomplete list reconciliation vs ledger; (3) confirm production fundamentals.duckdb = 0 registry rows; (4) verdict whether T2 acceptance criteria met and T3 may proceed (T3 depends on T2 only, but consumes certified bindings — is the seed state sufficient?). PASS or FAIL with evidence.",
-    "assigned_to": "D"
-  },
-  {
-    "id": "P39-T2-F2",
-    "title": "P3.9 seed addendum: AZN symbol-bearing re-citation + H CLASS_B authorizing binding (pre-T4)",
-    "role": "executor",
-    "status": "done",
-    "depends_on": [
-      "P39-T2-CERT"
-    ],
-    "input_files": [
-      "scripts/seed_p39_bindings.py",
-      "data/output/p39_cert_report.json",
-      "docs/tasks/P3.9_seed_verdicts.md"
-    ],
-    "output_files": [
-      "scripts/seed_p39_bindings.py",
-      "data/output/p39_seed_verdicts.json",
-      "docs/tasks/P3.9_seed_verdicts.md",
-      "data/output/p39_review_packets.json"
-    ],
-    "acceptance_criteria": "Small addendum per D rulings: (1) AZN ORDINARY — locate a pre-cutoff EDGAR doc carrying the ordinary-class trading symbol (Feb-2026 NYSE direct listing evidence; e.g., 8-K/prospectus/press exhibit registered symbol) — new/replaced LISTED_TICKER binding row + review packet; if none found, document UNRESOLVED and leave REJECTED standing; (2) H CLASS_B — certifier found verbatim share-for-share B->A conversion clause in cached Hyatt 10-K — mint CONVERTIBLE_EQUIVALENT binding (full R1 fields) + packet; (3) emit review packets for both into p39_review_packets.json (certification_state PENDING); then a follow-up certification review per R-P39-2 convention may be written by the SAME independent certification path — the F2 task may include writing cert reviews ONLY if performed as an independent re-verification pass (document as such), else leave for T4 certification; (4) temp-DB only; production untouched; idempotent.",
-    "assigned_to": "B"
-  },
-  {
-    "id": "P39-T4-D",
-    "title": "Critic final gate: P39-T4 chain closure (cli.py routing + manifest-C rerun + B->C diff evidence)",
-    "role": "critic",
-    "status": "done",
-    "depends_on": [
-      "P39-T4"
-    ],
-    "input_files": [
-      "src/stock_fundamental/cli.py",
-      "src/stock_fundamental/valuation/consumer.py",
-      "data/output/p39_bc_diff.json",
-      "data/output/p39_manifest_c.json",
-      "docs/tasks/P3.9_bc_diff_report.md",
-      "devin_blackboard/EVENTS.log"
-    ],
-    "output_files": [
-      "devin_blackboard/EVENTS.log",
-      "devin_blackboard/STATE.md"
-    ],
-    "acceptance_criteria": "Independent final gate over P39-T4 (commit 0675afd) with Challenger C's adversarial APPROVED findings as input — NOT a re-run of C's probes: (1) confirm cli.py production wiring — _valuation_merge calls compute_valuation_with_registry, all command paths (rank/pipeline/historical) share it, InvalidationConsumer._recompute routed, no-op on empty registry (C verified live on prod, 0 rows); (2) confirm net_delta +48 reconciliation (36 direct caps + 12 sufficiency cascades, 0 newly_unscored, 24 caps stay UNAVAILABLE below coverage floor); (3) confirm zero nonnull cap changes + previously-valid byte-identical (structural + artifact 1006/1006); (4) confirm manifest-C PIT discipline (196 inputs, 0 violations, 2 superseded F2 ancestors handled, 25 post-cutoff informational reviews excluded); (5) confirm complete-cap (C sweep: 0 partial caps across all 60); (6) adjudicate C advisories C-T4-A1 (report says 30 affected groups, artifact has 31), C-T4-A2 (report says 2 pending drain events, actual 5: ARWR/GIS/HLT/MDGL/WMB — skip rationale still sound), C-T4-A3 (same-actor F2 certification provenance, carried from C-F2-A1); (7) verdict whether T4 acceptance criteria (spec v4 AC3-AC6 + D-mandated routing) met. PASS or FAIL with evidence.",
-    "assigned_to": "D"
-  },
-  {
-    "id": "PERF-T1-D",
-    "title": "Critic re-verify of PERF-T1 rank-phase profile report + fix ranking (independent full gate)",
-    "role": "critic",
-    "status": "done",
-    "depends_on": [
-      "PERF-T1"
-    ],
-    "input_files": [
-      "docs/tasks/PERF_rank_phase_profile.md",
-      "scripts/profile_rank_phase.py",
-      "src/stock_fundamental/valuation/engine.py",
-      "src/stock_fundamental/valuation/consumer.py",
-      "src/stock_fundamental/cli.py",
-      "data/fundamentals.duckdb"
-    ],
-    "output_files": [
-      "devin_blackboard/EVENTS.log",
-      "devin_blackboard/STATE.md"
-    ],
-    "acceptance_criteria": "Independent final gate over PERF-T1 (commit 67cccd1) with Challenger C's adversarial APPROVED findings as input — NOT a re-run of C's probes: (1) confirm the drain-attribution evidence — prod valuation_invalidation_acks 2026-11-08 13:40:05-16:48:11 = 10 events (5x8 dates recorded 11-06 23:05-23:09 + 5x7 dates recorded intra-run 12:29-12:48) = 75 (event,date) recomputes, mean 2.87min, no p32 drain confounder in window; (2) confirm the code path — engine.py:527-532 facts query has no ticker filter; tickers subset only trims companies (:518-521)/output loop (:674)/price _want (:661-665); _recompute -> compute_valuation_with_registry(tickers=[t]) confirmed (consumer.py:499-512, 562-563, 1240-1247); (3) sanity-check F1 ~75x fix estimate incl. semantics — member-ticker union required (by_ticker_metric.get(c_ticker) engine.py:1194, _sec_issuer_winners members :380-392/:1140, events_by_ticker.get(c_ticker) :1243, _want :662-665); F2 injection-kwarg hoist feasibility (engine.py:485-492); F3 vectorization upside (~62% batch stage); (4) adjudicate C advisories C-P1-A1 (recompute_*_result.json missing from %TEMP%/perf_rank/profile_out — pstats+profile.txt present; report cites 658.3s wall vs pstats 619.4s, ~6%), C-P1-A2 (CountingConn.execute times execute() only — fetchdf materialization ~21s facts load counted as Python; '99.6% Python' direction unaffected), C-P1-A3 (consume_p32_events same per-(event,date) _recompute pattern — F1 benefits it too, unmentioned), C-P1-A4 (F1 wording: sec_shares/acceptance filters need same member-ticker union as facts — stated for facts, implicit for the rest); (5) verdict whether PERF-T1 acceptance criteria (profile + quantification + root-cause report + reproducible harness, registry-vs-baseline split) are met. PASS or FAIL with evidence.",
-    "assigned_to": "D"
-  },
-  {
-    "id": "PERF-T12",
-    "title": "F1: ticker-filter the compute_valuation batch stage (drain ~75x recompute speedup)",
-    "role": "executor",
-    "status": "done",
-    "depends_on": [],
-    "input_files": [
-      "src/stock_fundamental/valuation/engine.py",
-      "src/stock_fundamental/valuation/consumer.py",
-      "docs/tasks/PERF_rank_phase_profile.md"
-    ],
-    "output_files": [
-      "src/stock_fundamental/valuation/engine.py",
-      "tests/unit/test_valuation.py"
-    ],
-    "acceptance_criteria": "Implement PERF-T1 fix F1: when compute_valuation is called with tickers=[...] (drain path), bound the normalized_facts batch load (engine.py:527-532), the sec_shares_facts load (:558-566), and the market_corporate_actions events load (:608-614) by the member-ticker UNION = resolved tickers U member tickers of each resolved ticker's issuer (class_map[ticker].issuer_key -> issuers[issuer_key] members). MANDATORY hazards (Critic D): (1) hoist the class_map/issuers/bindings load (currently :616-622) BEFORE the facts query — union cannot be computed otherwise; (2) member access sites by_ticker_metric.get(c_ticker) :1194, sec_by_ticker via _sec_issuer_winners :1139/:391, events_by_ticker.get(c_ticker) :1243 MUST keep working — filtering to only requested tickers regresses multi-class issuers to MISSING_DENOMINATOR; (3) tickers=None must bypass the filter entirely; (4) injected facts/sec_shares_facts/events_by_ticker keep caller semantics (no re-filter); (5) _want price-row set :661-665 may narrow to the same union when filtered. Verification ACs: (a) new unit test asserting a subset recompute returns rows identical to the full-universe run restricted to those tickers, on a fixture incl. a multi-class issuer; (b) full test suite green; (c) report measured filtered-vs-unfiltered facts-load scale on a temp DB copy if feasible.",
-    "assigned_to": "A"
-  },
-  {
-    "id": "PERF-T13",
-    "title": "Challenger review of PERF-T12 F1 ticker-filter diff",
-    "role": "challenger",
-    "status": "done",
-    "depends_on": [
-      "PERF-T12"
-    ],
-    "input_files": [
-      "src/stock_fundamental/valuation/engine.py",
-      "tests/unit/test_valuation.py",
-      "docs/tasks/PERF_rank_phase_profile.md"
-    ],
-    "output_files": [
-      "devin_blackboard/EVENTS.log",
-      "devin_blackboard/STATE.md"
-    ],
-    "acceptance_criteria": "Adversarial review of commit 80ddc38 (git show). Verify: (1) union completeness — every member-fact access path (by_ticker_metric.get(c_ticker), sec_by_ticker via _sec_issuer_winners/_sec_single_class_winner, events_by_ticker.get(c_ticker), _price_row(c_ticker)) is fed by the union; (2) ordering — class_map/issuers loaded before union computation; injection semantics unchanged when class_map injected but issuers None and vice versa; (3) tickers=None path byte-identical to before (no _tph on any query); (4) edge cases: tickers=[] , unknown ticker, member ticker absent from companies, subset without governance tables present; (5) test fidelity — the 5 new tests non-vacuous (would fail without the fix); (6) no behavioral drift on unfiltered run (by_ticker_metric contents, accns set, events map). Verdict APPROVED or NEEDS-WORK with file:line evidence.",
-    "assigned_to": "C"
-  },
-  {
-    "id": "PERF-T14",
-    "title": "Critic re-verify of PERF-T12 F1 implementation (independent final gate)",
-    "role": "critic",
-    "status": "done",
-    "depends_on": [
-      "PERF-T13"
-    ],
-    "input_files": [
-      "src/stock_fundamental/valuation/engine.py",
-      "tests/unit/test_valuation.py",
-      "devin_blackboard/STATE.md",
-      "data/fundamentals.duckdb"
-    ],
-    "output_files": [
-      "devin_blackboard/EVENTS.log",
-      "devin_blackboard/STATE.md"
-    ],
-    "acceptance_criteria": "Independent re-verification — do not trust prior reports: re-run new tests + valuation-focused suite; re-derive union completeness from member-access call sites; own probe on temp copy or read_only prod fundamentals.duckdb quantifying filtered-vs-unfiltered load; verify drain path consumer.py:563/:746 passes tickers through compute_valuation_with_registry -> compute_valuation unchanged; adjudicate any C advisories; verify drain semantics (ack/payload) untouched. Verdict PASS or FAIL with evidence.",
-    "assigned_to": "D"
-  },
-  {
-    "id": "SCHED-T1",
-    "title": "Daily job reschedule: Daily 06:00 trigger + guard evaluates yesterday's session",
-    "role": "executor",
-    "status": "done",
-    "depends_on": [],
-    "input_files": [
-      "scripts/run_daily_scheduled.py"
-    ],
-    "output_files": [
-      "scripts/run_daily_scheduled.py"
-    ],
-    "acceptance_criteria": "Implement the daily-job reschedule so nightly output's market data as-of equals the last trading date. Root cause: 23:00 GMT trigger ran ~2h after US close before yfinance published the daily bar (prod evidence: zero market_prices rows for run date across all nights; pipeline requests end=today via fetch_end=end+1d at cli.py:951/runner.py:129). Implementation shipped at commit 8ed072c + system trigger change: (1) scripts/run_daily_scheduled.py guard now evaluates date.today()-1d (session date) instead of today — run the morning AFTER each trading session; --date flag documented as 'session date to evaluate (default: yesterday)'; docstring updated; timedelta imported. (2) Task Scheduler 'FundamentalRanking-Daily' trigger replaced Mon-Fri 23:00 weekly with Daily 06:00 (DaysInterval=1, StartBoundary 2026-11-24T06:00, MSFT_TaskDailyTrigger) — fires every morning; guard decides. ACs: (a) --check default evaluates yesterday (verified: 2026-11-23 -> TRADING on 2026-11-24); (b) --check --date 2026-11-26 (Thanksgiving) -> NON-TRADING; --date 2026-11-28 (Saturday) -> NON-TRADING; (c) Get-ScheduledTask trigger = daily 06:00, action/principal unchanged; (d) fail-open on calendar outage preserved; (e) non-trading exit 0 preserved. Semantics: Tue-Sat mornings run, Sun/Mon mornings + post-holiday mornings auto-skip; missed runs self-heal via delta-fetch lookback (runner.py last_stored-14d).",
-    "assigned_to": "A"
-  },
-  {
-    "id": "SCHED-T2",
-    "title": "Challenger review of SCHED-T1 schedule change + guard edit",
-    "role": "challenger",
-    "status": "done",
-    "depends_on": [
-      "SCHED-T1"
-    ],
-    "input_files": [
-      "scripts/run_daily_scheduled.py",
-      "src/stock_fundamental/cli.py",
-      "src/stock_fundamental/valuation/runner.py",
-      "scripts/run_revalidate_scheduled.py"
-    ],
-    "output_files": [
-      "devin_blackboard/EVENTS.log",
-      "devin_blackboard/STATE.md"
-    ],
-    "acceptance_criteria": "Adversarial review of commit 8ed072c (git show) + live task state — do NOT trust the orchestrator's report. Verify: (1) diff correctness — yesterday default, timedelta import, docstring/--date help text consistent, no stale 'today' wording left; (2) session-date semantics — walk the calendar edge cases: Mon-morning (yesterday=Sun) skips, Sat-morning (yesterday=Fri) runs, holiday-morning skips, early-close day still runs next morning, DST (BST: 06:00 local = 01:00 ET) still post-publication, missed-Saturday self-heals via delta lookback; (3) trigger — Get-ScheduledTask independently confirms Daily 06:00 + action/principal/settings unchanged (no other trigger mutations); (4) blast radius — any other caller/test/doc assuming today-semantics (grep run_daily_scheduled, _trading_day); does `daily` internals (end=date.today() cli.py:951, analysis_date) behave correctly when run on a non-trading calendar date (Sat run -> end=Sat still fetches Fri bar); (5) run_revalidate_scheduled.py unaffected; (6) any correctness hole the AC set missed. Verdict APPROVED or NEEDS-WORK with file:line evidence.",
-    "assigned_to": "C"
-  },
-  {
-    "id": "SCHED-T3",
-    "title": "Critic re-verify of SCHED-T1 schedule change (independent final gate)",
-    "role": "critic",
-    "status": "done",
-    "depends_on": [
-      "SCHED-T2"
-    ],
-    "input_files": [
-      "scripts/run_daily_scheduled.py",
-      "devin_blackboard/STATE.md"
-    ],
-    "output_files": [
-      "devin_blackboard/EVENTS.log",
-      "devin_blackboard/STATE.md"
-    ],
-    "acceptance_criteria": "Independent final gate — re-run every SCHED-T1 AC yourself: fresh --check probes on a weekday, a weekend, Thanksgiving 2026-11-26, Christmas period; Get-ScheduledTask trigger + action + principal independently inspected; git show 8ed072c scope audit; adjudicate any C advisories; confirm no regression path (e.g. a future manual `--date` invocation, calendar-outage fail-open, subprocess cwd/log handling untouched). Confirm the actual goal is met: next run 2026-11-25 06:00 evaluates 2026-11-24 -> TRADING -> runs -> fetches through 11-24. Verdict PASS or FAIL with command-output evidence.",
-    "assigned_to": "D"
-  },
-  {
-    "id": "SCHED-T2b",
-    "title": "Challenger delta-review of C-SCHED-F1 README fix",
-    "role": "challenger",
-    "status": "done",
-    "depends_on": [
-      "SCHED-T2"
-    ],
-    "input_files": [
-      "README.md",
-      "scripts/run_daily_scheduled.py"
-    ],
-    "output_files": [
-      "devin_blackboard/EVENTS.log",
-      "devin_blackboard/STATE.md"
-    ],
-    "acceptance_criteria": "Delta review of commit b83521b discharging C-SCHED-F1 (+ A3). Verify: (1) README schedule paragraph now matches reality — Daily 06:00 trigger, yesterday-session guard, Sat mornings run, Sun/Mon + post-holiday mornings skip; (2) no remaining stale claims in README re: schedule/weekend behavior (--check example semantics, missed-run/backfill section consistent with delta-fetch wording); (3) the 14-day lookback + weekly revalidate claim in the new text is accurate vs runner.py; (4) no other doc in the repo contradicts the new schedule (grep docs/ for 23:00/weekday/daily schedule references). Verdict APPROVED or NEEDS-WORK.",
-    "assigned_to": "C"
-  },
-  {
-    "id": "P41-T1",
-    "title": "P4.1 R1 correctness batch: turnover accounting, NW t-stats, cost decomposition, split-adjusted mcap, ridge CV, within-G labels",
-    "role": "executor",
-    "status": "done",
-    "depends_on": [],
-    "input_files": [
-      "src/stock_fundamental/statarb/portfolio.py",
-      "src/stock_fundamental/statarb/verify.py",
-      "src/stock_fundamental/statarb/mcap.py",
-      "src/stock_fundamental/statarb/groups.py",
-      "src/stock_fundamental/statarb/labels.py",
-      "src/stock_fundamental/statarb/model.py",
-      "docs/tasks/P4.1_cser3_remediation.md"
-    ],
-    "output_files": [
-      "src/stock_fundamental/statarb/portfolio.py",
-      "src/stock_fundamental/statarb/verify.py",
-      "src/stock_fundamental/statarb/mcap.py",
-      "src/stock_fundamental/statarb/groups.py",
-      "src/stock_fundamental/statarb/labels.py",
-      "src/stock_fundamental/statarb/model.py",
-      "src/stock_fundamental/statarb/backtest.py",
-      "tests/unit/test_statarb_p41.py"
-    ],
-    "acceptance_criteria": [
-      {
-        "id": "P41-T1-AC1",
-        "check": "unit tests incl. turnover exact-value + split continuity pass",
-        "command": "C:/Users/user/.devin/venvs/fundamental_stock_ranking/Scripts/python.exe -m pytest tests/unit/test_statarb_p41.py -x -q",
-        "expected_exit": 0
-      },
-      {
-        "id": "P41-T1-AC2",
-        "check": "H20 cohort turnover no longer double-divides by n_coh (code inspection: turnover = traded notional, no /n_coh twice)",
-        "command": "C:/Users/user/.devin/venvs/fundamental_stock_ranking/Scripts/python.exe -c \"import re; src=open('src/stock_fundamental/statarb/portfolio.py').read(); assert 'n_coh * n_coh' not in src and '** 2' not in src; print('ok')\"",
-        "expected_exit": 0
-      }
-    ],
-    "assigned_to": "B",
-    "evidence": "Retroactive registration (implementation predates blackboard adoption in this cycle). Commits 96cec9c (R1-R6 partial). H5 lgbm IC 0.0721 tNW 28.38; breakeven 2.1bps vs 10bps charged; cost decomposition in verify_all output. 11/11 unit tests pass."
-  },
-  {
-    "id": "P41-T2",
-    "title": "P4.1 R3 portfolio rewrite: score-proportional exact-constraint book (Dykstra+regula-falsi), within-G hysteresis, EMA, partial adjustment",
-    "role": "executor",
-    "status": "done",
-    "depends_on": [
-      "P41-T1"
-    ],
-    "input_files": [
-      "src/stock_fundamental/statarb/book.py",
-      "docs/tasks/P4.1_cser3_remediation.md"
-    ],
-    "output_files": [
-      "src/stock_fundamental/statarb/book.py",
-      "tests/unit/test_statarb_p41.py"
-    ],
-    "acceptance_criteria": [
-      {
-        "id": "P41-T2-AC1",
-        "check": "projection neutrality + cap + hysteresis unit tests pass",
-        "command": "C:/Users/user/.devin/venvs/fundamental_stock_ranking/Scripts/python.exe -m pytest tests/unit/test_statarb_p41.py -x -q",
-        "expected_exit": 0
-      }
-    ],
-    "assigned_to": "B",
-    "evidence": "Retroactive registration. Commits 9e1a6b2 (exact construction replacing oscillating alternating projection), + subsequent fixes. Infeasible rebalances 388/417 -> 24-28/417 (H5), 2/417 (H20). Certified violations: group/beta ~1e-8 (< 1e-6 spec), cap 0, gross ~1e-10. DEVIATION documented in commit: spec-v6 alternating scheme replaced by Dykstra+regula-falsi exact construction (round-6 blocking concern resolution)."
-  },
-  {
-    "id": "P41-T3",
-    "title": "P4.1 R4 PIT hardening: vintage-aware TTM reconstruction, regime ffill, oracle pre-grouping, synthetic fixtures",
-    "role": "executor",
-    "status": "done",
-    "depends_on": [
-      "P41-T1"
-    ],
-    "input_files": [
-      "src/stock_fundamental/statarb/pit.py",
-      "src/stock_fundamental/statarb/oracle.py",
-      "docs/tasks/P4.1_cser3_remediation.md"
-    ],
-    "output_files": [
-      "src/stock_fundamental/statarb/pit.py",
-      "src/stock_fundamental/statarb/oracle.py",
-      "tests/unit/test_statarb_oracle.py"
-    ],
-    "acceptance_criteria": [
-      {
-        "id": "P41-T3-AC1",
-        "check": "oracle synthetic fixtures + pit tests pass",
-        "command": "C:/Users/user/.devin/venvs/fundamental_stock_ranking/Scripts/python.exe -m pytest tests/unit/test_statarb_oracle.py tests/unit/test_statarb_pit.py -x -q",
-        "expected_exit": 0
-      }
-    ],
-    "assigned_to": "B",
-    "evidence": "Retroactive registration. Oracle halt fired twice and caught two real defects: (1) vintage collapse in discrete_quarters (AAL case verified fixed, oracle=regime=1.351B), (2) regime wide-frame not forward-filled (LH total_debt case). Post-fix spot oracle: 400/400 checks zero mismatches. 18/18 tests pass. Full 200-pair oracle runs in pipeline p41full5 (in progress at registration time)."
-  },
-  {
-    "id": "P41-T4",
-    "title": "P4.1 R2/R5/R6: diagnostics battery, experiments A/B/C with pre-registered gates, verdict report",
-    "role": "executor",
-    "status": "todo",
-    "depends_on": [
-      "P41-T3"
-    ],
-    "input_files": [
-      "src/stock_fundamental/statarb/diagnostics.py",
-      "src/stock_fundamental/statarb/experiments.py",
-      "src/stock_fundamental/statarb/pipeline41.py",
-      "src/stock_fundamental/statarb/report41.py"
-    ],
-    "output_files": [
-      "src/stock_fundamental/statarb/diagnostics.py",
-      "src/stock_fundamental/statarb/experiments.py",
-      "data/output/statarb/experiments_report.json",
-      "data/output/statarb/oracle_report.json"
-    ],
-    "acceptance_criteria": "Pipeline completes exit 0; oracle_report.json halt=false; experiments_report.json contains gates A/B/C + R5.5 selection; report written with verdict section",
-    "assigned_to": "B"
-  },
-  {
-    "id": "P41-T5",
-    "title": "Challenger adversarial review of P4.1 implementation (T1-T3 commits)",
-    "role": "challenger",
-    "status": "done",
-    "depends_on": [
-      "P41-T1",
-      "P41-T2",
-      "P41-T3"
-    ],
-    "input_files": [
-      "src/stock_fundamental/statarb/book.py",
-      "src/stock_fundamental/statarb/pit.py",
-      "src/stock_fundamental/statarb/mcap.py",
-      "src/stock_fundamental/statarb/groups.py",
-      "src/stock_fundamental/statarb/oracle.py",
-      "docs/tasks/P4.1_cser3_remediation.md"
-    ],
-    "output_files": [
-      "devin_blackboard/EVENTS.log",
-      "devin_blackboard/STATE.md"
-    ],
-    "acceptance_criteria": "Adversarial review of the P4.1 diff: correctness of vintage-aware TTM scan (per-period winner overwrite in filed order = latest-filed-wins), regime ffill semantics (staleness bounds), exact constraint construction (Dykstra convergence correctness, regula-falsi bracketing invariants, certification completeness), cold-start hysteresis seeding bias, within-G rank vs spec text deviations, oracle/engine independence (shared-bug cancellation risk), vacuous-test audit. APPROVED or NEEDS-WORK with findings.",
-    "assigned_to": "C"
-  },
-  {
-    "id": "P41-T6",
-    "title": "Critic final gate: re-verify every P4.1 AC with concrete evidence",
-    "role": "critic",
-    "status": "done",
-    "depends_on": [
-      "P41-T5"
-    ],
-    "input_files": [
-      "devin_blackboard/TASKS.json",
-      "data/output/statarb/oracle_report.json",
-      "data/output/statarb/experiments_report.json"
-    ],
-    "output_files": [
-      "devin_blackboard/EVENTS.log",
-      "devin_blackboard/STATE.md"
-    ],
-    "acceptance_criteria": "Re-run every acceptance criterion of P41-T1..T4 independently with command output evidence; verify oracle halt=false on the FULL 200-pair run; verify experiments gates computed; verify report exists with verdict; scope audit git show --stat vs output_files. PASS/FAIL.",
-    "assigned_to": "D"
-  },
-  {
-    "id": "P41-T7",
-    "title": "P4.1 AM2+AM5 portfolio fixes: exact convex-QP weight construction replacing bisection/Dykstra; sign-filter removal; strict cold-start; EMA re-entry reset",
-    "role": "executor",
-    "status": "done",
-    "depends_on": [
-      "P41-T2"
-    ],
-    "input_files": [
-      "src/stock_fundamental/statarb/book.py",
-      "src/stock_fundamental/statarb/portfolio.py",
-      "docs/tasks/P4.1_cser3_remediation.md"
-    ],
-    "output_files": [
-      "src/stock_fundamental/statarb/book.py",
-      "src/stock_fundamental/statarb/portfolio.py",
-      "tests/unit/test_statarb_p41.py"
-    ],
-    "acceptance_criteria": "AM2: weights from exact convex QP min||w-s_vol||^2 s.t. zero-sum-per-G, beta-orth, hard caps, |w|_1<=gross — no bisection/Dykstra anywhere in the construction path; unit test on challenger counterexample seed proves feasible case is certified feasible with violations<=1e-8 and gross binds at budget. AM5: no sign-agreement filter in code path; cold start uses entry bands only; EMA state resets after absence > ema_reset_gap_weeks (config, default 4); regression tests assert each property.",
-    "assigned_to": "B"
-  },
-  {
-    "id": "P41-T8",
-    "title": "P4.1 AM3+AM4+AM6 PIT fixes: TTM staleness invalidation events; oracle independent reimplementation at 1e-9; mixed-vintage provenance propagation + coverage comparison",
-    "role": "executor",
-    "status": "done",
-    "depends_on": [
-      "P41-T3"
-    ],
-    "input_files": [
-      "src/stock_fundamental/statarb/pit.py",
-      "src/stock_fundamental/statarb/oracle.py",
-      "src/stock_fundamental/statarb/diagnostics.py",
-      "docs/tasks/P4.1_cser3_remediation.md"
-    ],
-    "output_files": [
-      "src/stock_fundamental/statarb/pit.py",
-      "src/stock_fundamental/statarb/oracle.py",
-      "tests/unit/test_statarb_pit.py",
-      "tests/unit/test_statarb_oracle.py"
-    ],
-    "acceptance_criteria": "AM3: synthetic probe (valid 2020 TTM + isolated later quarter) must yield NaN after staleness boundary, and engine emits explicit invalidation events; ttm_staleness_days config default 210. AM4: oracle.py has zero imports of engine internals (_bucket etc), structurally independent implementation, tolerance 1e-9. AM6: vintage provenance (direct/derived/mixed) propagated through ttm_events; unit tests assert each property on synthetic fixtures. NOTE: regime/features rebuild required after (orchestrator runs it).",
-    "assigned_to": "B"
-  },
-  {
-    "id": "P41-T9",
-    "title": "P4.1 AM1 mcap hardening: classification per amended spec, PIT end-to-end test, halt criteria per AM1",
-    "role": "executor",
-    "status": "done",
-    "depends_on": [
-      "P41-T1"
-    ],
-    "input_files": [
-      "src/stock_fundamental/statarb/mcap.py",
-      "src/stock_fundamental/statarb/features.py",
-      "docs/tasks/P4.1_cser3_remediation.md"
-    ],
-    "output_files": [
-      "src/stock_fundamental/statarb/mcap.py",
-      "tests/unit/test_statarb_p41.py"
-    ],
-    "acceptance_criteria": "AM1: classification implements round-ratio/data-error/capital-action classes per spec AM1; factor construction keyed strictly by knowledge date (event filed<=D only); end-to-end PIT test constructs mcap with a synthetic filing at F and asserts mcap at D in [E,F) unchanged; halt fires only on systematic round-ratio error or data-error share >5% of active tickers; audit artifact enumerates all three classes.",
-    "assigned_to": "B"
-  },
-  {
-    "id": "P41-T10",
-    "title": "Challenger delta review of P41 fix batch (T7-T9)",
-    "role": "challenger",
-    "status": "done",
-    "depends_on": [
-      "P41-T7",
-      "P41-T8",
-      "P41-T9"
-    ],
-    "input_files": [
-      "src/stock_fundamental/statarb/book.py",
-      "src/stock_fundamental/statarb/pit.py",
-      "src/stock_fundamental/statarb/oracle.py",
-      "src/stock_fundamental/statarb/mcap.py"
-    ],
-    "output_files": [
-      "devin_blackboard/STATE.md",
-      "devin_blackboard/EVENTS.log"
-    ],
-    "acceptance_criteria": "Adversarial re-review of the fix delta: verify each AM implemented per spec v7, probe for new defects, verdict APPROVED/NEEDS-WORK.",
-    "assigned_to": "C"
-  },
-  {
-    "id": "P41-T11",
-    "title": "P4.1 v8 fix round: AM7 mcap units-reconciliation rewrite, AM8 staleness emission conformance, AM9 QP target normalization, AM10 wiring (staleness config, vintage_coverage, pyproject cvxpy)",
-    "role": "executor",
-    "status": "done",
-    "depends_on": [
-      "P41-T7",
-      "P41-T8",
-      "P41-T9"
-    ],
-    "input_files": [
-      "src/stock_fundamental/statarb/mcap.py",
-      "src/stock_fundamental/statarb/pit.py",
-      "src/stock_fundamental/statarb/book.py",
-      "src/stock_fundamental/statarb/oracle.py",
-      "docs/tasks/P4.1_cser3_remediation.md"
-    ],
-    "output_files": [
-      "src/stock_fundamental/statarb/mcap.py",
-      "src/stock_fundamental/statarb/pit.py",
-      "src/stock_fundamental/statarb/book.py",
-      "src/stock_fundamental/statarb/oracle.py",
-      "src/stock_fundamental/statarb/features.py",
-      "src/stock_fundamental/statarb/diagnostics.py",
-      "src/stock_fundamental/statarb/report41.py",
-      "src/stock_fundamental/statarb/pipeline41.py",
-      "config/statarb.yaml",
-      "pyproject.toml",
-      "tests/unit/test_statarb_p41.py",
-      "tests/unit/test_statarb_pit.py",
-      "tests/unit/test_statarb_oracle.py"
-    ],
-    "acceptance_criteria": "Per spec v8 AM7-AM10 verbatim. Key regression tests: (1) CMG-pattern data-error correction stays valid; (2) late-born stale window (filed 212d after end) emits no finite TTM; (3) GOOGL 19.852/AMZN 20.026/AVGO 10.0337 classify as round-ratio not data-error; (4) QP single-solve with budget-normalized target, no ladder, under-fill reported not infeasible; (5) no hard-coded 210 in production path; (6) cvxpy in pyproject. pytest gates all pass.",
-    "assigned_to": "B"
-  },
-  {
-    "id": "P41-T12",
-    "title": "Challenger delta review of v8 fix round (T11)",
-    "role": "challenger",
-    "status": "done",
-    "depends_on": [
-      "P41-T11"
-    ],
-    "input_files": [
-      "src/stock_fundamental/statarb/mcap.py",
-      "src/stock_fundamental/statarb/pit.py",
-      "src/stock_fundamental/statarb/book.py"
-    ],
-    "output_files": [
-      "devin_blackboard/STATE.md",
-      "devin_blackboard/EVENTS.log"
-    ],
-    "acceptance_criteria": "Adversarial re-review of T11 delta against spec v8 AM7-AM10; verdict APPROVED/NEEDS-WORK with evidence.",
-    "assigned_to": "C"
-  },
-  {
-    "id": "P41-T13",
-    "title": "P4.1 v9 fix round: AM11 open-ended round-ratio classification + reversion-based error attribution + denominator; AM12 manifest completeness + gross-cap disclosure",
-    "role": "executor",
-    "status": "done",
-    "depends_on": [
-      "P41-T11"
-    ],
-    "input_files": [
-      "src/stock_fundamental/statarb/mcap.py",
-      "src/stock_fundamental/statarb/book.py",
-      "src/stock_fundamental/statarb/report41.py",
-      "docs/tasks/P4.1_cser3_remediation.md"
-    ],
-    "output_files": [
-      "src/stock_fundamental/statarb/mcap.py",
-      "src/stock_fundamental/statarb/book.py",
-      "src/stock_fundamental/statarb/report41.py",
-      "tests/unit/test_statarb_p41.py"
-    ],
-    "acceptance_criteria": "Per spec v9 AM11/AM12 verbatim. Regression tests: CMG 49.859 classifies round (not data-error); near-integer rule up to 100; reversion-only invalidation (BKR no-reversion case invalidates nothing); oscillation invalidates bad runs with zero phantom factors; transitions out of erroneous runs never generate factors; manifest records every scheduled rebalance with reason codes; data-error denominator = active universe tickers. pytest gates pass.",
-    "assigned_to": "B"
-  },
-  {
-    "id": "P41-T14",
-    "title": "Challenger delta review of v9 fix round (T13)",
-    "role": "challenger",
-    "status": "done",
-    "depends_on": [
-      "P41-T13"
-    ],
-    "input_files": [
-      "src/stock_fundamental/statarb/mcap.py",
-      "src/stock_fundamental/statarb/book.py"
-    ],
-    "output_files": [
-      "devin_blackboard/STATE.md",
-      "devin_blackboard/EVENTS.log"
-    ],
-    "acceptance_criteria": "Adversarial re-review of T13 delta against spec v9 AM11/AM12; verdict APPROVED/NEEDS-WORK with evidence.",
-    "assigned_to": "C"
-  },
-  {
-    "id": "P41-T15",
-    "title": "P4.1 v10 fix round: AM13 stability-validated split classification, AM14 invalidation preserves validated factors",
-    "role": "executor",
-    "status": "done",
-    "depends_on": [
-      "P41-T13"
-    ],
-    "input_files": [
-      "src/stock_fundamental/statarb/mcap.py",
-      "docs/tasks/P4.1_cser3_remediation.md"
-    ],
-    "output_files": [
-      "src/stock_fundamental/statarb/mcap.py",
-      "tests/unit/test_statarb_p41.py"
-    ],
-    "acceptance_criteria": "Per spec v10 AM13/AM14 verbatim. Regression tests: QXO-pattern serial dilution rejected as capital action; CMG/AAPL/GOOGL genuine splits accepted; AM14 latent probe (genuine split then old-scale bad print then correction) preserves validated factors and post-split vintages; audit enumerates stability evidence and integer distribution. pytest gates pass.",
-    "assigned_to": "B"
-  },
-  {
-    "id": "P41-T16",
-    "title": "Challenger delta review of v10 fix round (T15)",
-    "role": "challenger",
-    "status": "done",
-    "depends_on": [
-      "P41-T15"
-    ],
-    "input_files": [
-      "src/stock_fundamental/statarb/mcap.py"
-    ],
-    "output_files": [
-      "devin_blackboard/STATE.md",
-      "devin_blackboard/EVENTS.log"
-    ],
-    "acceptance_criteria": "Adversarial re-review of T15 delta against spec v10; verdict APPROVED/NEEDS-WORK with evidence.",
-    "assigned_to": "C"
-  },
-  {
-    "id": "P41-T17",
-    "title": "P4.1 v11 fix round: AM15 corpus corroboration + round-trip neutralization + evidence thresholds + split-aware stability + AM14 compound cases",
-    "role": "executor",
-    "status": "done",
-    "depends_on": [
-      "P41-T15"
-    ],
-    "input_files": [
-      "src/stock_fundamental/statarb/mcap.py",
-      "docs/tasks/P4.1_cser3_remediation.md"
-    ],
-    "output_files": [
-      "src/stock_fundamental/statarb/mcap.py",
-      "tests/unit/test_statarb_p41.py"
-    ],
-    "acceptance_criteria": "Per spec v11 AM15 verbatim. Regression tests: EMN-pattern 100->200->100 zero factors; corpus-corroborated BKNG factor exactly 25; thin-evidence deferral; consecutive genuine splits both validated; AM14 compound probes preserve validated factors. pytest gates pass; production smoke reports corpus corroboration coverage.",
-    "assigned_to": "B"
-  },
-  {
-    "id": "P41-T18",
-    "title": "Challenger delta review of v11 fix round (T17)",
-    "role": "challenger",
-    "status": "done",
-    "depends_on": [
-      "P41-T17"
-    ],
-    "input_files": [
-      "src/stock_fundamental/statarb/mcap.py"
-    ],
-    "output_files": [
-      "devin_blackboard/STATE.md",
-      "devin_blackboard/EVENTS.log"
-    ],
-    "acceptance_criteria": "Adversarial re-review of T17 delta against spec v11 AM15 incl. materiality bound; verdict APPROVED/NEEDS-WORK.",
-    "assigned_to": "C"
-  },
-  {
-    "id": "P41-T19",
-    "title": "P4.1 R2 diagnostics completion per critic D: IC decay horizons 1/2/3/10d labels+eval, overnight/intraday wiring, within-sector deciles, FF5+MOM+STR legs, realized ADV-scaled liquidity net alpha, failure-modes/jackknife sections",
-    "role": "executor",
-    "status": "done",
-    "depends_on": [
-      "P41-T17"
-    ],
-    "input_files": [
-      "src/stock_fundamental/statarb/diagnostics.py",
-      "src/stock_fundamental/statarb/labels.py",
-      "src/stock_fundamental/statarb/pipeline41.py",
-      "docs/tasks/P4.1_cser3_remediation.md"
-    ],
-    "output_files": [
-      "src/stock_fundamental/statarb/diagnostics.py",
-      "src/stock_fundamental/statarb/labels.py",
-      "src/stock_fundamental/statarb/pipeline41.py",
-      "config/statarb.yaml",
-      "tests/unit/test_statarb_p41.py"
-    ],
-    "acceptance_criteria": "Per spec R2.1-R2.5 verbatim (docs/tasks/P4.1_cser3_remediation.md section 4): R2.1 IC at 1,2,3,5,10,20d from same fitted H5 model scores vs each horizon labels; R2.2 overnight/intraday IC wired into pipeline+report payloads; R2.3 within-sector vol-adjusted decile means produced; R2.4 FF5+MOM+STR regression with all legs constructed from universe; R2.5 realized net alpha per tercile at ADV-scaled cost. All outputs land in diagnostics artifact consumed by report41.",
-    "assigned_to": "B"
-  },
-  {
-    "id": "P41-T20",
-    "title": "P4.1 R5 experiments completion per critic D: holdout discipline (no 2025-2026 rows pre-selection), R5.5 selection NaN fix, 60d labels+experiment A, experiment C gate enforcement (100wk+NW t>1.0), report41 verdict computation replacing hard-coded placeholder",
-    "role": "executor",
-    "status": "done",
-    "depends_on": [
-      "P41-T19"
-    ],
-    "input_files": [
-      "src/stock_fundamental/statarb/experiments.py",
-      "src/stock_fundamental/statarb/report41.py",
-      "src/stock_fundamental/statarb/pipeline41.py",
-      "docs/tasks/P4.1_cser3_remediation.md"
-    ],
-    "output_files": [
-      "src/stock_fundamental/statarb/experiments.py",
-      "src/stock_fundamental/statarb/report41.py",
-      "src/stock_fundamental/statarb/pipeline41.py",
-      "config/statarb.yaml",
-      "tests/unit/test_statarb_p41.py"
-    ],
-    "acceptance_criteria": "Per spec R5.1-R5.5 verbatim: validation-only gate evaluation with holdout rows excluded until single post-selection evaluation; select_experiment no NaN comparison; experiment A runnable at 20d primary+60d reported with monthly rebalance; experiment C gate requires mean>0 AND NW t>1.0 over >=100 weeks on certified-book net alpha; report41 verdict computed from experiment outcomes incl R5.4 negative-result path; artifact-hash recording per R5.5(g).",
-    "assigned_to": "B"
-  },
-  {
-    "id": "P41-T21",
-    "title": "Challenger review of R2/R5 completion (T19/T20)",
-    "role": "challenger",
-    "status": "done",
-    "depends_on": [
-      "P41-T19",
-      "P41-T20"
-    ],
-    "input_files": [
-      "src/stock_fundamental/statarb/diagnostics.py",
-      "src/stock_fundamental/statarb/experiments.py",
-      "src/stock_fundamental/statarb/report41.py"
-    ],
-    "output_files": [
-      "devin_blackboard/STATE.md",
-      "devin_blackboard/EVENTS.log"
-    ],
-    "acceptance_criteria": "Adversarial review of T19/T20 against spec R2/R5/R5.5; verdict APPROVED/NEEDS-WORK.",
-    "assigned_to": "C"
-  },
-  {
-    "id": "P41-T22",
-    "title": "Critic re-certification after R2/R5 completion",
-    "role": "critic",
-    "status": "done",
-    "depends_on": [
-      "P41-T28"
-    ],
-    "input_files": [
-      "docs/tasks/P4.1_cser3_remediation.md"
-    ],
-    "output_files": [
-      "devin_blackboard/STATE.md",
-      "devin_blackboard/EVENTS.log"
-    ],
-    "acceptance_criteria": "Re-verify all FAIL/PARTIAL criteria from P41-T6 certification report plus full pytest tests/unit -q suite completion; verdict PASS/FAIL.",
-    "assigned_to": "D"
-  },
-  {
-    "id": "P41-T23",
-    "title": "P4.1 v12 fix round: AM16 raw characteristics, AM17 ex-ante factor formation, AM18 pipeline-wide holdout masks, AM19 exp B/C accounting + fail-closed verdict, AM20 ablation runs",
-    "role": "executor",
-    "status": "done",
-    "depends_on": [
-      "P41-T20"
-    ],
-    "input_files": [
-      "src/stock_fundamental/statarb/diagnostics.py",
-      "src/stock_fundamental/statarb/experiments.py",
-      "src/stock_fundamental/statarb/pipeline41.py",
-      "src/stock_fundamental/statarb/report41.py",
-      "docs/tasks/P4.1_cser3_remediation.md"
-    ],
-    "output_files": [
-      "src/stock_fundamental/statarb/diagnostics.py",
-      "src/stock_fundamental/statarb/experiments.py",
-      "src/stock_fundamental/statarb/pipeline41.py",
-      "src/stock_fundamental/statarb/report41.py",
-      "src/stock_fundamental/statarb/backtest.py",
-      "tests/unit/test_statarb_p41.py"
-    ],
-    "acceptance_criteria": "Per spec v12 AM16-AM20 verbatim. Key regression tests: mechanical-lookahead probe (no dispersion artifact); experiment B deterministic +10% week contributes +10%; compute_verdict INCOMPLETE on empty payload; boundary masks applied in backtest/diagnostics/portfolio metrics. pytest gates pass.",
-    "assigned_to": "B"
-  },
-  {
-    "id": "P41-T24",
-    "title": "Challenger delta review of v12 fix round (T23)",
-    "role": "challenger",
-    "status": "done",
-    "depends_on": [
-      "P41-T23"
-    ],
-    "input_files": [
-      "src/stock_fundamental/statarb/diagnostics.py",
-      "src/stock_fundamental/statarb/experiments.py",
-      "src/stock_fundamental/statarb/pipeline41.py"
-    ],
-    "output_files": [
-      "devin_blackboard/STATE.md",
-      "devin_blackboard/EVENTS.log"
-    ],
-    "acceptance_criteria": "Adversarial re-review of T23 delta against spec v12; verdict APPROVED/NEEDS-WORK.",
-    "assigned_to": "C"
-  },
-  {
-    "id": "P41-T25",
-    "title": "P4.1 T24 remediation: exp C migrated-name own-ADV costing, v2 cache strict prediction-only schema, verdict schema/hierarchy edge completeness",
-    "role": "executor",
-    "status": "done",
-    "depends_on": [
-      "P41-T23"
-    ],
-    "input_files": [
-      "src/stock_fundamental/statarb/experiments.py",
-      "src/stock_fundamental/statarb/pipeline41.py",
-      "src/stock_fundamental/statarb/backtest.py"
-    ],
-    "output_files": [
-      "src/stock_fundamental/statarb/experiments.py",
-      "src/stock_fundamental/statarb/pipeline41.py",
-      "src/stock_fundamental/statarb/backtest.py",
-      "tests/unit/test_statarb_p41.py"
-    ],
-    "acceptance_criteria": "T24 findings fixed: (1) experiment C holdover trades priced at traded-name own ADV even after tercile migration — inversion probe (impl +4.9bp vs exact -4.9bp) must now agree exactly; (2) v2 cache strictly prediction-only (no label_rank/fwd_ret outcome columns in cache parquet — they may be joined at load time from labels); (3) compute_verdict requires B ratio in schema and validates both-pass Sharpe consistency — edge probes return INCOMPLETE not CONTINUE-PATH. Regression tests each; pytest gates pass.",
-    "assigned_to": "B"
-  },
-  {
-    "id": "P41-T26",
-    "title": "Challenger delta review of T24 remediation (T25)",
-    "role": "challenger",
-    "status": "done",
-    "depends_on": [
-      "P41-T25"
-    ],
-    "input_files": [
-      "src/stock_fundamental/statarb/experiments.py",
-      "src/stock_fundamental/statarb/backtest.py"
-    ],
-    "output_files": [
-      "devin_blackboard/STATE.md",
-      "devin_blackboard/EVENTS.log"
-    ],
-    "acceptance_criteria": "Adversarial re-review of T25 against the three T24 findings; verdict APPROVED/NEEDS-WORK.",
-    "assigned_to": "C"
-  },
-  {
-    "id": "P41-T27",
-    "title": "P4.1 T26 remediation: exp C integration NameError (tercile/terc), missing-ADV exit cost policy, NaN central gate measurements fail-closed",
-    "role": "executor",
-    "status": "done",
-    "depends_on": [
-      "P41-T25"
-    ],
-    "input_files": [
-      "src/stock_fundamental/statarb/pipeline41.py",
-      "src/stock_fundamental/statarb/experiments.py"
-    ],
-    "output_files": [
-      "src/stock_fundamental/statarb/pipeline41.py",
-      "src/stock_fundamental/statarb/experiments.py",
-      "tests/unit/test_statarb_p41.py"
-    ],
-    "acceptance_criteria": "(1) NameError fixed — experiment C integration path executable end-to-end on synthetic inputs (integration-level regression test through the tercile loop, not just helper-direct); (2) missing-ADV forced-exit cost policy documented and conservative — use last-known own ADV for the name when available, else tercile-minimum, with audit count of fallback uses; (3) NaN central gate measurements (B.gate.ratio, A.gate.ic_mean, A.gate.net_sharpe_2x) produce INCOMPLETE not CONTINUE-PATH. Regression tests each; pytest gates pass.",
-    "assigned_to": "B"
-  },
-  {
-    "id": "P41-T28",
-    "title": "Challenger delta review of T26 remediation (T27)",
-    "role": "challenger",
-    "status": "done",
-    "depends_on": [
-      "P41-T27"
-    ],
-    "input_files": [
-      "src/stock_fundamental/statarb/pipeline41.py",
-      "src/stock_fundamental/statarb/experiments.py"
-    ],
-    "output_files": [
-      "devin_blackboard/STATE.md",
-      "devin_blackboard/EVENTS.log"
-    ],
-    "acceptance_criteria": "Adversarial re-review of T27 against the three T26 findings; verdict APPROVED/NEEDS-WORK.",
-    "assigned_to": "C"
-  },
-  {
-    "id": "P41-T29",
-    "title": "P4.1 certification remediation: AC8 knowledge-lag sensitivity run (IC delta), portfolio/backtest tables persisted+loaded into report41, full-suite hang diagnosis at test_current_date_parity_full_universe",
-    "role": "executor",
-    "status": "done",
-    "depends_on": [
-      "P41-T27"
-    ],
-    "input_files": [
-      "src/stock_fundamental/statarb/pipeline41.py",
-      "src/stock_fundamental/statarb/report41.py",
-      "src/stock_fundamental/statarb/experiments.py",
-      "docs/tasks/P4.1_cser3_remediation.md"
-    ],
-    "output_files": [
-      "src/stock_fundamental/statarb/pipeline41.py",
-      "src/stock_fundamental/statarb/report41.py",
-      "tests/unit/test_statarb_p41.py"
-    ],
-    "acceptance_criteria": "Per AC8/AC11/AC12: (1) knowledge-lag +1d sensitivity implemented as pipeline step or standalone artifact — IC delta reported in report41 (equivalence argument: shifting regime effective_dates +1 trading day equals ingestion-time filed shift for ffilled state — verify this identity on a synthetic fixture); (2) portfolio comparison + corrected-backtest validation tables + achieved-gross payload persisted as JSON artifacts by their pipeline steps and loaded by report41 even across separate invocations; (3) diagnose why pytest tests/unit/ hangs/stalls at test_current_date_parity_full_universe — report root cause; fix if P4.1-caused, document precisely if pre-existing environmental.",
-    "assigned_to": "B"
-  },
-  {
-    "id": "P41-T30",
-    "title": "Critic final re-certification pass 3 (T29 remediation)",
-    "role": "critic",
-    "status": "todo",
-    "depends_on": [
-      "P41-T32"
-    ],
-    "input_files": [
-      "docs/tasks/P4.1_cser3_remediation.md"
-    ],
-    "output_files": [
-      "devin_blackboard/STATE.md",
-      "devin_blackboard/EVENTS.log"
-    ],
-    "acceptance_criteria": "Verify T29 remediations + full pytest suite completion evidence; final PASS/FAIL certification.",
-    "assigned_to": "D"
-  },
-  {
-    "id": "P41-T31",
-    "title": "P4.1 AM21 retail cost model: IBKR exact commission per-trade, liquidity-scaled half-spread, zero-impact verification, experiment gates re-evaluation support, commission decomposition",
-    "role": "executor",
-    "status": "done",
-    "depends_on": [
-      "P41-T29"
-    ],
-    "input_files": [
-      "src/stock_fundamental/statarb/experiments.py",
-      "src/stock_fundamental/statarb/pipeline41.py",
-      "src/stock_fundamental/statarb/book.py",
-      "src/stock_fundamental/statarb/report41.py",
-      "docs/tasks/P4.1_cser3_remediation.md"
-    ],
-    "output_files": [
-      "src/stock_fundamental/statarb/experiments.py",
-      "src/stock_fundamental/statarb/pipeline41.py",
-      "src/stock_fundamental/statarb/report41.py",
-      "config/statarb.yaml",
-      "tests/unit/test_statarb_p41.py"
-    ],
-    "acceptance_criteria": "Per spec v13 AM21 verbatim: per-trade IBKR commission exact (max(1,0.005*shares) in dollars converted per-trade to bps, share counts from notional/price); half-spread liquidity proxy; impact-zero participation audit (<1%); gates A/B/C computable under retail model with book-size sensitivity; commission decomposition smoothing-vs-rebalance; report41 dual-verdict presentation. Regression tests incl. TSM-pattern 10sh@374.12 -> $1.00 commission exactly. pytest gates pass.",
-    "assigned_to": "B"
-  },
-  {
-    "id": "P41-T32",
-    "title": "Challenger review of retail cost model (T31)",
-    "role": "challenger",
-    "status": "done",
-    "depends_on": [
-      "P41-T31"
-    ],
-    "input_files": [
-      "src/stock_fundamental/statarb/experiments.py",
-      "src/stock_fundamental/statarb/pipeline41.py"
-    ],
-    "output_files": [
-      "devin_blackboard/STATE.md",
-      "devin_blackboard/EVENTS.log"
-    ],
-    "acceptance_criteria": "Adversarial review of T31 against AM21; verdict APPROVED/NEEDS-WORK.",
-    "assigned_to": "C"
-  },
-  {
-    "id": "P42-T1",
-    "title": "P4.2 alpha decomposition: proper feature-subset refits (FUND_ONLY/FUND_PURE_ONLY/PRICE_ONLY/MINUS_REVERSAL/REVERSAL_ONLY), reversal-residualized IC, decile economics reconciliation, ablation-bug documentation",
-    "role": "executor",
-    "status": "done",
-    "depends_on": [],
-    "input_files": [
-      "docs/tasks/P4.2_alpha_decomposition.md",
-      "src/stock_fundamental/statarb/backtest.py",
-      "data/output/statarb/labels_5d.parquet",
-      "data/output/statarb/features.parquet"
-    ],
-    "output_files": [
-      "src/stock_fundamental/statarb/decomp42.py",
-      "tests/unit/test_statarb_p42.py",
-      "data/output/statarb/decomp42_report.json",
-      "data/output/statarb/decomp42_report.md"
-    ],
-    "acceptance_criteria": "Per docs/tasks/P4.2_alpha_decomposition.md verbatim: all 5 refit variants with identical purged expanding-window protocol; per-variant IC series stats + decile monotonicity + spread NW-t; reversal-residualized IC for baseline; dollar-space decile reconciliation (raw/residual/rank); ablation bug documented. pytest tests/unit/test_statarb_p42.py passes. Validation window only.",
-    "assigned_to": "B"
-  },
-  {
-    "id": "P42-T2",
-    "title": "Challenger review of P4.2 alpha decomposition (T1)",
-    "role": "challenger",
-    "status": "done",
-    "depends_on": [
-      "P42-T1"
-    ],
-    "input_files": [
-      "docs/tasks/P4.2_alpha_decomposition.md",
-      "src/stock_fundamental/statarb/decomp42.py",
-      "data/output/statarb/decomp42_report.json"
-    ],
-    "output_files": [
-      "devin_blackboard/P42_T2_review.md"
-    ],
-    "acceptance_criteria": "Adversarial verification: refit protocol fidelity (purges, fold boundaries, validation masking), correctness of residualization regressions, unit consistency of dollar-space spreads, no leakage in feature subsetting, statistical soundness of NW-t claims.",
-    "assigned_to": "C"
-  },
-  {
-    "id": "P41-T33",
-    "title": "P4.1 AM22 retail cost fixes: historical-unit execution prices via u(exec_date), OU share inventory, experiment-B ticket grid, reversal netting, binding participation audit, production re-run",
-    "role": "executor",
-    "status": "in_progress",
-    "depends_on": [
-      "P41-T32"
-    ],
-    "input_files": [
-      "docs/tasks/P4.1_cser3_remediation.md",
-      "devin_blackboard/P41_T32_review.md",
-      "src/stock_fundamental/statarb/experiments.py",
-      "src/stock_fundamental/statarb/pipeline41.py",
-      "src/stock_fundamental/statarb/mcap.py"
-    ],
-    "output_files": [
-      "src/stock_fundamental/statarb/experiments.py",
-      "src/stock_fundamental/statarb/pipeline41.py",
-      "src/stock_fundamental/statarb/report41.py",
-      "tests/unit/test_statarb_p41.py",
-      "data/output/statarb/experiments_report.json"
-    ],
-    "acceptance_criteria": "Per AM22 (a)-(f) verbatim: execution prices in historical traded units using AM7 u(exec_date) with AAPL/CMG/GE real-data regressions showing exact split factors; OU exits liquidate entry inventory; experiment B repriced on ticket grid {1k,2.5k,5k,8k} (user-locked USD 8000 cap) x book sizes with gate statements explicit per cell, cap-weight labeled lower-bound only; same-session reversal netted as one order; participation audit binding (INVALID-IMPACT-UNVERIFIED on breach); production experiments+report re-run archived with cost_model_comparison payload. pytest tests/unit/test_statarb_p41.py tests/unit/test_statarb_oracle.py tests/unit/test_statarb_pit.py pass. NOTE: tests/unit/test_statarb_p42.py and decomp42.py belong to a parallel phase — do not touch them.",
-    "assigned_to": "B"
-  },
-  {
-    "id": "P41-T34",
-    "title": "Challenger delta review of AM22 fixes (T33)",
-    "role": "challenger",
-    "status": "todo",
-    "depends_on": [
-      "P41-T33"
-    ],
-    "input_files": [
-      "docs/tasks/P4.1_cser3_remediation.md",
-      "devin_blackboard/P41_T32_review.md"
-    ],
-    "output_files": [
-      "devin_blackboard/P41_T34_review.md"
-    ],
-    "acceptance_criteria": "Adversarial verification of AM22 (a)-(f) fixes: split-unit conversion correctness at boundaries, inventory accounting exactness, ticket-grid gate honesty, netting convention consistency, production artifact completeness.",
-    "assigned_to": "C"
-  }
+ {
+  "id": "PERF-T1",
+  "title": "Profile rank/valuation phase \u2014 ~3.9h bottleneck in post-promotion daily run (2026-11-06 rerun)",
+  "role": "executor",
+  "status": "done",
+  "depends_on": [],
+  "input_files": [
+   "src/stock_fundamental/cli.py",
+   "src/stock_fundamental/valuation/consumer.py",
+   "src/stock_fundamental/valuation/bindings.py",
+   "data/output/daily_2026-11-06_rerun.log",
+   "data/output/daily_run_daily-20261108T122401.json"
+  ],
+  "output_files": [
+   "docs/tasks/PERF_rank_phase_profile.md",
+   "scripts/profile_rank_phase.py"
+  ],
+  "acceptance_criteria": "Investigate-only task (no production code changes): instrument/reproduce the rank+valuation phase on a TEMP COPY of data/fundamentals.duckdb (prod may be Flight/service-locked; NEVER write prod). The 2026-11-06 post-promotion run spent ~3.9h inside the rank phase vs ~2min metrics and ~29min prices \u2014 hypothesized per-issuer query/inventory-build N+1 in compute_valuation_with_registry (registry resolution + share roll + R8 class_inventory per issuer x 1125). Deliverables: (1) cProfile/line-profile of compute_valuation_with_registry + apply_registry_market_cap over the full issuer set, identifying the dominant cost (per-issuer SQL roundtrips? inventory rebuild per row? share-roll event scans? rate-limit sleeps?); (2) quantify: per-issuer mean/p95 cost, total DB query count, whether registry issuers are disproportionately expensive; (3) written report docs/tasks/PERF_rank_phase_profile.md with root-cause evidence + ranked fix options (e.g., batched inventory, cached resolver, set-based share roll) + estimated speedup; (4) profile harness scripts/profile_rank_phase.py reproducible on temp copy. Report must distinguish registry-path cost vs pre-existing valuation cost (compare with/without registry overlay active).",
+  "assigned_to": "B"
+ },
+ {
+  "id": "PERF-T1",
+  "title": "Metrics engine: cik-partitioned facts + shared frame in daily",
+  "role": "executor",
+  "status": "done",
+  "depends_on": [],
+  "input_files": [
+   "src/stock_fundamental/fundamentals/metrics.py",
+   "src/stock_fundamental/cli.py"
+  ],
+  "output_files": [
+   "src/stock_fundamental/fundamentals/metrics.py",
+   "src/stock_fundamental/cli.py"
+  ],
+  "acceptance_criteria": "facts partitioned by cik once; per-company scans use slices; daily computes metrics once and rank reuses frame; semantics unchanged (tests pass)",
+  "assigned_to": "A (orchestrator-implemented, disclosed override)"
+ },
+ {
+  "id": "PERF-T2",
+  "title": "Prices: delta fetch bounded by stored coverage (14d overlap)",
+  "role": "executor",
+  "status": "done",
+  "depends_on": [],
+  "input_files": [
+   "src/stock_fundamental/marketdata/runner.py"
+  ],
+  "output_files": [
+   "src/stock_fundamental/marketdata/runner.py"
+  ],
+  "acceptance_criteria": "per-ticker start = max(global_start, last_stored_date - 14d); full window when no stored rows; action stream + invalidation path untouched; tests pass",
+  "assigned_to": "A (orchestrator-implemented, disclosed override)"
+ },
+ {
+  "id": "PERF-T3",
+  "title": "Challenger review of PERF-T1 + PERF-T2 diffs",
+  "role": "challenger",
+  "status": "done",
+  "depends_on": [
+   "PERF-T1",
+   "PERF-T2"
+  ],
+  "input_files": [
+   "src/stock_fundamental/fundamentals/metrics.py",
+   "src/stock_fundamental/marketdata/runner.py",
+   "src/stock_fundamental/cli.py"
+  ],
+  "output_files": [
+   "devin_blackboard/EVENTS.log",
+   "devin_blackboard/STATE.md"
+  ],
+  "acceptance_criteria": "adversarial review of both diffs: correctness, semantic drift, edge cases (empty facts, cik missing, backdated --date, no stored prices, eff_start>fetch_end), test fidelity. Verdict APPROVED or NEEDS-WORK with file:line evidence.",
+  "assigned_to": "C"
+ },
+ {
+  "id": "PERF-T4",
+  "title": "Fix: daily --date metrics persisted under wrong label (C blocking finding)",
+  "role": "executor",
+  "status": "done",
+  "depends_on": [
+   "PERF-T3"
+  ],
+  "input_files": [
+   "src/stock_fundamental/cli.py"
+  ],
+  "output_files": [
+   "src/stock_fundamental/cli.py"
+  ],
+  "acceptance_criteria": "engine.store(m, ad) \u2014 metrics tagged with snapshot date not today",
+  "assigned_to": "A (orchestrator-implemented, disclosed override)"
+ },
+ {
+  "id": "PERF-T5",
+  "title": "Delta-vs-full-refresh parity harness for prices (ChatGPT high-priority followup)",
+  "role": "executor",
+  "status": "done",
+  "depends_on": [
+   "PERF-T2"
+  ],
+  "input_files": [
+   "src/stock_fundamental/marketdata/runner.py",
+   "src/stock_fundamental/marketdata/store.py",
+   "src/stock_fundamental/storage/duckdb.py"
+  ],
+  "output_files": [
+   "scripts/prices_parity_probe.py",
+   "tests/unit/test_parity_probe.py"
+  ],
+  "acceptance_criteria": "Probe runs on a temp copy of the DB (never production), compares delta-fetch reconstruction vs full-window reconstruction for representative tickers (split event, dividend-heavy, recent listing, UNAVAILABLE corpus): identical canonical close/normalized_close/price_status/reconstruction_status/factor_set_hash per (ticker,price_date); reports divergence table; unit test uses fake provider, not network",
+  "assigned_to": "B"
+ },
+ {
+  "id": "PERF-T6",
+  "title": "Critic re-verify of PERF-T5 parity harness (independent re-verification)",
+  "role": "critic",
+  "status": "done",
+  "depends_on": [
+   "PERF-T5"
+  ],
+  "input_files": [
+   "scripts/prices_parity_probe.py",
+   "tests/unit/test_parity_probe.py",
+   "src/stock_fundamental/marketdata/runner.py",
+   "src/stock_fundamental/marketdata/store.py"
+  ],
+  "output_files": [
+   "devin_blackboard/EVENTS.log",
+   "devin_blackboard/STATE.md"
+  ],
+  "acceptance_criteria": "Independent re-verification \u2014 do not trust B/C self-reports: re-run tests/unit/test_parity_probe.py; verify StoredReplayProvider fidelity (honors [start,end), replays stored V/provider_version vs hash inputs); confirm wiped-coverage full rebuild is genuine (price_coverage reads market_prices); confirm read-only source + WAL-copy safety; assess C advisories F1-F5 incl. 2446ba0 bundled-scope finding and V/version hash-divergence bucketing on real DB. Verdict PASS or FAIL with file:line evidence.",
+  "assigned_to": "D"
+ },
+ {
+  "id": "PERF-T7",
+  "title": "Parallel fetch pool (G): thread-safe rate limiter, parallel fetch_history only, serialized persist in ticker order",
+  "role": "executor",
+  "status": "done",
+  "depends_on": [
+   "PERF-T2"
+  ],
+  "input_files": [
+   "src/stock_fundamental/marketdata/runner.py",
+   "src/stock_fundamental/sec/client.py"
+  ],
+  "output_files": [
+   "src/stock_fundamental/marketdata/runner.py",
+   "src/stock_fundamental/sec/client.py",
+   "tests/unit/test_marketdata.py"
+  ],
+  "acceptance_criteria": "Lock on RateLimiter.acquire; network fetch parallelized; reconstruct/persist serialized in deterministic ticker order; outage counters + systemic-abort semantics preserved; sequential-vs-parallel parity verified via parity probe/tests",
+  "assigned_to": "B"
+ },
+ {
+  "id": "PERF-T8",
+  "title": "Batch price_row_asof (D): single QUALIFY query replaces ~1133 per-ticker lookups in valuation merge",
+  "role": "executor",
+  "status": "done",
+  "depends_on": [],
+  "input_files": [
+   "src/stock_fundamental/valuation/engine.py",
+   "src/stock_fundamental/marketdata/store.py"
+  ],
+  "output_files": [
+   "src/stock_fundamental/valuation/engine.py",
+   "src/stock_fundamental/marketdata/store.py"
+  ],
+  "acceptance_criteria": "one set-based QUALIFY row_number() query returns latest price row per ticker as-of date; valuation output identical (row-level diff on ranking_results price columns)",
+  "assigned_to": "B"
+ },
+ {
+  "id": "PERF-T9",
+  "title": "Critic re-verify of PERF-T8 batch price_rows_asof (independent re-verification)",
+  "role": "critic",
+  "status": "done",
+  "depends_on": [
+   "PERF-T8"
+  ],
+  "input_files": [
+   "src/stock_fundamental/marketdata/store.py",
+   "src/stock_fundamental/valuation/engine.py",
+   "tests/unit/test_price_rows_asof.py",
+   "src/stock_fundamental/storage/duckdb.py"
+  ],
+  "output_files": [
+   "devin_blackboard/EVENTS.log",
+   "devin_blackboard/STATE.md"
+  ],
+  "acceptance_criteria": "Independent re-verification \u2014 do not trust B/C self-reports: re-run tests/unit/test_price_rows_asof.py + tests/unit -k 'valuation or marketdata'; verify QUALIFY row selection == price_row_asof semantics incl. the PK tie-break claim (ticker,price_date,source \u2014 duckdb.py:293), source default resolution, NULL-close/UNAVAILABLE rows, missing tickers; verify hasattr fallback dispatch (FakePriceStore test seam stays per-ticker) and prefetch-set completeness (companies \u222a issuer member tickers vs every _price_row call site, engine.py:480/826); assess C advisories A1-A3 (undeclared test file in output_files, ~1133-param IN-list untested at scale, duck-typed hasattr). Verdict PASS or FAIL with file:line evidence.",
+  "assigned_to": "D"
+ },
+ {
+  "id": "PERF-T10",
+  "title": "Critic re-verify of PERF-T7 parallel fetch pool (independent re-verification)",
+  "role": "critic",
+  "status": "done",
+  "depends_on": [
+   "PERF-T7"
+  ],
+  "input_files": [
+   "src/stock_fundamental/marketdata/runner.py",
+   "src/stock_fundamental/sec/client.py",
+   "tests/unit/test_marketdata.py",
+   "src/stock_fundamental/marketdata/yfinance_provider.py"
+  ],
+  "output_files": [
+   "devin_blackboard/EVENTS.log",
+   "devin_blackboard/STATE.md"
+  ],
+  "acceptance_criteria": "Independent re-verification \u2014 do not trust B/C self-reports: re-run tests/unit/test_marketdata.py; verify RateLimiter lock bounds rate globally under N workers; verify serial-vs-parallel persisted-state parity (all market tables); verify exception/abort parity (consecutive_systemic, ProviderOutageError, rate abort); assess C findings F1 (except BaseException swallows KeyboardInterrupt during collect at runner.py:199-203) + F2 (dead getattr fetch_workers config shim, runner.py:183) + F4/F5/F6 advisories. Verdict PASS or FAIL with file:line evidence.",
+  "assigned_to": "D"
+ },
+ {
+  "id": "PERF-T11",
+  "title": "T7 advisories: KeyboardInterrupt-safe collect phase + real fetch_workers config knob",
+  "role": "executor",
+  "status": "done",
+  "depends_on": [
+   "PERF-T7"
+  ],
+  "input_files": [
+   "src/stock_fundamental/marketdata/runner.py",
+   "src/stock_fundamental/config/models.py",
+   "config/config.yaml"
+  ],
+  "output_files": [
+   "src/stock_fundamental/marketdata/runner.py",
+   "src/stock_fundamental/config/models.py",
+   "config/config.yaml"
+  ],
+  "acceptance_criteria": "collect-phase catches Exception not BaseException (KI/SE propagate immediately); fetch_workers config field wired end-to-end (models+config+runner getattr)",
+  "assigned_to": "B"
+ },
+ {
+  "id": "P38-T1",
+  "title": "P3.8 R0 full-universe root-cause ledger (spec AC1 gate)",
+  "role": "executor",
+  "status": "done",
+  "depends_on": [],
+  "input_files": [
+   "docs/tasks/P3.8_valuation_coverage_remediation.md",
+   "data/fundamentals.duckdb"
+  ],
+  "output_files": [
+   "docs/tasks/P3.8_r0_ledger.md"
+  ],
+  "acceptance_criteria": "docs/tasks/P3.8_r0_ledger.md exists; all 1,125 rows of the frozen 2026-10-30 P2.0 snapshot classified by mutually exclusive primary cause + secondary causes + PIT status + per-bucket projected scored recovery with assumptions; bucket counts sum to 1125; every bucket has >=3 named examples + the spec section clause it implicates; all 48 empty-reasons rows individually explained; verbatim EV formula verified against arch spec 4.1 and recorded",
+  "assigned_to": "B"
+ },
+ {
+  "id": "P38-T2",
+  "title": "Critic re-verify of P38-T1 R0 ledger counts (independent re-verification)",
+  "role": "critic",
+  "status": "done",
+  "depends_on": [
+   "P38-T1"
+  ],
+  "input_files": [
+   "docs/tasks/P3.8_r0_ledger.md",
+   "docs/tasks/P3.8_valuation_coverage_remediation.md",
+   "data/fundamentals.duckdb"
+  ],
+  "output_files": [
+   "devin_blackboard/EVENTS.log",
+   "devin_blackboard/STATE.md"
+  ],
+  "acceptance_criteria": "Independent re-verification \u2014 do not trust B/C self-reports: re-derive bucket distribution + per-row primary causes from ranking_results (2026-10-30, P2.0) and diff vs Appendix A; re-probe the 97-ticker ECS/CSSO absence at cik level incl. alternate share-concept sweep; re-verify the 48 empty-reasons mechanism, FOX/FOXA $119.44, (c) events, (g) 186/10/3 split, EV formula verbatim (P3_ARCHITECTURE_SPEC.md:798 vs engine.py:1069), 307/743 staleness named examples; adjudicate C advisories C-A1 (ISRG mis-cited as no-newer-raw example \u2014 raw mapped capex through 2026-06-30), C-A2 (all-six-percentiles-NULL false on 7/48), C-A3 (7/97 have zero dei rows), C-A4 (19 metric names; MISSING/STALE shorthand). Verdict PASS or FAIL with file:line/query evidence.",
+  "assigned_to": "D"
+ },
+ {
+  "id": "P38-I1",
+  "title": "P3.8 proof-of-mechanism: filing-level SEC extraction of shares concepts for the 97-ticker gap",
+  "role": "executor",
+  "status": "done",
+  "depends_on": [
+   "P38-T2"
+  ],
+  "input_files": [
+   "docs/tasks/P3.8_valuation_coverage_remediation.md",
+   "docs/tasks/P3.8_r0_ledger.md",
+   "data/fundamentals.duckdb"
+  ],
+  "output_files": [
+   "docs/tasks/P3.8_pom_report.md",
+   "data/output/p38_pom_evidence.json"
+  ],
+  "acceptance_criteria": "report demonstrates filing-level XBRL extraction (not companyfacts bulk) for >=5 representative tickers incl. >=1 multi-class issuer and >=1 ADR from the ledger's bucket-(a) list; per ticker: the shares fact (concept, value, unit, instant/period, member dimensions, accn, form, filed) with PIT eligibility vs analysis_date 2026-10-30 and class-binding determination (which security class it binds to, per O2 ruling); per-ticker verdict verified-recoverable or unresolved-stays-NULL; generalization assessment across the 97; evidence JSON contains the raw extracted rows",
+  "assigned_to": "B"
+ },
+ {
+  "id": "P38-I2",
+  "title": "P3.8 implementation: upstream SEC filing-level acquisition for bucket-(a) shares gap (97 tickers)",
+  "role": "executor",
+  "status": "done",
+  "depends_on": [
+   "P38-I1"
+  ],
+  "input_files": [
+   "docs/tasks/P3.8_valuation_coverage_remediation.md",
+   "docs/tasks/P3.8_pom_report.md",
+   "docs/tasks/P3.8_r0_ledger.md",
+   "data/fundamentals.duckdb"
+  ],
+  "output_files": [
+   "src/stock_fundamental/sec/filing_shares.py",
+   "src/stock_fundamental/sec/client.py",
+   "src/stock_fundamental/storage/duckdb.py",
+   "scripts/acquire_p38_shares.py",
+   "tests/unit/test_shares_acquisition.py",
+   "docs/tasks/P3.8_i2_acquisition_notes.md",
+   "data/output/p38_manifest_c.json",
+   "data/output/p38_shares_acquisition_report.json"
+  ],
+  "acceptance_criteria": "Implement per spec v8 AC2 + pom report sec.6 recommended path: submissions API -> latest 10-K/10-Q/20-F (8-K/S-1 fallback) -> iXBRL primary doc extraction of dei:ECS + us-gaap:CSSO instant-type xbrli:shares facts for all 97 ledger bucket-(a) tickers; explicitMember dims resolved; member->security-class map built per issuer (issuer_classes/issuer_class_fact_bindings populated); NON-COMMON members (Warrants/Preference/Founder etc.) excluded by member filter; extra dims (srt:ConsolidatedEntitiesAxis) handled by member-level filtering; per-fact accn/filed/instant provenance stored as raw_facts-compatible rows with R4 manifest entries; PIT eligibility filed<=D; class binding per O2 (no issuer-aggregate shortcuts); JD/YMM ADS conversion via live adr_ratio rows (r=2/r=20); per-ticker fallback ladder to stays-NULL with named clause. Gates: full test suite green; previously-valid market_caps preserved except verified corrections.",
+  "assigned_to": "B"
+ },
+ {
+  "id": "P38-I2-D",
+  "title": "Critic re-verify of P38-I2 upstream SEC shares acquisition incl. F1 repair (independent full gate)",
+  "role": "critic",
+  "status": "done",
+  "depends_on": [
+   "P38-I2"
+  ],
+  "input_files": [
+   "src/stock_fundamental/sec/filing_shares.py",
+   "scripts/acquire_p38_shares.py",
+   "src/stock_fundamental/storage/duckdb.py",
+   "src/stock_fundamental/sec/client.py",
+   "tests/unit/test_shares_acquisition.py",
+   "docs/tasks/P3.8_i2_acquisition_notes.md",
+   "data/fundamentals.duckdb",
+   "data/output/p38_manifest_c.json",
+   "data/output/p38_shares_acquisition_report.json"
+  ],
+  "output_files": [
+   "devin_blackboard/EVENTS.log",
+   "devin_blackboard/STATE.md"
+  ],
+  "acceptance_criteria": "Independent re-verification \u2014 do not trust B/C self-reports: re-run pytest tests/unit -q -k \"acquisition or shares or marketdata\"; re-probe data/fundamentals.duckdb read_only (sec_shares_facts 931/783 eligible, 0 fact_id dupes, append-only; runs 99 all ACQUIRED; filings 93/93/93/93 acceptance_datetime+primary_document+report_date populated incl. REGN 0000872589-26-000034 + DASH 0001792789-26-000070 accepted 2026-10-30); verify member->class decode + 8 exclusion cases + PIT gating on live rows; verify manifest-C 97 inputs + inputs_hash + unresolved=[]; verify --repair-filings semantics (submissions-only, INSERT OR REPLACE idempotent, no fact/run/manifest writes) and F1 root fix (filings_tried retains full parsed submissions dicts -> _filing_row -> insert_filings); adjudicate C advisories C-A1..C-A6 (run-count dedupe reconciliation now in notes, AGGREGATE-not-class-bound caveat, dead post ladder, entity_ok default, fact_id field scope, INSERT OR REPLACE mutation). Verdict PASS or FAIL with file:line/query evidence.",
+  "assigned_to": "D"
+ },
+ {
+  "id": "P38-I3",
+  "title": "P3.8 engine consumption: sec_shares_facts -> market_cap resolution + FOX-class NULL correction",
+  "role": "executor",
+  "status": "done",
+  "depends_on": [
+   "P38-I2"
+  ],
+  "input_files": [
+   "src/stock_fundamental/valuation/engine.py",
+   "src/stock_fundamental/sec/filing_shares.py",
+   "src/stock_fundamental/storage/duckdb.py"
+  ],
+  "output_files": [
+   "src/stock_fundamental/valuation/engine.py",
+   "src/stock_fundamental/sec/filing_shares.py",
+   "tests/unit/test_shares_acquisition.py"
+  ],
+  "acceptance_criteria": "eligible sec_shares_facts feed market_cap per spec v8 R1: per-class share count resolved per ticker (class-matched or proven issuer-aggregated per O2); multi-class aggregation prices all component classes on same price_asof session; ADR ratio from adr_ratio_history (JD r=2, YMM r=20); non-common/conversion/AGGREGATE-dimensionless never used; FOX/FOXA-class invalid bound-shares -> NULL with exception records (Q4); previously-valid market_caps preserved except verified corrections; PIT gating honored incl. filings.acceptance_datetime TIMESTAMP branch; unit tests cover multi-class, ADR, exclusion classes, and the FOX wrong-value correction",
+  "assigned_to": "B"
+ },
+ {
+  "id": "P38-I3-D",
+  "title": "Critic re-verify of P38-I3 engine consumption of sec_shares_facts + FOX correction (independent full gate)",
+  "role": "critic",
+  "status": "done",
+  "depends_on": [
+   "P38-I3"
+  ],
+  "input_files": [
+   "src/stock_fundamental/valuation/engine.py",
+   "src/stock_fundamental/sec/filing_shares.py",
+   "src/stock_fundamental/valuation/governance.py",
+   "tests/unit/test_shares_acquisition.py",
+   "data/fundamentals.duckdb"
+  ],
+  "output_files": [
+   "devin_blackboard/EVENTS.log",
+   "devin_blackboard/STATE.md"
+  ],
+  "acceptance_criteria": "Independent re-verification \u2014 do not trust B/C self-reports: copy production DB to %TEMP%, probe read_only, re-run own compute_valuation at 2026-10-30 on the 97-ticker sec-facts universe + FOX/FOXA + AAPL/MSFT; re-derive per-leg member->governed-letter bindings for every computed cap (no unproven binding priced); verify FOX/FOXA NULL + exception-record semantics (bindings_by_hash check at engine.py:1214-1218, issuer_class_fact_bindings EMPTY); verify NWS/NWSA same-session two-leg sum, JD/YMM ADR ratio direction (ordinary-per-ADS, r=2/r=20) and underlying sums, MSTR/STRC sibling-CIK NULL, COMBINED-overlap NULL (V), unmapped multi NULL (META/DASH/ABNB/SHOP/BRK-B), HRL/MKC same-precedence conflict NULL, AZN unvalidated-roll NULL; verify PIT TIMESTAMP branch on REGN/DASH accns; verify AAPL/MSFT byte-identical + FOX/FOXA are the ONLY baseline multi-leg caps changed; adjudicate C advisories C-A1 (conflict-drop survivor-universe len check, latent fail-open engine.py:358-415), C-A2 (ADR aggregate-member double-count latent), C-A3 (syntactic letter binding residual \u2014 external-review economic-equivalence risk), C-A4..C-A7; re-run pytest tests/unit -q -k 'valuation or shares or marketdata' expecting 253; scope = declared outputs + blackboard only. Verdict PASS or FAIL with file:line/query evidence.",
+  "assigned_to": "D"
+ },
+ {
+  "id": "P38-I4",
+  "title": "P3.8 manifest-C rerun + deterministic B->C diff + Q4 exception records",
+  "role": "executor",
+  "status": "done",
+  "depends_on": [
+   "P38-I3"
+  ],
+  "input_files": [
+   "docs/tasks/P3.8_valuation_coverage_remediation.md",
+   "data/output/p38_manifest_c.json"
+  ],
+  "output_files": [
+   "docs/tasks/P3.8_bc_diff_report.md",
+   "data/output/p38_bc_diff.json",
+   "docs/tasks/P3.8_q4_exceptions.md"
+  ],
+  "acceptance_criteria": "rerun valuation at analysis_date 2026-10-30 under manifest-C inputs on a temp DB copy (never production); row-level B->C diff vs frozen baseline: net_delta = newly_scored - newly_unscored with both sets reconciled to ledger buckets + manifest changes + exception records; zero changed values outside enumerated recoveries + exception records; FOX/FOXA + the 6 zero-cap tickers (HOOD/PINS/DDOG/CHYM/CWH/HIMS, D ruling) corrected to NULL with explicit exception records incl before/after evidence; channel-scoped reason check (48+34 relative-channel rows keep empty absolute {}); report written to docs/tasks/P3.8_bc_diff_report.md",
+  "assigned_to": "B"
+ },
+ {
+  "id": "P38-I4-D",
+  "title": "Critic re-verify of P38-I4 manifest-C rerun + B->C diff + Q4 exception records (independent full gate)",
+  "role": "critic",
+  "status": "done",
+  "depends_on": [
+   "P38-I4"
+  ],
+  "input_files": [
+   "docs/tasks/P3.8_valuation_coverage_remediation.md",
+   "docs/tasks/P3.8_bc_diff_report.md",
+   "docs/tasks/P3.8_q4_exceptions.md",
+   "data/output/p38_bc_diff.json",
+   "data/output/p38_manifest_c.json",
+   "data/fundamentals.duckdb"
+  ],
+  "output_files": [
+   "devin_blackboard/EVENTS.log",
+   "devin_blackboard/STATE.md"
+  ],
+  "acceptance_criteria": "Independent re-verification \u2014 do not trust B/C self-reports: copy production DB to %TEMP%, probe read_only; own compute_valuation @2026-10-30 under manifest-C on the copy incl. the 6 enumerated zero-cap corrections; re-derive the B->C diff independently (net_delta = 1-6 = -5; 6 NULL->valued recoveries + 8 valued->NULL exceptions + 0 non-NULL->non-NULL cap changes; all 217 diff rows attributable = 6+8+3+91+109); verify DIS/LYV/SIRI Entertainment cascade (p_fcf/fcf_yield obs 5->3 from FOX/FOXA removal) and the orchestrator ruling implementation; verify all 8 Q4 exception records' before/after evidence incl. bound CSSO=0.0 pools; verify 48+34 channel check and AC6 reason completeness; verify 585->580 coverage math and RNGR/JD/YMM/STZ/NWS/NWSA block reasons; verify production ranking_results untouched (1125 rows, FOX cap 119.44); scope = declared outputs + blackboard only; adjudicate C advisories C-A1..C-A3 (SS4 '138 rows' vs actual 151 relative-diff rows; O&G '23-29 obs' vs actual 17-29; exception group_drivers self-vs-group semantics). Verdict PASS or FAIL with file:line/query evidence.",
+  "assigned_to": "D"
+ },
+ {
+  "id": "P39-T1",
+  "title": "P3.9 registry schema + append-only machinery + deterministic as-of resolver (R0/R4/R10 core)",
+  "role": "executor",
+  "status": "done",
+  "depends_on": [],
+  "input_files": [
+   "docs/tasks/P3.9_class_binding_registry.md",
+   "docs/tasks/P3.9_class_binding_registry_review3.md",
+   "src/stock_fundamental/storage/duckdb.py"
+  ],
+  "output_files": [
+   "src/stock_fundamental/storage/duckdb.py",
+   "src/stock_fundamental/valuation/bindings.py",
+   "tests/test_p39_registry.py"
+  ],
+  "acceptance_criteria": "Per spec v4 R0/R4/R10/R7: DDL for class_bindings (no status col; immutable rows), binding_events (SUSPENDED/REINSTATED/TERMINATED w/ effective_from+evidence_known_at), binding_reviews (APPROVED/REJECTED/REVOKED + review_at), class_inventory; write-time supersession-cycle rejection; as-of resolver implementing the full usability predicate (effective_from<=cutoff AND evidence_accepted_at<=cutoff AND approved unrevoked review_at<=cutoff AND no active suspension/termination satisfying dual timestamps AND deterministic tie-break earliest accepted_at then lowest binding_id AND TERMINATED final); conflicting applicable rows -> NULL; issuer_class_fact_bindings documented as derived cache only (never independently authorizes); tests assert properties (usability windows, event ordering, tie-break, conflicts, cycle rejection, post-close-cutoff exclusion), not file existence. No production DB mutation \u2014 tests on temp DB copies.",
+  "assigned_to": "B"
+ },
+ {
+  "id": "P39-T2",
+  "title": "P3.9 seeding: evidence research + binding rows + verdicts for frozen 91-ticker population (R1/R2/R9)",
+  "role": "executor",
+  "status": "done",
+  "depends_on": [
+   "P39-T1"
+  ],
+  "input_files": [
+   "docs/tasks/P3.9_class_binding_registry.md",
+   "docs/tasks/P3.8_r0_ledger.md",
+   "data/fundamentals.duckdb"
+  ],
+  "output_files": [
+   "scripts/seed_p39_bindings.py",
+   "docs/tasks/P3.9_seed_verdicts.md",
+   "data/output/p39_seed_verdicts.json"
+  ],
+  "acceptance_criteria": "Per spec v4 R1/R2/R9 + AC1/AC2: the EXACT 91-ticker frozen ledger population; one binding row per issuer per disclosed member_class with filing citation (accn+section+sha256); LISTED_TICKER only on verifiable ticker==class identity; CONVERTIBLE_EQUIVALENT only on documented direction+ratio+restrictions+rights (bare 1:1 rejected); UNLISTED_EQUIVALENT only on documented identical economic rights; else NONBINDING w/ reason; ADR issuers linked to adr_ratio_history; verdict table per ticker x per class incl UNRESOLVED_EVIDENCE \u2014 no silent skips; equivalence-authorizing bindings inserted PENDING review (no self-approval); review packets prepared for approver sign-off recorded as binding_reviews; reconciliation to ledger bucket assignments; idempotent seeding (rerun appends nothing). Temp-DB workflow, production untouched.",
+  "assigned_to": "B"
+ },
+ {
+  "id": "P39-T3",
+  "title": "P3.9 engine consumption: R8 inventory gate + complete-capitalization aggregation + R10 cutoff in compute_valuation (R3/R8)",
+  "role": "executor",
+  "status": "done",
+  "depends_on": [
+   "P39-T1",
+   "P39-T2"
+  ],
+  "input_files": [
+   "docs/tasks/P3.9_class_binding_registry.md",
+   "src/stock_fundamental/valuation/consumer.py",
+   "src/stock_fundamental/valuation/bindings.py"
+  ],
+  "output_files": [
+   "src/stock_fundamental/valuation/consumer.py",
+   "src/stock_fundamental/valuation/bindings.py",
+   "tests/test_p39_engine.py"
+  ],
+  "acceptance_criteria": "Per spec v4 R3/R8/R10 + R4: market_cap computed ONLY when (a) R8 class_inventory complete as-of cutoff \u2014 every class-affecting filing accepted_at<=cutoff incorporated, else NULL; (b) every disclosed mutually-exclusive economic unit resolves to an APPROVED usable binding; partial capitalization -> NULL+MISSING_DENOMINATOR, never partial issuer cap; combined members decompose or excluded by stated rule (no double count); ADR vs underlying ordinary dedup; conversion ratios in documented direction; currency normalization w/ governed FX source + fail-closed; same-session pricing all legs; binding_ids+review provenance recorded in market_cap_components; pending/unapproved equivalence invisible at runtime; zero-regression: previously-valid caps byte-identical on temp-DB recompute; tests cover same-day pre/post-close cutoff, simultaneous lifecycle events, terminated-irreversibility, missing sibling price.",
+  "assigned_to": "B"
+ },
+ {
+  "id": "P39-T3-D",
+  "title": "Critic final gate: P39-T3 chain closure (registry consumption overlay) + residual adjudication",
+  "role": "critic",
+  "status": "done",
+  "depends_on": [
+   "P39-T3"
+  ],
+  "input_files": [
+   "docs/tasks/P3.9_class_binding_registry.md",
+   "src/stock_fundamental/valuation/bindings.py",
+   "src/stock_fundamental/valuation/consumer.py",
+   "tests/test_p39_engine.py",
+   "devin_blackboard/EVENTS.log"
+  ],
+  "output_files": [
+   "devin_blackboard/EVENTS.log",
+   "devin_blackboard/STATE.md"
+  ],
+  "acceptance_criteria": "Independent final gate over the P39-T3 registry-consumption overlay (commit f92785b), with Challenger C's adversarial APPROVED findings as input \u2014 NOT a re-run of C's probes: (1) confirm the overlay design is sound as the declared-scope consumption path (engine.py not a T3 output): apply_registry_market_cap touches only NULL-cap evaluated rows, previously-valid caps byte-identical (C verified 1017/1017 rows, 0 cell violations, all columns, on a fresh TEMP copy); (2) adjudicate C's advisories C-A1'..C-A5': _exists_foreign_pool reason-code reconstruction slightly broader than engine's (cosmetic reason-string only); Up-C pairing gate is regex-heuristic over certified terms (consumed real documented pairing language on all 4 flagged legs; SEI B passed without flag since its certified terms carry no Up-C hint); leg share-roll uses the target ticker's event stream; B's frame_registry.csv artifact carries float64 CSV round-trip noise (byte-identical holds in-memory only); 5 extra caps on non-baseline companies reconciled; (3) confirm the documented orchestrator/T4 note stands: cli.py:159 calls compute_valuation directly \u2014 production rank path not yet routed through compute_valuation_with_registry (cli.py outside T3 scope; T4 manifest-C rerun MUST call the wrapper); (4) confirm 59 registry caps carry complete binding+review+inventory provenance, 19-incomplete + unpriced-target issuers fail closed NULL+MISSING_DENOMINATOR, DASH R10-gated, HRL/MKC conflation-gated, FOX/FOXA diff = documented P38 stale stored baseline (engine fail-closed, not an overlay regression); (5) verdict whether T3 acceptance criteria (spec v4 R3/R8/R10+R4) are met and P39-T4 may proceed. PASS or FAIL with evidence.",
+  "assigned_to": "D"
+ },
+ {
+  "id": "P39-T4",
+  "title": "P3.9 acceptance evidence: frozen-baseline manifest-C rerun + deterministic B->C diff + verification records (AC3-AC6)",
+  "role": "executor",
+  "status": "done",
+  "depends_on": [
+   "P39-T3",
+   "P39-T2-F2"
+  ],
+  "input_files": [
+   "docs/tasks/P3.9_class_binding_registry.md",
+   "data/output/p38_manifest_c.json",
+   "data/fundamentals.duckdb"
+  ],
+  "output_files": [
+   "src/stock_fundamental/cli.py",
+   "data/output/p39_bc_diff.json",
+   "data/output/p39_manifest_c.json",
+   "docs/tasks/P3.9_bc_diff_report.md"
+  ],
+  "acceptance_criteria": "Per spec v4 AC3-AC6 on frozen 2026-10-30 baseline (temp-DB copy, production untouched): manifest-C provenance for every input row (source hashes, filing accepted_at, event known_at, review approval_at \u2014 all <= exact cutoff instant; later approvals must not appear); every newly-computed market_cap traces to complete R8 inventory + full binding set + APPROVED reviews; zero caps from partial capitalization/unproven bindings; previously-valid caps byte-identical; net_delta = newly_scored - newly_unscored fully reconciled; exception records for scored->unscored corrections; 100% independent-verification records for every valuation-authorizing binding used (>=10 NONBINDING spot-checks supplementary only); report quotes ACs verbatim; R5/R6 tests pass. | MANDATORY per D ruling: cli.py:159 rank path must route through compute_valuation_with_registry (production wiring), with evidence the rerun used the registry path.",
+  "assigned_to": "B"
+ },
+ {
+  "id": "P39-T1-D",
+  "title": "Critic re-verify of P39-T1 registry schema + append-only machinery + as-of resolver (independent full gate)",
+  "role": "critic",
+  "status": "done",
+  "depends_on": [
+   "P39-T1"
+  ],
+  "input_files": [
+   "docs/tasks/P3.9_class_binding_registry.md",
+   "docs/tasks/P3.9_class_binding_registry_review3.md",
+   "src/stock_fundamental/storage/duckdb.py",
+   "src/stock_fundamental/valuation/bindings.py",
+   "tests/test_p39_registry.py"
+  ],
+  "output_files": [
+   "devin_blackboard/EVENTS.log",
+   "devin_blackboard/STATE.md"
+  ],
+  "acceptance_criteria": "Independent re-verification \u2014 do not trust B/C self-reports: re-run tests/test_p39_registry.py on fresh tmp DBs; re-derive the usability predicate (dual PIT instants <= cutoff, latest-decision-APPROVED R9 gate, event replay (effective_from,known_at,event_id) with TERMINATED final, usable-descendant transitive shadowing, conflicting terms -> NULL, tie-break earliest accepted_at then lowest binding_id) with own adversarial probes; verify write-time supersession-cycle rejection on self/2-cycle/N-cycle/forward-dangling/intra-batch paths; verify zero UPDATE/DELETE on the 4 registry tables; verify duckdb.py diff has zero deletions to pre-existing DDL; verify scope = declared outputs + blackboard only; adjudicate C advisories C-A1..C-A8 (esp. C-A1 inventory created_at non-PIT retroactive-certification design, C-A2 UNLISTED_EQUIVALENT rights-field gap); production DB untouched.",
+  "assigned_to": "D"
+ },
+ {
+  "id": "P39-T2-F1",
+  "title": "P3.9 seed fix: remove self-approvals, emit review packets, fix Zillow citation + advisory items",
+  "role": "executor",
+  "status": "done",
+  "depends_on": [
+   "P39-T2"
+  ],
+  "input_files": [
+   "scripts/seed_p39_bindings.py",
+   "docs/tasks/P3.9_seed_verdicts.md",
+   "data/output/p39_seed_verdicts.json",
+   "devin_blackboard/EVENTS.log"
+  ],
+  "output_files": [
+   "scripts/seed_p39_bindings.py",
+   "docs/tasks/P3.9_seed_verdicts.md",
+   "data/output/p39_seed_verdicts.json",
+   "data/output/p39_review_packets.json"
+  ],
+  "acceptance_criteria": "Orchestrator rulings R-P39-1/2/3 (EVENTS.log): (1) seeder writes ZERO APPROVED reviews for valuation-authorizing bindings \u2014 emits data/output/p39_review_packets.json (per binding: id, type, target, terms, evidence {accn,section,sha256,accepted_at}, quoted passage where available); NONBINDING verdicts may carry B's research review as informational or none; (2) Zillow CLASS_B either re-cited to a filing actually containing class-conversion terms or downgraded NONBINDING; (3) advisory fixes folded in: BRK.B target -> BRK-B ticker convention; the 5 zero-row pending classes (EL/FLWS/MSGE/TEAM/UNF CLASS_B) get explicit rows or documented UNRESOLVED verdicts; (4) idempotent re-seed into fresh temp copy appends 0 on rerun; (5) verdict JSON/MD updated. Production DB untouched; all work on %TEMP% copy.",
+  "assigned_to": "B"
+ },
+ {
+  "id": "P39-T2-CERT",
+  "title": "P3.9 independent certification: verify evidence packets + write APPROVED binding_reviews",
+  "role": "critic",
+  "status": "done",
+  "depends_on": [
+   "P39-T2-F1"
+  ],
+  "input_files": [
+   "data/output/p39_review_packets.json",
+   "scripts/seed_p39_bindings.py",
+   "src/stock_fundamental/valuation/bindings.py",
+   "docs/tasks/P3.9_class_binding_registry.md"
+  ],
+  "output_files": [
+   "data/output/p39_cert_report.json",
+   "devin_blackboard/EVENTS.log",
+   "devin_blackboard/STATE.md"
+  ],
+  "acceptance_criteria": "Independent certifier (reviewer='critic-certification'): for EVERY valuation-authorizing binding packet \u2014 re-verify cited filing contains terms supporting the claimed binding (fetch/cache EDGAR docs, check accn+sha256, quoted passage); write APPROVED binding_reviews into the %TEMP% seed DB only where evidence verifies, review_at=2026-10-30T20:00Z cutoff instant per R-P39-2 retro-certification convention, rationale documenting retro-cert + evidence inspected; rejected/insufficient -> REJECTED review (binding stays unusable, fail closed); certification report JSON with per-binding verdicts + verification evidence; 100% coverage of authorizing packets (AC5 front-loaded); production DB untouched.",
+  "assigned_to": "D"
+ },
+ {
+  "id": "P39-T2-D",
+  "title": "Critic final gate: P39-T2 chain closure (seeding + rulings + cert) + residual adjudication",
+  "role": "critic",
+  "status": "done",
+  "depends_on": [
+   "P39-T2-CERT"
+  ],
+  "input_files": [
+   "docs/tasks/P3.9_class_binding_registry.md",
+   "data/output/p39_cert_report.json",
+   "data/output/p39_seed_verdicts.json",
+   "devin_blackboard/EVENTS.log"
+  ],
+  "output_files": [
+   "devin_blackboard/EVENTS.log",
+   "devin_blackboard/STATE.md"
+  ],
+  "acceptance_criteria": "Independent final gate \u2014 verify T2 chain holistically (not re-verifying all 166 packets; CERT did that): (1) audit seed DB %TEMP%/p39f1/seed.duckdb \u2014 every authorizing binding has exactly one certification review; R-P39-2 convention honored (review_at=cutoff, rationale documents retro-cert); no self-approval reviews on authorizing bindings; (2) adjudicate residuals: AZN REJECTION (blank TradingSymbol \u2014 correct fail-closed? is re-citation a T2-blocker or T3/T4 carryover?); H CLASS_B missed-candidate (certifier found conversion clause but mints no bindings \u2014 does seed need an addendum task?); 19-incomplete list reconciliation vs ledger; (3) confirm production fundamentals.duckdb = 0 registry rows; (4) verdict whether T2 acceptance criteria met and T3 may proceed (T3 depends on T2 only, but consumes certified bindings \u2014 is the seed state sufficient?). PASS or FAIL with evidence.",
+  "assigned_to": "D"
+ },
+ {
+  "id": "P39-T2-F2",
+  "title": "P3.9 seed addendum: AZN symbol-bearing re-citation + H CLASS_B authorizing binding (pre-T4)",
+  "role": "executor",
+  "status": "done",
+  "depends_on": [
+   "P39-T2-CERT"
+  ],
+  "input_files": [
+   "scripts/seed_p39_bindings.py",
+   "data/output/p39_cert_report.json",
+   "docs/tasks/P3.9_seed_verdicts.md"
+  ],
+  "output_files": [
+   "scripts/seed_p39_bindings.py",
+   "data/output/p39_seed_verdicts.json",
+   "docs/tasks/P3.9_seed_verdicts.md",
+   "data/output/p39_review_packets.json"
+  ],
+  "acceptance_criteria": "Small addendum per D rulings: (1) AZN ORDINARY \u2014 locate a pre-cutoff EDGAR doc carrying the ordinary-class trading symbol (Feb-2026 NYSE direct listing evidence; e.g., 8-K/prospectus/press exhibit registered symbol) \u2014 new/replaced LISTED_TICKER binding row + review packet; if none found, document UNRESOLVED and leave REJECTED standing; (2) H CLASS_B \u2014 certifier found verbatim share-for-share B->A conversion clause in cached Hyatt 10-K \u2014 mint CONVERTIBLE_EQUIVALENT binding (full R1 fields) + packet; (3) emit review packets for both into p39_review_packets.json (certification_state PENDING); then a follow-up certification review per R-P39-2 convention may be written by the SAME independent certification path \u2014 the F2 task may include writing cert reviews ONLY if performed as an independent re-verification pass (document as such), else leave for T4 certification; (4) temp-DB only; production untouched; idempotent.",
+  "assigned_to": "B"
+ },
+ {
+  "id": "P39-T4-D",
+  "title": "Critic final gate: P39-T4 chain closure (cli.py routing + manifest-C rerun + B->C diff evidence)",
+  "role": "critic",
+  "status": "done",
+  "depends_on": [
+   "P39-T4"
+  ],
+  "input_files": [
+   "src/stock_fundamental/cli.py",
+   "src/stock_fundamental/valuation/consumer.py",
+   "data/output/p39_bc_diff.json",
+   "data/output/p39_manifest_c.json",
+   "docs/tasks/P3.9_bc_diff_report.md",
+   "devin_blackboard/EVENTS.log"
+  ],
+  "output_files": [
+   "devin_blackboard/EVENTS.log",
+   "devin_blackboard/STATE.md"
+  ],
+  "acceptance_criteria": "Independent final gate over P39-T4 (commit 0675afd) with Challenger C's adversarial APPROVED findings as input \u2014 NOT a re-run of C's probes: (1) confirm cli.py production wiring \u2014 _valuation_merge calls compute_valuation_with_registry, all command paths (rank/pipeline/historical) share it, InvalidationConsumer._recompute routed, no-op on empty registry (C verified live on prod, 0 rows); (2) confirm net_delta +48 reconciliation (36 direct caps + 12 sufficiency cascades, 0 newly_unscored, 24 caps stay UNAVAILABLE below coverage floor); (3) confirm zero nonnull cap changes + previously-valid byte-identical (structural + artifact 1006/1006); (4) confirm manifest-C PIT discipline (196 inputs, 0 violations, 2 superseded F2 ancestors handled, 25 post-cutoff informational reviews excluded); (5) confirm complete-cap (C sweep: 0 partial caps across all 60); (6) adjudicate C advisories C-T4-A1 (report says 30 affected groups, artifact has 31), C-T4-A2 (report says 2 pending drain events, actual 5: ARWR/GIS/HLT/MDGL/WMB \u2014 skip rationale still sound), C-T4-A3 (same-actor F2 certification provenance, carried from C-F2-A1); (7) verdict whether T4 acceptance criteria (spec v4 AC3-AC6 + D-mandated routing) met. PASS or FAIL with evidence.",
+  "assigned_to": "D"
+ },
+ {
+  "id": "PERF-T1-D",
+  "title": "Critic re-verify of PERF-T1 rank-phase profile report + fix ranking (independent full gate)",
+  "role": "critic",
+  "status": "done",
+  "depends_on": [
+   "PERF-T1"
+  ],
+  "input_files": [
+   "docs/tasks/PERF_rank_phase_profile.md",
+   "scripts/profile_rank_phase.py",
+   "src/stock_fundamental/valuation/engine.py",
+   "src/stock_fundamental/valuation/consumer.py",
+   "src/stock_fundamental/cli.py",
+   "data/fundamentals.duckdb"
+  ],
+  "output_files": [
+   "devin_blackboard/EVENTS.log",
+   "devin_blackboard/STATE.md"
+  ],
+  "acceptance_criteria": "Independent final gate over PERF-T1 (commit 67cccd1) with Challenger C's adversarial APPROVED findings as input \u2014 NOT a re-run of C's probes: (1) confirm the drain-attribution evidence \u2014 prod valuation_invalidation_acks 2026-11-08 13:40:05-16:48:11 = 10 events (5x8 dates recorded 11-06 23:05-23:09 + 5x7 dates recorded intra-run 12:29-12:48) = 75 (event,date) recomputes, mean 2.87min, no p32 drain confounder in window; (2) confirm the code path \u2014 engine.py:527-532 facts query has no ticker filter; tickers subset only trims companies (:518-521)/output loop (:674)/price _want (:661-665); _recompute -> compute_valuation_with_registry(tickers=[t]) confirmed (consumer.py:499-512, 562-563, 1240-1247); (3) sanity-check F1 ~75x fix estimate incl. semantics \u2014 member-ticker union required (by_ticker_metric.get(c_ticker) engine.py:1194, _sec_issuer_winners members :380-392/:1140, events_by_ticker.get(c_ticker) :1243, _want :662-665); F2 injection-kwarg hoist feasibility (engine.py:485-492); F3 vectorization upside (~62% batch stage); (4) adjudicate C advisories C-P1-A1 (recompute_*_result.json missing from %TEMP%/perf_rank/profile_out \u2014 pstats+profile.txt present; report cites 658.3s wall vs pstats 619.4s, ~6%), C-P1-A2 (CountingConn.execute times execute() only \u2014 fetchdf materialization ~21s facts load counted as Python; '99.6% Python' direction unaffected), C-P1-A3 (consume_p32_events same per-(event,date) _recompute pattern \u2014 F1 benefits it too, unmentioned), C-P1-A4 (F1 wording: sec_shares/acceptance filters need same member-ticker union as facts \u2014 stated for facts, implicit for the rest); (5) verdict whether PERF-T1 acceptance criteria (profile + quantification + root-cause report + reproducible harness, registry-vs-baseline split) are met. PASS or FAIL with evidence.",
+  "assigned_to": "D"
+ },
+ {
+  "id": "PERF-T12",
+  "title": "F1: ticker-filter the compute_valuation batch stage (drain ~75x recompute speedup)",
+  "role": "executor",
+  "status": "done",
+  "depends_on": [],
+  "input_files": [
+   "src/stock_fundamental/valuation/engine.py",
+   "src/stock_fundamental/valuation/consumer.py",
+   "docs/tasks/PERF_rank_phase_profile.md"
+  ],
+  "output_files": [
+   "src/stock_fundamental/valuation/engine.py",
+   "tests/unit/test_valuation.py"
+  ],
+  "acceptance_criteria": "Implement PERF-T1 fix F1: when compute_valuation is called with tickers=[...] (drain path), bound the normalized_facts batch load (engine.py:527-532), the sec_shares_facts load (:558-566), and the market_corporate_actions events load (:608-614) by the member-ticker UNION = resolved tickers U member tickers of each resolved ticker's issuer (class_map[ticker].issuer_key -> issuers[issuer_key] members). MANDATORY hazards (Critic D): (1) hoist the class_map/issuers/bindings load (currently :616-622) BEFORE the facts query \u2014 union cannot be computed otherwise; (2) member access sites by_ticker_metric.get(c_ticker) :1194, sec_by_ticker via _sec_issuer_winners :1139/:391, events_by_ticker.get(c_ticker) :1243 MUST keep working \u2014 filtering to only requested tickers regresses multi-class issuers to MISSING_DENOMINATOR; (3) tickers=None must bypass the filter entirely; (4) injected facts/sec_shares_facts/events_by_ticker keep caller semantics (no re-filter); (5) _want price-row set :661-665 may narrow to the same union when filtered. Verification ACs: (a) new unit test asserting a subset recompute returns rows identical to the full-universe run restricted to those tickers, on a fixture incl. a multi-class issuer; (b) full test suite green; (c) report measured filtered-vs-unfiltered facts-load scale on a temp DB copy if feasible.",
+  "assigned_to": "A"
+ },
+ {
+  "id": "PERF-T13",
+  "title": "Challenger review of PERF-T12 F1 ticker-filter diff",
+  "role": "challenger",
+  "status": "done",
+  "depends_on": [
+   "PERF-T12"
+  ],
+  "input_files": [
+   "src/stock_fundamental/valuation/engine.py",
+   "tests/unit/test_valuation.py",
+   "docs/tasks/PERF_rank_phase_profile.md"
+  ],
+  "output_files": [
+   "devin_blackboard/EVENTS.log",
+   "devin_blackboard/STATE.md"
+  ],
+  "acceptance_criteria": "Adversarial review of commit 80ddc38 (git show). Verify: (1) union completeness \u2014 every member-fact access path (by_ticker_metric.get(c_ticker), sec_by_ticker via _sec_issuer_winners/_sec_single_class_winner, events_by_ticker.get(c_ticker), _price_row(c_ticker)) is fed by the union; (2) ordering \u2014 class_map/issuers loaded before union computation; injection semantics unchanged when class_map injected but issuers None and vice versa; (3) tickers=None path byte-identical to before (no _tph on any query); (4) edge cases: tickers=[] , unknown ticker, member ticker absent from companies, subset without governance tables present; (5) test fidelity \u2014 the 5 new tests non-vacuous (would fail without the fix); (6) no behavioral drift on unfiltered run (by_ticker_metric contents, accns set, events map). Verdict APPROVED or NEEDS-WORK with file:line evidence.",
+  "assigned_to": "C"
+ },
+ {
+  "id": "PERF-T14",
+  "title": "Critic re-verify of PERF-T12 F1 implementation (independent final gate)",
+  "role": "critic",
+  "status": "done",
+  "depends_on": [
+   "PERF-T13"
+  ],
+  "input_files": [
+   "src/stock_fundamental/valuation/engine.py",
+   "tests/unit/test_valuation.py",
+   "devin_blackboard/STATE.md",
+   "data/fundamentals.duckdb"
+  ],
+  "output_files": [
+   "devin_blackboard/EVENTS.log",
+   "devin_blackboard/STATE.md"
+  ],
+  "acceptance_criteria": "Independent re-verification \u2014 do not trust prior reports: re-run new tests + valuation-focused suite; re-derive union completeness from member-access call sites; own probe on temp copy or read_only prod fundamentals.duckdb quantifying filtered-vs-unfiltered load; verify drain path consumer.py:563/:746 passes tickers through compute_valuation_with_registry -> compute_valuation unchanged; adjudicate any C advisories; verify drain semantics (ack/payload) untouched. Verdict PASS or FAIL with evidence.",
+  "assigned_to": "D"
+ },
+ {
+  "id": "SCHED-T1",
+  "title": "Daily job reschedule: Daily 06:00 trigger + guard evaluates yesterday's session",
+  "role": "executor",
+  "status": "done",
+  "depends_on": [],
+  "input_files": [
+   "scripts/run_daily_scheduled.py"
+  ],
+  "output_files": [
+   "scripts/run_daily_scheduled.py"
+  ],
+  "acceptance_criteria": "Implement the daily-job reschedule so nightly output's market data as-of equals the last trading date. Root cause: 23:00 GMT trigger ran ~2h after US close before yfinance published the daily bar (prod evidence: zero market_prices rows for run date across all nights; pipeline requests end=today via fetch_end=end+1d at cli.py:951/runner.py:129). Implementation shipped at commit 8ed072c + system trigger change: (1) scripts/run_daily_scheduled.py guard now evaluates date.today()-1d (session date) instead of today \u2014 run the morning AFTER each trading session; --date flag documented as 'session date to evaluate (default: yesterday)'; docstring updated; timedelta imported. (2) Task Scheduler 'FundamentalRanking-Daily' trigger replaced Mon-Fri 23:00 weekly with Daily 06:00 (DaysInterval=1, StartBoundary 2026-11-24T06:00, MSFT_TaskDailyTrigger) \u2014 fires every morning; guard decides. ACs: (a) --check default evaluates yesterday (verified: 2026-11-23 -> TRADING on 2026-11-24); (b) --check --date 2026-11-26 (Thanksgiving) -> NON-TRADING; --date 2026-11-28 (Saturday) -> NON-TRADING; (c) Get-ScheduledTask trigger = daily 06:00, action/principal unchanged; (d) fail-open on calendar outage preserved; (e) non-trading exit 0 preserved. Semantics: Tue-Sat mornings run, Sun/Mon mornings + post-holiday mornings auto-skip; missed runs self-heal via delta-fetch lookback (runner.py last_stored-14d).",
+  "assigned_to": "A"
+ },
+ {
+  "id": "SCHED-T2",
+  "title": "Challenger review of SCHED-T1 schedule change + guard edit",
+  "role": "challenger",
+  "status": "done",
+  "depends_on": [
+   "SCHED-T1"
+  ],
+  "input_files": [
+   "scripts/run_daily_scheduled.py",
+   "src/stock_fundamental/cli.py",
+   "src/stock_fundamental/valuation/runner.py",
+   "scripts/run_revalidate_scheduled.py"
+  ],
+  "output_files": [
+   "devin_blackboard/EVENTS.log",
+   "devin_blackboard/STATE.md"
+  ],
+  "acceptance_criteria": "Adversarial review of commit 8ed072c (git show) + live task state \u2014 do NOT trust the orchestrator's report. Verify: (1) diff correctness \u2014 yesterday default, timedelta import, docstring/--date help text consistent, no stale 'today' wording left; (2) session-date semantics \u2014 walk the calendar edge cases: Mon-morning (yesterday=Sun) skips, Sat-morning (yesterday=Fri) runs, holiday-morning skips, early-close day still runs next morning, DST (BST: 06:00 local = 01:00 ET) still post-publication, missed-Saturday self-heals via delta lookback; (3) trigger \u2014 Get-ScheduledTask independently confirms Daily 06:00 + action/principal/settings unchanged (no other trigger mutations); (4) blast radius \u2014 any other caller/test/doc assuming today-semantics (grep run_daily_scheduled, _trading_day); does `daily` internals (end=date.today() cli.py:951, analysis_date) behave correctly when run on a non-trading calendar date (Sat run -> end=Sat still fetches Fri bar); (5) run_revalidate_scheduled.py unaffected; (6) any correctness hole the AC set missed. Verdict APPROVED or NEEDS-WORK with file:line evidence.",
+  "assigned_to": "C"
+ },
+ {
+  "id": "SCHED-T3",
+  "title": "Critic re-verify of SCHED-T1 schedule change (independent final gate)",
+  "role": "critic",
+  "status": "done",
+  "depends_on": [
+   "SCHED-T2"
+  ],
+  "input_files": [
+   "scripts/run_daily_scheduled.py",
+   "devin_blackboard/STATE.md"
+  ],
+  "output_files": [
+   "devin_blackboard/EVENTS.log",
+   "devin_blackboard/STATE.md"
+  ],
+  "acceptance_criteria": "Independent final gate \u2014 re-run every SCHED-T1 AC yourself: fresh --check probes on a weekday, a weekend, Thanksgiving 2026-11-26, Christmas period; Get-ScheduledTask trigger + action + principal independently inspected; git show 8ed072c scope audit; adjudicate any C advisories; confirm no regression path (e.g. a future manual `--date` invocation, calendar-outage fail-open, subprocess cwd/log handling untouched). Confirm the actual goal is met: next run 2026-11-25 06:00 evaluates 2026-11-24 -> TRADING -> runs -> fetches through 11-24. Verdict PASS or FAIL with command-output evidence.",
+  "assigned_to": "D"
+ },
+ {
+  "id": "SCHED-T2b",
+  "title": "Challenger delta-review of C-SCHED-F1 README fix",
+  "role": "challenger",
+  "status": "done",
+  "depends_on": [
+   "SCHED-T2"
+  ],
+  "input_files": [
+   "README.md",
+   "scripts/run_daily_scheduled.py"
+  ],
+  "output_files": [
+   "devin_blackboard/EVENTS.log",
+   "devin_blackboard/STATE.md"
+  ],
+  "acceptance_criteria": "Delta review of commit b83521b discharging C-SCHED-F1 (+ A3). Verify: (1) README schedule paragraph now matches reality \u2014 Daily 06:00 trigger, yesterday-session guard, Sat mornings run, Sun/Mon + post-holiday mornings skip; (2) no remaining stale claims in README re: schedule/weekend behavior (--check example semantics, missed-run/backfill section consistent with delta-fetch wording); (3) the 14-day lookback + weekly revalidate claim in the new text is accurate vs runner.py; (4) no other doc in the repo contradicts the new schedule (grep docs/ for 23:00/weekday/daily schedule references). Verdict APPROVED or NEEDS-WORK.",
+  "assigned_to": "C"
+ },
+ {
+  "id": "P41-T1",
+  "title": "P4.1 R1 correctness batch: turnover accounting, NW t-stats, cost decomposition, split-adjusted mcap, ridge CV, within-G labels",
+  "role": "executor",
+  "status": "done",
+  "depends_on": [],
+  "input_files": [
+   "src/stock_fundamental/statarb/portfolio.py",
+   "src/stock_fundamental/statarb/verify.py",
+   "src/stock_fundamental/statarb/mcap.py",
+   "src/stock_fundamental/statarb/groups.py",
+   "src/stock_fundamental/statarb/labels.py",
+   "src/stock_fundamental/statarb/model.py",
+   "docs/tasks/P4.1_cser3_remediation.md"
+  ],
+  "output_files": [
+   "src/stock_fundamental/statarb/portfolio.py",
+   "src/stock_fundamental/statarb/verify.py",
+   "src/stock_fundamental/statarb/mcap.py",
+   "src/stock_fundamental/statarb/groups.py",
+   "src/stock_fundamental/statarb/labels.py",
+   "src/stock_fundamental/statarb/model.py",
+   "src/stock_fundamental/statarb/backtest.py",
+   "tests/unit/test_statarb_p41.py"
+  ],
+  "acceptance_criteria": [
+   {
+    "id": "P41-T1-AC1",
+    "check": "unit tests incl. turnover exact-value + split continuity pass",
+    "command": "C:/Users/user/.devin/venvs/fundamental_stock_ranking/Scripts/python.exe -m pytest tests/unit/test_statarb_p41.py -x -q",
+    "expected_exit": 0
+   },
+   {
+    "id": "P41-T1-AC2",
+    "check": "H20 cohort turnover no longer double-divides by n_coh (code inspection: turnover = traded notional, no /n_coh twice)",
+    "command": "C:/Users/user/.devin/venvs/fundamental_stock_ranking/Scripts/python.exe -c \"import re; src=open('src/stock_fundamental/statarb/portfolio.py').read(); assert 'n_coh * n_coh' not in src and '** 2' not in src; print('ok')\"",
+    "expected_exit": 0
+   }
+  ],
+  "assigned_to": "B",
+  "evidence": "Retroactive registration (implementation predates blackboard adoption in this cycle). Commits 96cec9c (R1-R6 partial). H5 lgbm IC 0.0721 tNW 28.38; breakeven 2.1bps vs 10bps charged; cost decomposition in verify_all output. 11/11 unit tests pass."
+ },
+ {
+  "id": "P41-T2",
+  "title": "P4.1 R3 portfolio rewrite: score-proportional exact-constraint book (Dykstra+regula-falsi), within-G hysteresis, EMA, partial adjustment",
+  "role": "executor",
+  "status": "done",
+  "depends_on": [
+   "P41-T1"
+  ],
+  "input_files": [
+   "src/stock_fundamental/statarb/book.py",
+   "docs/tasks/P4.1_cser3_remediation.md"
+  ],
+  "output_files": [
+   "src/stock_fundamental/statarb/book.py",
+   "tests/unit/test_statarb_p41.py"
+  ],
+  "acceptance_criteria": [
+   {
+    "id": "P41-T2-AC1",
+    "check": "projection neutrality + cap + hysteresis unit tests pass",
+    "command": "C:/Users/user/.devin/venvs/fundamental_stock_ranking/Scripts/python.exe -m pytest tests/unit/test_statarb_p41.py -x -q",
+    "expected_exit": 0
+   }
+  ],
+  "assigned_to": "B",
+  "evidence": "Retroactive registration. Commits 9e1a6b2 (exact construction replacing oscillating alternating projection), + subsequent fixes. Infeasible rebalances 388/417 -> 24-28/417 (H5), 2/417 (H20). Certified violations: group/beta ~1e-8 (< 1e-6 spec), cap 0, gross ~1e-10. DEVIATION documented in commit: spec-v6 alternating scheme replaced by Dykstra+regula-falsi exact construction (round-6 blocking concern resolution)."
+ },
+ {
+  "id": "P41-T3",
+  "title": "P4.1 R4 PIT hardening: vintage-aware TTM reconstruction, regime ffill, oracle pre-grouping, synthetic fixtures",
+  "role": "executor",
+  "status": "done",
+  "depends_on": [
+   "P41-T1"
+  ],
+  "input_files": [
+   "src/stock_fundamental/statarb/pit.py",
+   "src/stock_fundamental/statarb/oracle.py",
+   "docs/tasks/P4.1_cser3_remediation.md"
+  ],
+  "output_files": [
+   "src/stock_fundamental/statarb/pit.py",
+   "src/stock_fundamental/statarb/oracle.py",
+   "tests/unit/test_statarb_oracle.py"
+  ],
+  "acceptance_criteria": [
+   {
+    "id": "P41-T3-AC1",
+    "check": "oracle synthetic fixtures + pit tests pass",
+    "command": "C:/Users/user/.devin/venvs/fundamental_stock_ranking/Scripts/python.exe -m pytest tests/unit/test_statarb_oracle.py tests/unit/test_statarb_pit.py -x -q",
+    "expected_exit": 0
+   }
+  ],
+  "assigned_to": "B",
+  "evidence": "Retroactive registration. Oracle halt fired twice and caught two real defects: (1) vintage collapse in discrete_quarters (AAL case verified fixed, oracle=regime=1.351B), (2) regime wide-frame not forward-filled (LH total_debt case). Post-fix spot oracle: 400/400 checks zero mismatches. 18/18 tests pass. Full 200-pair oracle runs in pipeline p41full5 (in progress at registration time)."
+ },
+ {
+  "id": "P41-T4",
+  "title": "P4.1 R2/R5/R6: diagnostics battery, experiments A/B/C with pre-registered gates, verdict report",
+  "role": "executor",
+  "status": "todo",
+  "depends_on": [
+   "P41-T3"
+  ],
+  "input_files": [
+   "src/stock_fundamental/statarb/diagnostics.py",
+   "src/stock_fundamental/statarb/experiments.py",
+   "src/stock_fundamental/statarb/pipeline41.py",
+   "src/stock_fundamental/statarb/report41.py"
+  ],
+  "output_files": [
+   "src/stock_fundamental/statarb/diagnostics.py",
+   "src/stock_fundamental/statarb/experiments.py",
+   "data/output/statarb/experiments_report.json",
+   "data/output/statarb/oracle_report.json"
+  ],
+  "acceptance_criteria": "Pipeline completes exit 0; oracle_report.json halt=false; experiments_report.json contains gates A/B/C + R5.5 selection; report written with verdict section",
+  "assigned_to": "B"
+ },
+ {
+  "id": "P41-T5",
+  "title": "Challenger adversarial review of P4.1 implementation (T1-T3 commits)",
+  "role": "challenger",
+  "status": "done",
+  "depends_on": [
+   "P41-T1",
+   "P41-T2",
+   "P41-T3"
+  ],
+  "input_files": [
+   "src/stock_fundamental/statarb/book.py",
+   "src/stock_fundamental/statarb/pit.py",
+   "src/stock_fundamental/statarb/mcap.py",
+   "src/stock_fundamental/statarb/groups.py",
+   "src/stock_fundamental/statarb/oracle.py",
+   "docs/tasks/P4.1_cser3_remediation.md"
+  ],
+  "output_files": [
+   "devin_blackboard/EVENTS.log",
+   "devin_blackboard/STATE.md"
+  ],
+  "acceptance_criteria": "Adversarial review of the P4.1 diff: correctness of vintage-aware TTM scan (per-period winner overwrite in filed order = latest-filed-wins), regime ffill semantics (staleness bounds), exact constraint construction (Dykstra convergence correctness, regula-falsi bracketing invariants, certification completeness), cold-start hysteresis seeding bias, within-G rank vs spec text deviations, oracle/engine independence (shared-bug cancellation risk), vacuous-test audit. APPROVED or NEEDS-WORK with findings.",
+  "assigned_to": "C"
+ },
+ {
+  "id": "P41-T6",
+  "title": "Critic final gate: re-verify every P4.1 AC with concrete evidence",
+  "role": "critic",
+  "status": "done",
+  "depends_on": [
+   "P41-T5"
+  ],
+  "input_files": [
+   "devin_blackboard/TASKS.json",
+   "data/output/statarb/oracle_report.json",
+   "data/output/statarb/experiments_report.json"
+  ],
+  "output_files": [
+   "devin_blackboard/EVENTS.log",
+   "devin_blackboard/STATE.md"
+  ],
+  "acceptance_criteria": "Re-run every acceptance criterion of P41-T1..T4 independently with command output evidence; verify oracle halt=false on the FULL 200-pair run; verify experiments gates computed; verify report exists with verdict; scope audit git show --stat vs output_files. PASS/FAIL.",
+  "assigned_to": "D"
+ },
+ {
+  "id": "P41-T7",
+  "title": "P4.1 AM2+AM5 portfolio fixes: exact convex-QP weight construction replacing bisection/Dykstra; sign-filter removal; strict cold-start; EMA re-entry reset",
+  "role": "executor",
+  "status": "done",
+  "depends_on": [
+   "P41-T2"
+  ],
+  "input_files": [
+   "src/stock_fundamental/statarb/book.py",
+   "src/stock_fundamental/statarb/portfolio.py",
+   "docs/tasks/P4.1_cser3_remediation.md"
+  ],
+  "output_files": [
+   "src/stock_fundamental/statarb/book.py",
+   "src/stock_fundamental/statarb/portfolio.py",
+   "tests/unit/test_statarb_p41.py"
+  ],
+  "acceptance_criteria": "AM2: weights from exact convex QP min||w-s_vol||^2 s.t. zero-sum-per-G, beta-orth, hard caps, |w|_1<=gross \u2014 no bisection/Dykstra anywhere in the construction path; unit test on challenger counterexample seed proves feasible case is certified feasible with violations<=1e-8 and gross binds at budget. AM5: no sign-agreement filter in code path; cold start uses entry bands only; EMA state resets after absence > ema_reset_gap_weeks (config, default 4); regression tests assert each property.",
+  "assigned_to": "B"
+ },
+ {
+  "id": "P41-T8",
+  "title": "P4.1 AM3+AM4+AM6 PIT fixes: TTM staleness invalidation events; oracle independent reimplementation at 1e-9; mixed-vintage provenance propagation + coverage comparison",
+  "role": "executor",
+  "status": "done",
+  "depends_on": [
+   "P41-T3"
+  ],
+  "input_files": [
+   "src/stock_fundamental/statarb/pit.py",
+   "src/stock_fundamental/statarb/oracle.py",
+   "src/stock_fundamental/statarb/diagnostics.py",
+   "docs/tasks/P4.1_cser3_remediation.md"
+  ],
+  "output_files": [
+   "src/stock_fundamental/statarb/pit.py",
+   "src/stock_fundamental/statarb/oracle.py",
+   "tests/unit/test_statarb_pit.py",
+   "tests/unit/test_statarb_oracle.py"
+  ],
+  "acceptance_criteria": "AM3: synthetic probe (valid 2020 TTM + isolated later quarter) must yield NaN after staleness boundary, and engine emits explicit invalidation events; ttm_staleness_days config default 210. AM4: oracle.py has zero imports of engine internals (_bucket etc), structurally independent implementation, tolerance 1e-9. AM6: vintage provenance (direct/derived/mixed) propagated through ttm_events; unit tests assert each property on synthetic fixtures. NOTE: regime/features rebuild required after (orchestrator runs it).",
+  "assigned_to": "B"
+ },
+ {
+  "id": "P41-T9",
+  "title": "P4.1 AM1 mcap hardening: classification per amended spec, PIT end-to-end test, halt criteria per AM1",
+  "role": "executor",
+  "status": "done",
+  "depends_on": [
+   "P41-T1"
+  ],
+  "input_files": [
+   "src/stock_fundamental/statarb/mcap.py",
+   "src/stock_fundamental/statarb/features.py",
+   "docs/tasks/P4.1_cser3_remediation.md"
+  ],
+  "output_files": [
+   "src/stock_fundamental/statarb/mcap.py",
+   "tests/unit/test_statarb_p41.py"
+  ],
+  "acceptance_criteria": "AM1: classification implements round-ratio/data-error/capital-action classes per spec AM1; factor construction keyed strictly by knowledge date (event filed<=D only); end-to-end PIT test constructs mcap with a synthetic filing at F and asserts mcap at D in [E,F) unchanged; halt fires only on systematic round-ratio error or data-error share >5% of active tickers; audit artifact enumerates all three classes.",
+  "assigned_to": "B"
+ },
+ {
+  "id": "P41-T10",
+  "title": "Challenger delta review of P41 fix batch (T7-T9)",
+  "role": "challenger",
+  "status": "done",
+  "depends_on": [
+   "P41-T7",
+   "P41-T8",
+   "P41-T9"
+  ],
+  "input_files": [
+   "src/stock_fundamental/statarb/book.py",
+   "src/stock_fundamental/statarb/pit.py",
+   "src/stock_fundamental/statarb/oracle.py",
+   "src/stock_fundamental/statarb/mcap.py"
+  ],
+  "output_files": [
+   "devin_blackboard/STATE.md",
+   "devin_blackboard/EVENTS.log"
+  ],
+  "acceptance_criteria": "Adversarial re-review of the fix delta: verify each AM implemented per spec v7, probe for new defects, verdict APPROVED/NEEDS-WORK.",
+  "assigned_to": "C"
+ },
+ {
+  "id": "P41-T11",
+  "title": "P4.1 v8 fix round: AM7 mcap units-reconciliation rewrite, AM8 staleness emission conformance, AM9 QP target normalization, AM10 wiring (staleness config, vintage_coverage, pyproject cvxpy)",
+  "role": "executor",
+  "status": "done",
+  "depends_on": [
+   "P41-T7",
+   "P41-T8",
+   "P41-T9"
+  ],
+  "input_files": [
+   "src/stock_fundamental/statarb/mcap.py",
+   "src/stock_fundamental/statarb/pit.py",
+   "src/stock_fundamental/statarb/book.py",
+   "src/stock_fundamental/statarb/oracle.py",
+   "docs/tasks/P4.1_cser3_remediation.md"
+  ],
+  "output_files": [
+   "src/stock_fundamental/statarb/mcap.py",
+   "src/stock_fundamental/statarb/pit.py",
+   "src/stock_fundamental/statarb/book.py",
+   "src/stock_fundamental/statarb/oracle.py",
+   "src/stock_fundamental/statarb/features.py",
+   "src/stock_fundamental/statarb/diagnostics.py",
+   "src/stock_fundamental/statarb/report41.py",
+   "src/stock_fundamental/statarb/pipeline41.py",
+   "config/statarb.yaml",
+   "pyproject.toml",
+   "tests/unit/test_statarb_p41.py",
+   "tests/unit/test_statarb_pit.py",
+   "tests/unit/test_statarb_oracle.py"
+  ],
+  "acceptance_criteria": "Per spec v8 AM7-AM10 verbatim. Key regression tests: (1) CMG-pattern data-error correction stays valid; (2) late-born stale window (filed 212d after end) emits no finite TTM; (3) GOOGL 19.852/AMZN 20.026/AVGO 10.0337 classify as round-ratio not data-error; (4) QP single-solve with budget-normalized target, no ladder, under-fill reported not infeasible; (5) no hard-coded 210 in production path; (6) cvxpy in pyproject. pytest gates all pass.",
+  "assigned_to": "B"
+ },
+ {
+  "id": "P41-T12",
+  "title": "Challenger delta review of v8 fix round (T11)",
+  "role": "challenger",
+  "status": "done",
+  "depends_on": [
+   "P41-T11"
+  ],
+  "input_files": [
+   "src/stock_fundamental/statarb/mcap.py",
+   "src/stock_fundamental/statarb/pit.py",
+   "src/stock_fundamental/statarb/book.py"
+  ],
+  "output_files": [
+   "devin_blackboard/STATE.md",
+   "devin_blackboard/EVENTS.log"
+  ],
+  "acceptance_criteria": "Adversarial re-review of T11 delta against spec v8 AM7-AM10; verdict APPROVED/NEEDS-WORK with evidence.",
+  "assigned_to": "C"
+ },
+ {
+  "id": "P41-T13",
+  "title": "P4.1 v9 fix round: AM11 open-ended round-ratio classification + reversion-based error attribution + denominator; AM12 manifest completeness + gross-cap disclosure",
+  "role": "executor",
+  "status": "done",
+  "depends_on": [
+   "P41-T11"
+  ],
+  "input_files": [
+   "src/stock_fundamental/statarb/mcap.py",
+   "src/stock_fundamental/statarb/book.py",
+   "src/stock_fundamental/statarb/report41.py",
+   "docs/tasks/P4.1_cser3_remediation.md"
+  ],
+  "output_files": [
+   "src/stock_fundamental/statarb/mcap.py",
+   "src/stock_fundamental/statarb/book.py",
+   "src/stock_fundamental/statarb/report41.py",
+   "tests/unit/test_statarb_p41.py"
+  ],
+  "acceptance_criteria": "Per spec v9 AM11/AM12 verbatim. Regression tests: CMG 49.859 classifies round (not data-error); near-integer rule up to 100; reversion-only invalidation (BKR no-reversion case invalidates nothing); oscillation invalidates bad runs with zero phantom factors; transitions out of erroneous runs never generate factors; manifest records every scheduled rebalance with reason codes; data-error denominator = active universe tickers. pytest gates pass.",
+  "assigned_to": "B"
+ },
+ {
+  "id": "P41-T14",
+  "title": "Challenger delta review of v9 fix round (T13)",
+  "role": "challenger",
+  "status": "done",
+  "depends_on": [
+   "P41-T13"
+  ],
+  "input_files": [
+   "src/stock_fundamental/statarb/mcap.py",
+   "src/stock_fundamental/statarb/book.py"
+  ],
+  "output_files": [
+   "devin_blackboard/STATE.md",
+   "devin_blackboard/EVENTS.log"
+  ],
+  "acceptance_criteria": "Adversarial re-review of T13 delta against spec v9 AM11/AM12; verdict APPROVED/NEEDS-WORK with evidence.",
+  "assigned_to": "C"
+ },
+ {
+  "id": "P41-T15",
+  "title": "P4.1 v10 fix round: AM13 stability-validated split classification, AM14 invalidation preserves validated factors",
+  "role": "executor",
+  "status": "done",
+  "depends_on": [
+   "P41-T13"
+  ],
+  "input_files": [
+   "src/stock_fundamental/statarb/mcap.py",
+   "docs/tasks/P4.1_cser3_remediation.md"
+  ],
+  "output_files": [
+   "src/stock_fundamental/statarb/mcap.py",
+   "tests/unit/test_statarb_p41.py"
+  ],
+  "acceptance_criteria": "Per spec v10 AM13/AM14 verbatim. Regression tests: QXO-pattern serial dilution rejected as capital action; CMG/AAPL/GOOGL genuine splits accepted; AM14 latent probe (genuine split then old-scale bad print then correction) preserves validated factors and post-split vintages; audit enumerates stability evidence and integer distribution. pytest gates pass.",
+  "assigned_to": "B"
+ },
+ {
+  "id": "P41-T16",
+  "title": "Challenger delta review of v10 fix round (T15)",
+  "role": "challenger",
+  "status": "done",
+  "depends_on": [
+   "P41-T15"
+  ],
+  "input_files": [
+   "src/stock_fundamental/statarb/mcap.py"
+  ],
+  "output_files": [
+   "devin_blackboard/STATE.md",
+   "devin_blackboard/EVENTS.log"
+  ],
+  "acceptance_criteria": "Adversarial re-review of T15 delta against spec v10; verdict APPROVED/NEEDS-WORK with evidence.",
+  "assigned_to": "C"
+ },
+ {
+  "id": "P41-T17",
+  "title": "P4.1 v11 fix round: AM15 corpus corroboration + round-trip neutralization + evidence thresholds + split-aware stability + AM14 compound cases",
+  "role": "executor",
+  "status": "done",
+  "depends_on": [
+   "P41-T15"
+  ],
+  "input_files": [
+   "src/stock_fundamental/statarb/mcap.py",
+   "docs/tasks/P4.1_cser3_remediation.md"
+  ],
+  "output_files": [
+   "src/stock_fundamental/statarb/mcap.py",
+   "tests/unit/test_statarb_p41.py"
+  ],
+  "acceptance_criteria": "Per spec v11 AM15 verbatim. Regression tests: EMN-pattern 100->200->100 zero factors; corpus-corroborated BKNG factor exactly 25; thin-evidence deferral; consecutive genuine splits both validated; AM14 compound probes preserve validated factors. pytest gates pass; production smoke reports corpus corroboration coverage.",
+  "assigned_to": "B"
+ },
+ {
+  "id": "P41-T18",
+  "title": "Challenger delta review of v11 fix round (T17)",
+  "role": "challenger",
+  "status": "done",
+  "depends_on": [
+   "P41-T17"
+  ],
+  "input_files": [
+   "src/stock_fundamental/statarb/mcap.py"
+  ],
+  "output_files": [
+   "devin_blackboard/STATE.md",
+   "devin_blackboard/EVENTS.log"
+  ],
+  "acceptance_criteria": "Adversarial re-review of T17 delta against spec v11 AM15 incl. materiality bound; verdict APPROVED/NEEDS-WORK.",
+  "assigned_to": "C"
+ },
+ {
+  "id": "P41-T19",
+  "title": "P4.1 R2 diagnostics completion per critic D: IC decay horizons 1/2/3/10d labels+eval, overnight/intraday wiring, within-sector deciles, FF5+MOM+STR legs, realized ADV-scaled liquidity net alpha, failure-modes/jackknife sections",
+  "role": "executor",
+  "status": "done",
+  "depends_on": [
+   "P41-T17"
+  ],
+  "input_files": [
+   "src/stock_fundamental/statarb/diagnostics.py",
+   "src/stock_fundamental/statarb/labels.py",
+   "src/stock_fundamental/statarb/pipeline41.py",
+   "docs/tasks/P4.1_cser3_remediation.md"
+  ],
+  "output_files": [
+   "src/stock_fundamental/statarb/diagnostics.py",
+   "src/stock_fundamental/statarb/labels.py",
+   "src/stock_fundamental/statarb/pipeline41.py",
+   "config/statarb.yaml",
+   "tests/unit/test_statarb_p41.py"
+  ],
+  "acceptance_criteria": "Per spec R2.1-R2.5 verbatim (docs/tasks/P4.1_cser3_remediation.md section 4): R2.1 IC at 1,2,3,5,10,20d from same fitted H5 model scores vs each horizon labels; R2.2 overnight/intraday IC wired into pipeline+report payloads; R2.3 within-sector vol-adjusted decile means produced; R2.4 FF5+MOM+STR regression with all legs constructed from universe; R2.5 realized net alpha per tercile at ADV-scaled cost. All outputs land in diagnostics artifact consumed by report41.",
+  "assigned_to": "B"
+ },
+ {
+  "id": "P41-T20",
+  "title": "P4.1 R5 experiments completion per critic D: holdout discipline (no 2025-2026 rows pre-selection), R5.5 selection NaN fix, 60d labels+experiment A, experiment C gate enforcement (100wk+NW t>1.0), report41 verdict computation replacing hard-coded placeholder",
+  "role": "executor",
+  "status": "done",
+  "depends_on": [
+   "P41-T19"
+  ],
+  "input_files": [
+   "src/stock_fundamental/statarb/experiments.py",
+   "src/stock_fundamental/statarb/report41.py",
+   "src/stock_fundamental/statarb/pipeline41.py",
+   "docs/tasks/P4.1_cser3_remediation.md"
+  ],
+  "output_files": [
+   "src/stock_fundamental/statarb/experiments.py",
+   "src/stock_fundamental/statarb/report41.py",
+   "src/stock_fundamental/statarb/pipeline41.py",
+   "config/statarb.yaml",
+   "tests/unit/test_statarb_p41.py"
+  ],
+  "acceptance_criteria": "Per spec R5.1-R5.5 verbatim: validation-only gate evaluation with holdout rows excluded until single post-selection evaluation; select_experiment no NaN comparison; experiment A runnable at 20d primary+60d reported with monthly rebalance; experiment C gate requires mean>0 AND NW t>1.0 over >=100 weeks on certified-book net alpha; report41 verdict computed from experiment outcomes incl R5.4 negative-result path; artifact-hash recording per R5.5(g).",
+  "assigned_to": "B"
+ },
+ {
+  "id": "P41-T21",
+  "title": "Challenger review of R2/R5 completion (T19/T20)",
+  "role": "challenger",
+  "status": "done",
+  "depends_on": [
+   "P41-T19",
+   "P41-T20"
+  ],
+  "input_files": [
+   "src/stock_fundamental/statarb/diagnostics.py",
+   "src/stock_fundamental/statarb/experiments.py",
+   "src/stock_fundamental/statarb/report41.py"
+  ],
+  "output_files": [
+   "devin_blackboard/STATE.md",
+   "devin_blackboard/EVENTS.log"
+  ],
+  "acceptance_criteria": "Adversarial review of T19/T20 against spec R2/R5/R5.5; verdict APPROVED/NEEDS-WORK.",
+  "assigned_to": "C"
+ },
+ {
+  "id": "P41-T22",
+  "title": "Critic re-certification after R2/R5 completion",
+  "role": "critic",
+  "status": "done",
+  "depends_on": [
+   "P41-T28"
+  ],
+  "input_files": [
+   "docs/tasks/P4.1_cser3_remediation.md"
+  ],
+  "output_files": [
+   "devin_blackboard/STATE.md",
+   "devin_blackboard/EVENTS.log"
+  ],
+  "acceptance_criteria": "Re-verify all FAIL/PARTIAL criteria from P41-T6 certification report plus full pytest tests/unit -q suite completion; verdict PASS/FAIL.",
+  "assigned_to": "D"
+ },
+ {
+  "id": "P41-T23",
+  "title": "P4.1 v12 fix round: AM16 raw characteristics, AM17 ex-ante factor formation, AM18 pipeline-wide holdout masks, AM19 exp B/C accounting + fail-closed verdict, AM20 ablation runs",
+  "role": "executor",
+  "status": "done",
+  "depends_on": [
+   "P41-T20"
+  ],
+  "input_files": [
+   "src/stock_fundamental/statarb/diagnostics.py",
+   "src/stock_fundamental/statarb/experiments.py",
+   "src/stock_fundamental/statarb/pipeline41.py",
+   "src/stock_fundamental/statarb/report41.py",
+   "docs/tasks/P4.1_cser3_remediation.md"
+  ],
+  "output_files": [
+   "src/stock_fundamental/statarb/diagnostics.py",
+   "src/stock_fundamental/statarb/experiments.py",
+   "src/stock_fundamental/statarb/pipeline41.py",
+   "src/stock_fundamental/statarb/report41.py",
+   "src/stock_fundamental/statarb/backtest.py",
+   "tests/unit/test_statarb_p41.py"
+  ],
+  "acceptance_criteria": "Per spec v12 AM16-AM20 verbatim. Key regression tests: mechanical-lookahead probe (no dispersion artifact); experiment B deterministic +10% week contributes +10%; compute_verdict INCOMPLETE on empty payload; boundary masks applied in backtest/diagnostics/portfolio metrics. pytest gates pass.",
+  "assigned_to": "B"
+ },
+ {
+  "id": "P41-T24",
+  "title": "Challenger delta review of v12 fix round (T23)",
+  "role": "challenger",
+  "status": "done",
+  "depends_on": [
+   "P41-T23"
+  ],
+  "input_files": [
+   "src/stock_fundamental/statarb/diagnostics.py",
+   "src/stock_fundamental/statarb/experiments.py",
+   "src/stock_fundamental/statarb/pipeline41.py"
+  ],
+  "output_files": [
+   "devin_blackboard/STATE.md",
+   "devin_blackboard/EVENTS.log"
+  ],
+  "acceptance_criteria": "Adversarial re-review of T23 delta against spec v12; verdict APPROVED/NEEDS-WORK.",
+  "assigned_to": "C"
+ },
+ {
+  "id": "P41-T25",
+  "title": "P4.1 T24 remediation: exp C migrated-name own-ADV costing, v2 cache strict prediction-only schema, verdict schema/hierarchy edge completeness",
+  "role": "executor",
+  "status": "done",
+  "depends_on": [
+   "P41-T23"
+  ],
+  "input_files": [
+   "src/stock_fundamental/statarb/experiments.py",
+   "src/stock_fundamental/statarb/pipeline41.py",
+   "src/stock_fundamental/statarb/backtest.py"
+  ],
+  "output_files": [
+   "src/stock_fundamental/statarb/experiments.py",
+   "src/stock_fundamental/statarb/pipeline41.py",
+   "src/stock_fundamental/statarb/backtest.py",
+   "tests/unit/test_statarb_p41.py"
+  ],
+  "acceptance_criteria": "T24 findings fixed: (1) experiment C holdover trades priced at traded-name own ADV even after tercile migration \u2014 inversion probe (impl +4.9bp vs exact -4.9bp) must now agree exactly; (2) v2 cache strictly prediction-only (no label_rank/fwd_ret outcome columns in cache parquet \u2014 they may be joined at load time from labels); (3) compute_verdict requires B ratio in schema and validates both-pass Sharpe consistency \u2014 edge probes return INCOMPLETE not CONTINUE-PATH. Regression tests each; pytest gates pass.",
+  "assigned_to": "B"
+ },
+ {
+  "id": "P41-T26",
+  "title": "Challenger delta review of T24 remediation (T25)",
+  "role": "challenger",
+  "status": "done",
+  "depends_on": [
+   "P41-T25"
+  ],
+  "input_files": [
+   "src/stock_fundamental/statarb/experiments.py",
+   "src/stock_fundamental/statarb/backtest.py"
+  ],
+  "output_files": [
+   "devin_blackboard/STATE.md",
+   "devin_blackboard/EVENTS.log"
+  ],
+  "acceptance_criteria": "Adversarial re-review of T25 against the three T24 findings; verdict APPROVED/NEEDS-WORK.",
+  "assigned_to": "C"
+ },
+ {
+  "id": "P41-T27",
+  "title": "P4.1 T26 remediation: exp C integration NameError (tercile/terc), missing-ADV exit cost policy, NaN central gate measurements fail-closed",
+  "role": "executor",
+  "status": "done",
+  "depends_on": [
+   "P41-T25"
+  ],
+  "input_files": [
+   "src/stock_fundamental/statarb/pipeline41.py",
+   "src/stock_fundamental/statarb/experiments.py"
+  ],
+  "output_files": [
+   "src/stock_fundamental/statarb/pipeline41.py",
+   "src/stock_fundamental/statarb/experiments.py",
+   "tests/unit/test_statarb_p41.py"
+  ],
+  "acceptance_criteria": "(1) NameError fixed \u2014 experiment C integration path executable end-to-end on synthetic inputs (integration-level regression test through the tercile loop, not just helper-direct); (2) missing-ADV forced-exit cost policy documented and conservative \u2014 use last-known own ADV for the name when available, else tercile-minimum, with audit count of fallback uses; (3) NaN central gate measurements (B.gate.ratio, A.gate.ic_mean, A.gate.net_sharpe_2x) produce INCOMPLETE not CONTINUE-PATH. Regression tests each; pytest gates pass.",
+  "assigned_to": "B"
+ },
+ {
+  "id": "P41-T28",
+  "title": "Challenger delta review of T26 remediation (T27)",
+  "role": "challenger",
+  "status": "done",
+  "depends_on": [
+   "P41-T27"
+  ],
+  "input_files": [
+   "src/stock_fundamental/statarb/pipeline41.py",
+   "src/stock_fundamental/statarb/experiments.py"
+  ],
+  "output_files": [
+   "devin_blackboard/STATE.md",
+   "devin_blackboard/EVENTS.log"
+  ],
+  "acceptance_criteria": "Adversarial re-review of T27 against the three T26 findings; verdict APPROVED/NEEDS-WORK.",
+  "assigned_to": "C"
+ },
+ {
+  "id": "P41-T29",
+  "title": "P4.1 certification remediation: AC8 knowledge-lag sensitivity run (IC delta), portfolio/backtest tables persisted+loaded into report41, full-suite hang diagnosis at test_current_date_parity_full_universe",
+  "role": "executor",
+  "status": "done",
+  "depends_on": [
+   "P41-T27"
+  ],
+  "input_files": [
+   "src/stock_fundamental/statarb/pipeline41.py",
+   "src/stock_fundamental/statarb/report41.py",
+   "src/stock_fundamental/statarb/experiments.py",
+   "docs/tasks/P4.1_cser3_remediation.md"
+  ],
+  "output_files": [
+   "src/stock_fundamental/statarb/pipeline41.py",
+   "src/stock_fundamental/statarb/report41.py",
+   "tests/unit/test_statarb_p41.py"
+  ],
+  "acceptance_criteria": "Per AC8/AC11/AC12: (1) knowledge-lag +1d sensitivity implemented as pipeline step or standalone artifact \u2014 IC delta reported in report41 (equivalence argument: shifting regime effective_dates +1 trading day equals ingestion-time filed shift for ffilled state \u2014 verify this identity on a synthetic fixture); (2) portfolio comparison + corrected-backtest validation tables + achieved-gross payload persisted as JSON artifacts by their pipeline steps and loaded by report41 even across separate invocations; (3) diagnose why pytest tests/unit/ hangs/stalls at test_current_date_parity_full_universe \u2014 report root cause; fix if P4.1-caused, document precisely if pre-existing environmental.",
+  "assigned_to": "B"
+ },
+ {
+  "id": "P41-T30",
+  "title": "Critic final re-certification pass 3 (T29 remediation)",
+  "role": "critic",
+  "status": "todo",
+  "depends_on": [
+   "P41-T32"
+  ],
+  "input_files": [
+   "docs/tasks/P4.1_cser3_remediation.md"
+  ],
+  "output_files": [
+   "devin_blackboard/STATE.md",
+   "devin_blackboard/EVENTS.log"
+  ],
+  "acceptance_criteria": "Verify T29 remediations + full pytest suite completion evidence; final PASS/FAIL certification.",
+  "assigned_to": "D"
+ },
+ {
+  "id": "P41-T31",
+  "title": "P4.1 AM21 retail cost model: IBKR exact commission per-trade, liquidity-scaled half-spread, zero-impact verification, experiment gates re-evaluation support, commission decomposition",
+  "role": "executor",
+  "status": "done",
+  "depends_on": [
+   "P41-T29"
+  ],
+  "input_files": [
+   "src/stock_fundamental/statarb/experiments.py",
+   "src/stock_fundamental/statarb/pipeline41.py",
+   "src/stock_fundamental/statarb/book.py",
+   "src/stock_fundamental/statarb/report41.py",
+   "docs/tasks/P4.1_cser3_remediation.md"
+  ],
+  "output_files": [
+   "src/stock_fundamental/statarb/experiments.py",
+   "src/stock_fundamental/statarb/pipeline41.py",
+   "src/stock_fundamental/statarb/report41.py",
+   "config/statarb.yaml",
+   "tests/unit/test_statarb_p41.py"
+  ],
+  "acceptance_criteria": "Per spec v13 AM21 verbatim: per-trade IBKR commission exact (max(1,0.005*shares) in dollars converted per-trade to bps, share counts from notional/price); half-spread liquidity proxy; impact-zero participation audit (<1%); gates A/B/C computable under retail model with book-size sensitivity; commission decomposition smoothing-vs-rebalance; report41 dual-verdict presentation. Regression tests incl. TSM-pattern 10sh@374.12 -> $1.00 commission exactly. pytest gates pass.",
+  "assigned_to": "B"
+ },
+ {
+  "id": "P41-T32",
+  "title": "Challenger review of retail cost model (T31)",
+  "role": "challenger",
+  "status": "done",
+  "depends_on": [
+   "P41-T31"
+  ],
+  "input_files": [
+   "src/stock_fundamental/statarb/experiments.py",
+   "src/stock_fundamental/statarb/pipeline41.py"
+  ],
+  "output_files": [
+   "devin_blackboard/STATE.md",
+   "devin_blackboard/EVENTS.log"
+  ],
+  "acceptance_criteria": "Adversarial review of T31 against AM21; verdict APPROVED/NEEDS-WORK.",
+  "assigned_to": "C"
+ },
+ {
+  "id": "P42-T1",
+  "title": "P4.2 alpha decomposition: proper feature-subset refits (FUND_ONLY/FUND_PURE_ONLY/PRICE_ONLY/MINUS_REVERSAL/REVERSAL_ONLY), reversal-residualized IC, decile economics reconciliation, ablation-bug documentation",
+  "role": "executor",
+  "status": "done",
+  "depends_on": [],
+  "input_files": [
+   "docs/tasks/P4.2_alpha_decomposition.md",
+   "src/stock_fundamental/statarb/backtest.py",
+   "data/output/statarb/labels_5d.parquet",
+   "data/output/statarb/features.parquet"
+  ],
+  "output_files": [
+   "src/stock_fundamental/statarb/decomp42.py",
+   "tests/unit/test_statarb_p42.py",
+   "data/output/statarb/decomp42_report.json",
+   "data/output/statarb/decomp42_report.md"
+  ],
+  "acceptance_criteria": "Per docs/tasks/P4.2_alpha_decomposition.md verbatim: all 5 refit variants with identical purged expanding-window protocol; per-variant IC series stats + decile monotonicity + spread NW-t; reversal-residualized IC for baseline; dollar-space decile reconciliation (raw/residual/rank); ablation bug documented. pytest tests/unit/test_statarb_p42.py passes. Validation window only.",
+  "assigned_to": "B"
+ },
+ {
+  "id": "P42-T2",
+  "title": "Challenger review of P4.2 alpha decomposition (T1)",
+  "role": "challenger",
+  "status": "done",
+  "depends_on": [
+   "P42-T1"
+  ],
+  "input_files": [
+   "docs/tasks/P4.2_alpha_decomposition.md",
+   "src/stock_fundamental/statarb/decomp42.py",
+   "data/output/statarb/decomp42_report.json"
+  ],
+  "output_files": [
+   "devin_blackboard/P42_T2_review.md"
+  ],
+  "acceptance_criteria": "Adversarial verification: refit protocol fidelity (purges, fold boundaries, validation masking), correctness of residualization regressions, unit consistency of dollar-space spreads, no leakage in feature subsetting, statistical soundness of NW-t claims.",
+  "assigned_to": "C"
+ },
+ {
+  "id": "P41-T33",
+  "title": "P4.1 AM22 retail cost fixes: historical-unit execution prices via u(exec_date), OU share inventory, experiment-B ticket grid, reversal netting, binding participation audit, production re-run",
+  "role": "executor",
+  "status": "in_progress",
+  "depends_on": [
+   "P41-T32"
+  ],
+  "input_files": [
+   "docs/tasks/P4.1_cser3_remediation.md",
+   "devin_blackboard/P41_T32_review.md",
+   "src/stock_fundamental/statarb/experiments.py",
+   "src/stock_fundamental/statarb/pipeline41.py",
+   "src/stock_fundamental/statarb/mcap.py"
+  ],
+  "output_files": [
+   "src/stock_fundamental/statarb/experiments.py",
+   "src/stock_fundamental/statarb/pipeline41.py",
+   "src/stock_fundamental/statarb/report41.py",
+   "tests/unit/test_statarb_p41.py",
+   "data/output/statarb/experiments_report.json"
+  ],
+  "acceptance_criteria": "Per AM22 (a)-(f) verbatim: execution prices in historical traded units using AM7 u(exec_date) with AAPL/CMG/GE real-data regressions showing exact split factors; OU exits liquidate entry inventory; experiment B repriced on ticket grid {1k,2.5k,5k,8k} (user-locked USD 8000 cap) x book sizes with gate statements explicit per cell, cap-weight labeled lower-bound only; same-session reversal netted as one order; participation audit binding (INVALID-IMPACT-UNVERIFIED on breach); production experiments+report re-run archived with cost_model_comparison payload. pytest tests/unit/test_statarb_p41.py tests/unit/test_statarb_oracle.py tests/unit/test_statarb_pit.py pass. NOTE: tests/unit/test_statarb_p42.py and decomp42.py belong to a parallel phase \u2014 do not touch them.",
+  "assigned_to": "B"
+ },
+ {
+  "id": "P41-T34",
+  "title": "Challenger delta review of AM22 fixes (T33)",
+  "role": "challenger",
+  "status": "todo",
+  "depends_on": [
+   "P41-T33"
+  ],
+  "input_files": [
+   "docs/tasks/P4.1_cser3_remediation.md",
+   "devin_blackboard/P41_T32_review.md"
+  ],
+  "output_files": [
+   "devin_blackboard/P41_T34_review.md"
+  ],
+  "acceptance_criteria": "Adversarial verification of AM22 (a)-(f) fixes: split-unit conversion correctness at boundaries, inventory accounting exactness, ticket-grid gate honesty, netting convention consistency, production artifact completeness.",
+  "assigned_to": "C"
+ },
+ {
+  "id": "P42-T3",
+  "title": "P4.2 fix round: correct joint residualization (beta-first + excess-beta variants), bootstrap shape inference, drop 19x metric, confine reversal language, common-sample reconciliation, unit metadata, persistence/lag-IC probes",
+  "role": "executor",
+  "status": "todo",
+  "depends_on": [
+   "P42-T2"
+  ],
+  "input_files": [
+   "devin_blackboard/P42_T2_review.md",
+   "docs/tasks/P4.2_alpha_decomposition.md",
+   "src/stock_fundamental/statarb/decomp42.py"
+  ],
+  "output_files": [
+   "src/stock_fundamental/statarb/decomp42.py",
+   "tests/unit/test_statarb_p42.py",
+   "data/output/statarb/decomp42_report.json",
+   "data/output/statarb/decomp42_report.md"
+  ],
+  "acceptance_criteria": "All P42-T2 findings addressed per review verbatim: H1 both corrected residualization variants computed and compared; H2 inversion-count binary withdrawn, replaced with weekly-bootstrap uncertainty intervals on decile means/spreads/adjacent differences; H3 19x ratio removed or replaced with valid comparison + uncertainty; M4 reversal language confined to linear-marginal claim with explicit nonlinear caveats; M5 common complete-case intersection; M6 explicit unit metadata in JSON; M7 persistence probes (rank autocorrelation of predictions/features/labels, lagged-1w IC decay FUND vs PRICE, middle-vs-tail decomposition); M8 multiple-comparisons caveat explicit. Tests pass. NOTE: do not touch experiments.py/pipeline41.py/report41.py/config/tests-statarb_p41 \u2014 parallel retail phase owns them.",
+  "assigned_to": "B"
+ },
+ {
+  "id": "P42-T4",
+  "title": "Challenger delta review of P42-T3 fixes",
+  "role": "challenger",
+  "status": "todo",
+  "depends_on": [
+   "P42-T3"
+  ],
+  "input_files": [
+   "devin_blackboard/P42_T2_review.md",
+   "src/stock_fundamental/statarb/decomp42.py",
+   "data/output/statarb/decomp42_report.json"
+  ],
+  "output_files": [
+   "devin_blackboard/P42_T4_review.md"
+  ],
+  "acceptance_criteria": "Verify H1-H3/M4-M8 fixes mathematically and statistically; probe whether corrected residualizations change the reconciliation conclusions; validate persistence probe implementation.",
+  "assigned_to": "C"
+ }
 ]
