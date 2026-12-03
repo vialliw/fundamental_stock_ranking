@@ -1362,7 +1362,7 @@
     "id": "P41-T24",
     "title": "Challenger delta review of v12 fix round (T23)",
     "role": "challenger",
-    "status": "todo",
+    "status": "in_progress",
     "depends_on": [
       "P41-T23"
     ],
