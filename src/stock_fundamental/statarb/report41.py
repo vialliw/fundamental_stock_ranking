@@ -75,6 +75,25 @@ def write_report41(cfg: dict, results: dict) -> Path:
                 f"{_fmt(c.get('breakeven_cost_bps_side'))} |")
         lines.append("")
 
+        # AM18 explicit validation-window disclosure.  The strict row rule —
+        # not merely calendar feature-date filtering — governs every reported
+        # validation metric in backtests, diagnostics, portfolio comparison,
+        # and experiment gates.
+        first = next(iter(bt.values()))["checks"]
+        lines += ["## validation window and holdout discipline", "",
+                  f"- locked holdout start: {first.get('holdout_start')}",
+                  "- validation row rule: a row is validation iff its label exit is strictly before the locked holdout start",
+                  "- metrics are computed fresh after masking; prediction caches are prediction-only and metric-free",
+                  ""]
+        rows = []
+        for (h, m), res in sorted(bt.items()):
+            c = res["checks"]
+            rows.append(f"| {h}d | {m} | {c.get('validation_feature_date_min')} .. {c.get('validation_feature_date_max')} | "
+                        f"{c.get('n_pred_rows_validation')} | {c.get('n_rows_dropped_holdout_boundary')} |")
+        if rows:
+            lines += ["| horizon | model | validation feature-date range | rows used | rows dropped at boundary |",
+                      "|---|---|---|---|---|"] + rows + [""]
+
     # portfolio comparison
     pf = results.get("portfolio")
     if pf:
@@ -108,6 +127,11 @@ def write_report41(cfg: dict, results: dict) -> Path:
         if "overnight_intraday" in dg and dg["overnight_intraday"]:
             oi = dg["overnight_intraday"]
             lines += ["### overnight vs intraday IC", "",
+                      "Execution-leg definitions (AM19d): entry occurs at the entry-day open; "
+                      "exit occurs at the exit-day close. The pre-entry close→open overnight is "
+                      "excluded. Overnight legs therefore run entry-day close→next open through "
+                      "exit-day open; intraday legs run entry-day open→close through exit-day open→close.",
+                      "",
                       f"- overnight component IC: {_fmt(oi.get('ic_overnight'))}",
                       f"- intraday component IC: {_fmt(oi.get('ic_intraday'))}", ""]
         if "within_sector_deciles" in dg:
@@ -121,10 +145,33 @@ def write_report41(cfg: dict, results: dict) -> Path:
             lines.append("")
         if "factor_regression" in dg:
             fr = dg["factor_regression"]
-            lines += ["### factor regression (in-universe FF-proxy + MOM + STR)", "",
+            lines += ["### factor regression (ex-ante in-universe raw FF5 + MOM + STR)", "",
+                      f"- timing: {dg.get('factor_timing', 'formation-date sorts only')}",
                       f"- R²: {_fmt(fr.get('r2'))} — STR loading: {_fmt(fr.get('str_loading'))} "
                       f"({'we have NOT just rebuilt STR' if abs(fr.get('str_loading') or 0) < 0.3 else 'heavily STR-driven'})",
                       f"- loadings: { {k: round(v, 5) for k, v in fr.get('loadings', {}).items()} }", ""]
+        if "raw_characteristics" in dg:
+            rc = dg["raw_characteristics"]
+            lines += ["### raw characteristics construction (AM16)", "",
+                      rc.get("definition", ""),
+                      "",
+                      "These raw matrices — not the clipped industry-z-scored model feature "
+                      "columns — are the inputs to FF5/MOM/STR formation and raw-vol diagnostics.",
+                      ""]
+        if "ablation" in dg:
+            ab = dg["ablation"]
+            lines += ["### R2.4 feature ablation battery", "",
+                      ab.get("delta_definition", "IC delta is full minus ablated"), "",
+                      "| run | dropped features | IC | n weeks | IC delta vs full |",
+                      "|---|---|---|---|---|"]
+            for name in ["full", "minus_residual_features", "minus_fundamentals"]:
+                r = ab.get(name, {})
+                if isinstance(r, dict):
+                    lines.append(
+                        f"| {name} | {', '.join(r.get('dropped_features', [])) or '—'} | "
+                        f"{_fmt(r.get('ic_mean'))} | {r.get('n_weeks', 0)} | "
+                        f"{_fmt(r.get('ic_delta_full_minus_ablated', 0.0 if name == 'full' else None))} |")
+            lines.append("")
         if "liquidity_terciles" in dg:
             lines += ["### liquidity terciles (realized net alpha, ADV-scaled costs)", "",
                       "| tercile | IC | adv $M | cost bps/side | net alpha/wk | NW t | n weeks | turnover/wk |",
@@ -215,7 +262,16 @@ def write_report41(cfg: dict, results: dict) -> Path:
                   f"- selected: {sel.get('selected')}",
                   f"- reason: {sel.get('reason')}",
                   f"- holdout start: {exp.get('holdout_start')}",
+                  "- validation window: only feature rows whose label exit is strictly before that holdout start are reported as validation metrics",
                   ""]
+        hal = exp.get("holdout_access_log") or {}
+        if hal:
+            lines += ["### persistent one-shot holdout guard", "",
+                      f"- artifact-hash key: {hal.get('artifact_hashset_key')}",
+                      f"- guard action/status: {hal.get('guard_action')} / {hal.get('status')}",
+                      f"- persistent record: {hal.get('persistent_path')}",
+                      f"- repeat disclosure: {hal.get('repeat_disclosure', 'none — first evaluation for this artifact-hash set')}",
+                      ""]
         if exp.get("artifact_hashes"):
             lines += ["### R5.5(g) artifact hashes (recorded pre-holdout)", "", "```json",
                       json.dumps(exp["artifact_hashes"], indent=2, default=str), "```", ""]
@@ -250,13 +306,21 @@ def write_report41(cfg: dict, results: dict) -> Path:
                 "old_book": cmp_.get("old_book"),
                 "new_book": cmp_.get("new_book"),
                 "new_book_diag": cmp_.get("new_book_diag"),
+                "validation_window": cmp_.get("validation_window"),
                 # AM12(a) explicit machine-readable deployment disclosure.
                 "achieved_gross_distribution": (
                     cmp_.get("new_book_diag", {}).get("achieved_gross_distribution")
                 ),
             }
+    first_bt_checks = next(iter(bt.values()))["checks"] if bt else {}
     payload = {
         "report_date": date.today().isoformat(),
+        "validation_window": {
+            "holdout_start": (results.get("experiments") or {}).get(
+                "holdout_start", first_bt_checks.get("holdout_start")),
+            "row_rule": "validation iff label exit is strictly pre-holdout",
+            "applies_to": ["backtest", "portfolio", "diagnostics", "experiment_gates"],
+        },
         "methodological_caveats": {
             "mcap_am7_units_reconciliation":
                 "mcap uses split-unit information technically unavailable at D, "

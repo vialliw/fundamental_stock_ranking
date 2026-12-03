@@ -120,7 +120,14 @@ def run_portfolio_comparison(cfg: dict, panel: pd.DataFrame) -> dict:
             }
         out[h] = {"old_book": stats(weekly_old), "new_book": stats(weekly_new),
                   "new_book_diag": {k: v for k, v in diag.items() if k != "iter_logs_tail"},
-                  "weekly_new": weekly_new}
+                  "weekly_new": weekly_new,
+                  "validation_window": {
+                      "holdout_start": res["checks"].get("holdout_start"),
+                      "rule": res["checks"].get("validation_rule"),
+                      "n_pred_rows_unmasked": res["checks"].get("n_pred_rows_unmasked"),
+                      "n_pred_rows_validation": res["checks"].get("n_pred_rows_validation"),
+                      "n_rows_dropped_holdout_boundary": res["checks"].get("n_rows_dropped_holdout_boundary"),
+                  }}
         print(f"  H{h} books: old net={out[h]['old_book']['net_sharpe']:.2f} "
               f"new net={out[h]['new_book']['net_sharpe']:.2f} "
               f"(infeasible: {diag['n_infeasible_rebalances']})")
@@ -157,7 +164,12 @@ def run_diagnostics(cfg: dict, panel: pd.DataFrame, results: dict) -> dict:
             pth = _out(cfg, cfg["paths"][key])
             if pth.exists():
                 labs[h] = pd.read_parquet(pth)
-    decay = ic_decay(pred, labs, decay_horizons)
+    trading_days = pd.DatetimeIndex(sorted(panel["Date"].unique()))
+    from .experiments import holdout_start_date
+    all_label_dates = pd.concat([pd.Series(x["date"]) for x in labs.values()]) if labs else pd.Series(dtype="datetime64[ns]")
+    holdout_start = holdout_start_date(all_label_dates, cfg["harness"]["holdout_years"])
+    decay = ic_decay(pred, labs, decay_horizons,
+                     trading_days=trading_days, holdout_start=holdout_start)
     out["ic_decay"] = decay.to_dict("records")
     n_missing = sum(1 for r in out["ic_decay"] if r["n_weeks"] == 0)
     print(f"  IC decay: {out['ic_decay']}")
@@ -168,28 +180,56 @@ def run_diagnostics(cfg: dict, panel: pd.DataFrame, results: dict) -> dict:
 
     # R2.2 overnight/intraday decomposition — wired into the diagnostics
     # artifact and report payloads.
-    trading_days = pd.DatetimeIndex(sorted(panel["Date"].unique()))
-    on_intra = overnight_intraday_ic(pred, panel, diag_cfg.get("oi_horizon", 5), trading_days)
+    pred_oi = pred
+    if holdout_start is not None:
+        from .experiments import preholdout_feat_mask
+        oi_h = diag_cfg.get("oi_horizon", 5)
+        oim = preholdout_feat_mask(pred["date"], oi_h, trading_days, holdout_start)
+        pred_oi = pred[oim.to_numpy()]
+    on_intra = overnight_intraday_ic(pred_oi, panel, diag_cfg.get("oi_horizon", 5), trading_days)
     out["overnight_intraday"] = on_intra
     print(f"  overnight/intraday IC: {on_intra}")
 
     cls = load_sic_classification().set_index("ticker")
     lab5 = labs.get(5)
     feats = _load_matrix(cfg, "features")
+    uni = pd.read_parquet(_out(cfg, cfg["paths"]["universe"]))
+    uni["date"] = pd.to_datetime(uni["date"]).astype("datetime64[ns]")
 
-    # R2.3 within-sector vol-adjusted deciles
+    # AM16 — construct RAW economic characteristics independently of the
+    # z-scored/clipped model feature matrix.  These are the only characteristic
+    # inputs consumed by factor formation and raw-vol diagnostics.
+    preg = _out(cfg, "pit_regime.parquet")
+    pit_regime = pd.read_parquet(preg) if preg.exists() else None
+    resid = pd.read_parquet(_out(cfg, cfg["paths"]["residuals"]))
+    resid["date"] = pd.to_datetime(resid["date"]).astype("datetime64[ns]")
+    fridays = pd.DatetimeIndex(sorted(uni["date"].unique()))
+    from .diagnostics import (RAW_FUNDAMENTAL_FEATURES, RAW_RESIDUAL_FEATURES,
+                              raw_characteristics)
+    raw_chars = raw_characteristics(
+        panel, pit_regime, resid, fridays, cfg=cfg,
+        active_universe_tickers=sorted(uni["ticker"].unique()))
+    out["raw_characteristics"] = {
+        "definition": ("raw economic units: equity_ttm/mcap book-to-price, "
+                       "net_income_ttm/equity ROE, price 12-1 momentum, trailing "
+                       "20d residual idio_vol, split-unit-reconciled mcap; distinct "
+                       "from clipped industry-z-scored model features"),
+        "coverage_nonnull": {k: int(v.count().sum()) for k, v in raw_chars.items()},
+    }
+
+    # R2.3 within-sector vol-adjusted deciles — vol is RAW trailing residual
+    # volatility, never the z-scored idio_vol model feature.
     if lab5 is not None:
         lab5 = lab5.copy()
         lab5["date"] = pd.to_datetime(lab5["date"]).astype("datetime64[ns]")
         pred2 = pred.copy()
         pred2["date"] = pd.to_datetime(pred2["date"]).astype("datetime64[ns]")
         p2 = pred2.merge(lab5[["date", "ticker", "fwd_ret"]], on=["date", "ticker"])
-        vol_s = feats.set_index(["date", "ticker"])["idio_vol"] if "idio_vol" in feats else None
-        if vol_s is not None:
-            vol_s = vol_s.copy()
-            vol_s.index = pd.MultiIndex.from_arrays(
-                [pd.to_datetime(vol_s.index.get_level_values(0)).astype("datetime64[ns]"),
-                 vol_s.index.get_level_values(1)])
+        iv = raw_chars.get("idio_vol")
+        vol_s = None
+        if iv is not None and len(iv):
+            vol_s = iv.stack()
+            vol_s.index.names = ["date", "ticker"]
         ws = within_sector_deciles(p2, cls["sector"], vol=vol_s)
         out["within_sector_deciles"] = {
             "resid_mean": {int(k): float(v) for k, v in ws["resid_mean"].items() if np.isfinite(v)},
@@ -197,15 +237,39 @@ def run_diagnostics(cfg: dict, panel: pd.DataFrame, results: dict) -> dict:
         }
         print(f"  within-sector vol-adjusted deciles: {out['within_sector_deciles']['resid_voladj_mean']}")
 
-    # R2.4 ablation + FF5+MOM+STR regression (all legs built in-universe)
-    abl = {}
-    abl["full"] = res["checks"]["ic_mean"]
+    # R2.4/AM20 — verbatim ablation battery on the same H5 validation protocol:
+    # full, minus exact residual features (resid_z/resid_cum5/idio_vol), and
+    # minus the five PIT fundamental features.  IC delta is defined as
+    # full-minus-ablated (positive = the removed group contributed IC).
+    all_feat_cols = [c for c in feats.columns if c not in ("date", "ticker")]
+    abl = {"delta_definition": "ic_full - ic_ablated; positive means removed features contributed IC"}
+    full_ic = res["checks"]["ic_mean"]
+    abl["full"] = {"ic_mean": full_ic, "n_weeks": res["checks"].get("ic_n_weeks"),
+                   "dropped_features": []}
+    for key, drop in [
+        ("minus_residual_features", RAW_RESIDUAL_FEATURES),
+        ("minus_fundamentals", RAW_FUNDAMENTAL_FEATURES),
+    ]:
+        drop_present = [c for c in drop if c in all_feat_cols]
+        subset = [c for c in all_feat_cols if c not in drop]
+        r_ab = run_backtest(cfg, 5, model="lgbm", feature_subset=subset,
+                            cache_tag="ablation_" + key)
+        ic_ab = r_ab["checks"]["ic_mean"]
+        abl[key] = {"ic_mean": ic_ab, "n_weeks": r_ab["checks"].get("ic_n_weeks"),
+                    "dropped_features": drop_present,
+                    "missing_features": [c for c in drop if c not in all_feat_cols],
+                    "ic_delta_full_minus_ablated": full_ic - ic_ab,
+                    "ic_delta": full_ic - ic_ab}
+        print(f"  ablation {key}: IC={ic_ab:.4f} delta(full-ablated)={full_ic - ic_ab:+.4f}")
     out["ablation"] = abl
-    preg = _out(cfg, "pit_regime.parquet")
-    pit_regime = pd.read_parquet(preg) if preg.exists() else None
-    uni = pd.read_parquet(_out(cfg, cfg["paths"]["universe"]))
-    facs = build_inuniverse_factors(panel, uni, cls, features=feats, pit_regime=pit_regime)
+
+    # R2.4 ex-ante FF5+MOM+STR regression (all legs built in-universe from
+    # raw formation-date characteristics; no model z-scores).
+    facs = build_inuniverse_factors(panel, uni, cls, pit_regime=pit_regime,
+                                    residuals=resid, cfg=cfg, raw_chars=raw_chars)
     out["factor_legs"] = list(facs.columns)
+    out["factor_timing"] = ("rows indexed by formation Friday d; sorts use raw "
+                            "characteristics knowable at d for returns over (d,d+5]")
     weekly = res.get("weekly")
     if weekly is not None and len(weekly) and len(facs):
         wr = weekly.set_index(pd.to_datetime(weekly["date"]))["ret_gross" if "ret_gross" in weekly else "ret"]
@@ -284,7 +348,8 @@ def run_oracle(cfg: dict) -> dict:
 
 def _holdout_eval_a(cfg: dict, cfg_a: dict, panel: pd.DataFrame,
                     holdout_start: pd.Timestamp, groups, vol20, beta,
-                    lab5: pd.DataFrame) -> dict:
+                    lab5: pd.DataFrame,
+                    feature_subset: list[str] | None = None) -> dict:
     """Single final holdout evaluation of experiment A's frozen configuration:
     one ridge fit on ALL pre-holdout rows (label exit strictly before the
     holdout), scored once on holdout feature dates. No re-tuning (R5.5(f))."""
@@ -309,7 +374,10 @@ def _holdout_eval_a(cfg: dict, cfg_a: dict, panel: pd.DataFrame,
     if len(train) < 500 or len(test) < 50:
         return {"summary": f"insufficient rows train={len(train)} test={len(test)}",
                 "n_train": len(train), "n_test": len(test)}
-    feat_cols = [c for c in feats.columns if c not in ("date", "ticker")]
+    if feature_subset is not None:
+        feat_cols = [c for c in feature_subset if c in feats.columns]
+    else:
+        feat_cols = [c for c in feats.columns if c not in ("date", "ticker")]
     if cfg.get("ridge_drop_disp", True):
         feat_cols = [c for c in feat_cols if not c.endswith("_disp")]
     p = train_ridge(train[feat_cols].to_numpy(float), train["label_rank"].to_numpy(float),
@@ -342,45 +410,16 @@ def _holdout_eval_b(cfg: dict, panel: pd.DataFrame, holdout_start: pd.Timestamp,
     trailing-window quantities — no lookahead)."""
     from .experiments import per_trade_expectancy
 
+    from .experiments import simulate_ou_trades
+
     lab5 = pd.read_parquet(_out(cfg, cfg["paths"]["labels_5d"]))
     lab5["date"] = pd.to_datetime(lab5["date"]).astype("datetime64[ns]")
     fridays = pd.DatetimeIndex(sorted(lab5["date"].unique()))
     fridays = fridays[fridays >= holdout_start]
     thr = cfg["experiments"]["b_s_entry"]
     ss_fri = s_score.reindex(fridays, method="ffill", limit=5)
-    lab_idx = lab5.set_index(["date", "ticker"])["fwd_ret"]
-    trades = []
-    positions: dict[str, dict] = {}
-    for d in fridays:
-        if d not in ss_fri.index:
-            continue
-        row = ss_fri.loc[d].dropna()
-        sig = row[row.abs() > thr]
-        for t in positions:
-            r = lab_idx.get((d, t), np.nan)
-            if np.isfinite(r):
-                positions[t]["cum"] = (1 + positions[t]["cum"]) * (1 + positions[t]["sign"] * r) - 1
-        for t in list(positions):
-            cur_s = row.get(t, np.nan)
-            if not np.isfinite(cur_s) or np.sign(cur_s) != -positions[t]["sign"] or abs(cur_s) < 0.2:
-                adv_m = dv.loc[d, t] / 1e6 if (d in dv.index and t in dv.columns and np.isfinite(dv.loc[d, t])) else 10.0
-                cost_bps = (cm.get("base_bps", 5.0) + cm.get("k_bps_adv_millions", 50.0) / max(adv_m, 0.1)) * 2
-                trades.append({"ticker": t, "exit_date": d,
-                               "net_bps": positions[t]["cum"] * 1e4 - cost_bps,
-                               "cost_bps": cost_bps})
-                del positions[t]
-        for t, s in sig.items():
-            if t not in positions:
-                positions[t] = {"sign": -np.sign(s), "entry_date": d, "cum": 0.0}
-    if len(fridays) and positions:
-        d = fridays[-1]
-        for t in list(positions):
-            adv_m = dv.loc[d, t] / 1e6 if (d in dv.index and t in dv.columns and np.isfinite(dv.loc[d, t])) else 10.0
-            cost_bps = (cm.get("base_bps", 5.0) + cm.get("k_bps_adv_millions", 50.0) / max(adv_m, 0.1)) * 2
-            trades.append({"ticker": t, "exit_date": d,
-                           "net_bps": positions[t]["cum"] * 1e4 - cost_bps,
-                           "cost_bps": cost_bps})
-    stats = per_trade_expectancy(pd.DataFrame(trades)) if trades else {"n_trades": 0}
+    trades_df, _weekly = simulate_ou_trades(fridays, ss_fri, lab5, dv, cm, thr)
+    stats = per_trade_expectancy(trades_df) if len(trades_df) else {"n_trades": 0}
     stats["summary"] = (f"holdout trades={stats.get('n_trades', 0)} "
                         f"ratio={stats.get('ratio', float('nan')):.2f} "
                         f"mean_net_bps={stats.get('mean_net_bps', float('nan')):.1f}")
@@ -399,10 +438,13 @@ def run_experiments(cfg: dict, panel: pd.DataFrame) -> dict:
     """
     from .backtest import run_backtest, _load_matrix
     from .book import simulate_sw
-    from .experiments import (artifact_hashes, gate_a, gate_c, holdout_selection,
-                              holdout_start_date, ou_sscores, pca_residuals,
-                              per_trade_expectancy, preholdout_feat_mask,
-                              validation_sharpe_2x)
+    from .experiments import (adv_cost_for_trades, artifact_hashes,
+                              claim_holdout_once, gate_a, gate_c,
+                              holdout_selection, holdout_start_date, ou_sscores,
+                              pca_residuals, per_trade_expectancy,
+                              preholdout_feat_mask, record_holdout_result,
+                              simulate_ou_trades, simulate_sw_with_trades,
+                              validation_fold_years, validation_sharpe_2x)
     from .groups import resolve_groups
     from .residuals import load_sic_classification
     from .verify import nw_tstat, weekly_ic
@@ -439,13 +481,12 @@ def run_experiments(cfg: dict, panel: pd.DataFrame) -> dict:
     slow_feats = {"mom_12_1", "mom_6_1", "gross_profitability", "roe", "fcf_margin",
                   "earnings_yield", "book_price"}
     feats = _load_matrix(cfg, "features")
-    keep = [c for c in feats.columns if c in slow_feats or c in ("date", "ticker")]
-    feats_a = feats[keep]
-    tmp = _out(cfg, "features_expA.parquet")
-    feats_a.to_parquet(tmp, index=False)
+    a_feature_subset = sorted(c for c in slow_feats if c in feats.columns)
     cfg_a = dict(cfg)
-    cfg_a["paths"] = dict(cfg["paths"]); cfg_a["paths"]["features"] = "features_expA.parquet"
-    res_a = run_backtest(cfg_a, 20, model="ridge")
+    cfg_a["paths"] = dict(cfg["paths"])
+    res_a = run_backtest(cfg, 20, model="ridge",
+                         feature_subset=a_feature_subset,
+                         cache_tag="experiment_a")
     pred_a = res_a["pred"].copy()
     pred_a["date"] = pd.to_datetime(pred_a["date"]).astype("datetime64[ns]")
     n_pre_filter = len(pred_a)
@@ -467,7 +508,9 @@ def run_experiments(cfg: dict, panel: pd.DataFrame) -> dict:
     # R5.1 — 60d horizon reported but NOT gated
     p60 = _out(cfg, cfg["paths"].get("labels_60d", "labels_60d.parquet"))
     if p60.exists():
-        res_a60 = run_backtest(cfg_a, 60, model="ridge")
+        res_a60 = run_backtest(cfg, 60, model="ridge",
+                               feature_subset=a_feature_subset,
+                               cache_tag="experiment_a")
         pred_a60 = res_a60["pred"].copy()
         pred_a60["date"] = pd.to_datetime(pred_a60["date"]).astype("datetime64[ns]")
         pred_a60 = mask_preholdout(pred_a60, 60)
@@ -490,74 +533,55 @@ def run_experiments(cfg: dict, panel: pd.DataFrame) -> dict:
     s_score = ou_sscores(presid, cfg["experiments"]["b_ar1_window"])
     thr = cfg["experiments"]["b_s_entry"]
     fridays_all = pd.DatetimeIndex(sorted(lab5["date"].unique()))
+    # Experiment gates are pooled over the outer walk-forward validation
+    # folds, not over train-only history.  For production 2016-2026 data with
+    # a two-year holdout this is exactly 2017-2024 before the strict boundary
+    # mask is applied.
+    val_years = set(validation_fold_years(fridays_all, cfg["harness"]["holdout_years"],
+                                          cfg["harness"].get("train_start")))
+    entry_fridays = fridays_all[fridays_all.year.isin(val_years)]
+    fridays = entry_fridays
     if holdout_start is not None:
-        vmask = preholdout_feat_mask(pd.Series(fridays_all), 5, trading_days, holdout_start)
-        fridays = fridays_all[vmask.to_numpy()]
-    else:
-        fridays = fridays_all
+        vmask = preholdout_feat_mask(pd.Series(entry_fridays), 5, trading_days, holdout_start)
+        entry_fridays = entry_fridays[vmask.to_numpy()]
+        # AM18 exact row semantics: every valid pre-holdout label row must be
+        # allowed to realize through its exit week.  Include decision Fridays
+        # through the maximum valid label exit, while forbidding NEW entries on
+        # dates whose own forward label enters the holdout.
+        from .harness import label_window
+        vwins = label_window(pd.Series(entry_fridays), trading_days, 5)
+        if len(entry_fridays) and len(vwins) and vwins["exit"].notna().any():
+            max_valid_exit = vwins["exit"].max()
+            fridays = fridays_all[(fridays_all >= entry_fridays.min()) &
+                                  (fridays_all <= max_valid_exit)]
+        else:
+            fridays = entry_fridays
     ss_fri = s_score.reindex(fridays, method="ffill", limit=5)
-    lab_idx = lab5.set_index(["date", "ticker"])["fwd_ret"]
     dv = (pivot(panel, "RawClose") * pivot(panel, "Volume")).rolling(20, min_periods=20).median()
     cm = cfg.get("cost_model", {})
-    trades = []
-    weekly_b = []
-    positions: dict[str, dict] = {}
-    for d in fridays:
-        if d not in ss_fri.index:
-            continue
-        row = ss_fri.loc[d].dropna()
-        row = row[[t for t in row.index if (d, t) in groups.index]]
-        sig = row[row.abs() > thr]
-        wk_cost = 0.0
-        pos_rets = []
-        for t in positions:
-            r = lab_idx.get((d, t), np.nan)
-            if np.isfinite(r):
-                positions[t]["cum"] = (1 + positions[t]["cum"]) * (1 + positions[t]["sign"] * r) - 1
-                pos_rets.append(positions[t]["sign"] * r)
-        for t in list(positions):
-            cur_s = row.get(t, np.nan)
-            if not np.isfinite(cur_s) or np.sign(cur_s) != -positions[t]["sign"] or abs(cur_s) < 0.2:
-                adv_m = dv.loc[d, t] / 1e6 if (d in dv.index and t in dv.columns and np.isfinite(dv.loc[d, t])) else 10.0
-                cost_bps = (cm.get("base_bps", 5.0) + cm.get("k_bps_adv_millions", 50.0) / max(adv_m, 0.1)) * 2
-                trades.append({"ticker": t, "exit_date": d,
-                               "net_bps": positions[t]["cum"] * 1e4 - cost_bps,
-                               "cost_bps": cost_bps})
-                wk_cost += cost_bps / 1e4
-                del positions[t]
-        for t, s in sig.items():
-            if t not in positions:
-                adv_m = dv.loc[d, t] / 1e6 if (d in dv.index and t in dv.columns and np.isfinite(dv.loc[d, t])) else 10.0
-                wk_cost += (cm.get("base_bps", 5.0) + cm.get("k_bps_adv_millions", 50.0) / max(adv_m, 0.1)) / 1e4
-                positions[t] = {"sign": -np.sign(s), "entry_date": d, "cum": 0.0}
-        # validation weekly book series (equal-notional positions, gross
-        # normalized by open positions — documented research approximation for
-        # the R5.5(d) net-Sharpe comparison; NOT the gate statistic)
-        n_open = max(len(positions), 1)
-        gross = float(np.mean(pos_rets)) if pos_rets else 0.0
-        weekly_b.append({"date": d, "ret_gross": gross, "cost": wk_cost / n_open})
-    # force-close residual positions at the last validation Friday — no
-    # holdout-period P&L ever enters validation statistics
-    if len(fridays) and positions:
-        d = fridays[-1]
-        for t in list(positions):
-            adv_m = dv.loc[d, t] / 1e6 if (d in dv.index and t in dv.columns and np.isfinite(dv.loc[d, t])) else 10.0
-            cost_bps = (cm.get("base_bps", 5.0) + cm.get("k_bps_adv_millions", 50.0) / max(adv_m, 0.1)) * 2
-            trades.append({"ticker": t, "exit_date": d,
-                           "net_bps": positions[t]["cum"] * 1e4 - cost_bps,
-                           "cost_bps": cost_bps})
-        positions = {}
-    weekly_b = pd.DataFrame(weekly_b)
-    exp_b = per_trade_expectancy(pd.DataFrame(trades))
+    # AM19(a): exact entry-week-through-exit-week accounting.  The shared
+    # simulator credits the label dated at position entry as the first holding
+    # week; NEW entries are strictly valid pre-holdout rows under AM18, while
+    # the simulation timeline may include the boundary realization Friday so
+    # their valid final pre-holdout week is not dropped.
+    trades_df, weekly_b = simulate_ou_trades(fridays, ss_fri, lab5, dv, cm, thr,
+                                             groups=groups, entry_dates=entry_fridays)
+    exp_b = per_trade_expectancy(trades_df) if len(trades_df) else {"n_trades": 0, "gate_pass": False}
     exp_b["gate_pass"] = bool(exp_b.get("gate_pass") and exp_b["n_trades"] >= cfg["experiments"]["b_min_trades"])
     sharpe_b_2x = validation_sharpe_2x(weekly_b) if len(weekly_b) > 8 else np.nan
-    out["B"] = {"gate": exp_b, "net_sharpe_2x": sharpe_b_2x, "n_validation_weeks": int(len(weekly_b))}
+    out["B"] = {"gate": exp_b, "net_sharpe_2x": sharpe_b_2x,
+                "n_validation_weeks": int(len(weekly_b)),
+                "validation_fold_years": sorted(val_years),
+                "entry_date_min": str(entry_fridays.min().date()) if len(entry_fridays) else None,
+                "entry_date_max": str(entry_fridays.max().date()) if len(entry_fridays) else None,
+                "simulation_timeline_max": str(fridays.max().date()) if len(fridays) else None}
     print(f"  exp B: trades={exp_b['n_trades']} ratio={exp_b.get('ratio', float('nan')):.2f} "
           f"sharpe2x={sharpe_b_2x:.2f} gate={exp_b['gate_pass']}")
 
     # ---------- Experiment C — liquidity/cost study ----------
-    # certified-book (score-weighted simulate_sw) net alpha per ADV tercile at
-    # 1x ADV-scaled cost on REALIZED turnover; validation weeks only
+    # certified-book (score-weighted) net alpha per ADV tercile at 1x exact
+    # per-traded-name ADV-scaled cost on REALIZED position changes; validation
+    # weeks only.  AM19(b) forbids the mean-ADV x turnover approximation.
     res5 = run_backtest(cfg, 5, model="lgbm")
     preds5 = res5["pred"][["date", "ticker", "pred"]].copy()
     preds5["date"] = pd.to_datetime(preds5["date"]).astype("datetime64[ns]")
@@ -587,7 +611,7 @@ def run_experiments(cfg: dict, panel: pd.DataFrame) -> dict:
             terc_rows.append({"tercile": terc, "net_mean": np.nan, "nw_t": np.nan, "n_weeks": 0})
             continue
         pt = pd.concat(tparts)
-        wt, _diagt = simulate_sw(pt, lab5, groups, vol20, beta, cfg0)
+        wt, _diagt = simulate_sw_with_trades(pt, lab5, groups, vol20, beta, cfg0)
         rows = []
         for _, wrow in wt.iterrows():
             d = pd.Timestamp(wrow["date"])
@@ -598,23 +622,40 @@ def run_experiments(cfg: dict, panel: pd.DataFrame) -> dict:
                 continue
             q = pd.qcut(dv_d.rank(method="first"), 3, labels=[1, 2, 3])
             mem = q[q == terc].index
-            adv_m = dv_d.reindex(mem).mean() / 1e6
-            rate = (cm.get("base_bps", 5.0) + cm.get("k_bps_adv_millions", 50.0) / max(adv_m, 0.1)) / 1e4
-            net = wrow["ret_gross"] - wrow["turnover"] * rate
+            adv_millions = dv_d.reindex(mem) / 1e6
+            traded = wrow.get("traded_notional", {})
+            if not isinstance(traded, dict):
+                traded = {}
+            exact_cost = adv_cost_for_trades(traded, adv_millions, cm)
+            # Retain the voided mean-rate number purely as an audit comparison;
+            # it is never consumed by net alpha or the gate.
+            adv_mean = adv_millions.mean()
+            mean_rate = (cm.get("base_bps", 5.0) +
+                         cm.get("k_bps_adv_millions", 50.0) / max(adv_mean, 0.1)) / 1e4
+            mean_cost_audit = wrow["turnover"] * mean_rate
+            net = wrow["ret_gross"] - exact_cost
             if np.isfinite(net):
-                rows.append({"date": d, "net": float(net)})
+                rows.append({"date": d, "net": float(net), "cost": float(exact_cost),
+                             "mean_adv_cost_audit": float(mean_cost_audit),
+                             "turnover": float(wrow["turnover"])})
         if rows:
             r = pd.Series([x["net"] for x in rows],
                           index=pd.DatetimeIndex([x["date"] for x in rows]))
+            costs = np.array([x["cost"] for x in rows], dtype=float)
+            audit_costs = np.array([x["mean_adv_cost_audit"] for x in rows], dtype=float)
             terc_rows.append({"tercile": terc, "net_mean": float(r.mean()),
                               "nw_t": float(nw_tstat(r, 5)) if len(r) > 8 else np.nan,
-                              "n_weeks": int(len(r))})
+                              "n_weeks": int(len(r)),
+                              "exact_cost_mean": float(costs.mean()),
+                              "mean_adv_cost_audit_mean": float(audit_costs.mean()),
+                              "cost_model": "sum_i traded_i x (base + k / ADV_i)"})
         else:
             terc_rows.append({"tercile": terc, "net_mean": np.nan, "nw_t": np.nan, "n_weeks": 0})
     gc = gate_c(pd.DataFrame(terc_rows), cfg["experiments"]["c_min_weeks"])
     out["C"] = {"gate": gc, "tercile_stats": terc_rows,
-                "construction": "certified score-weighted book (simulate_sw) per tercile, "
-                                "net of ADV-scaled cost on realized turnover, validation weeks only"}
+                "construction": "certified score-weighted book per tercile, net of exact "
+                                "per-traded-name ADV-scaled cost on realized position changes, "
+                                "validation weeks only"}
     print(f"  exp C: passing terciles={gc['passing_terciles']} gate={gc['gate_pass']}")
 
     # R5.5(g): the artifact-hash record needs the on-disk config file; the
@@ -631,23 +672,57 @@ def run_experiments(cfg: dict, panel: pd.DataFrame) -> dict:
     out["selection"] = sel
     print(f"  selection: {sel['selected']} — {sel['reason']}")
 
-    # ---------- single holdout evaluation (at most once) ----------
+    # ---------- single holdout evaluation (persistent one-shot guard) ----------
     if sel.get("touch_holdout") and holdout_start is not None:
-        # R5.5(g): artifact hashes recorded BEFORE the holdout evaluation
+        # R5.5(g)/AM18: artifact hashes are recorded BEFORE evaluation in a
+        # persistent run artifact.  A repeat invocation with the identical
+        # artifact-hash key never re-scores the holdout: a clean first-pass
+        # result is reused with disclosure; an incomplete first attempt is a
+        # fail-closed refusal.
         hashes = artifact_hashes(cfg)
         out["artifact_hashes"] = hashes
+        register_path = _out(cfg, "holdout_access_log.json")
+        claim = claim_holdout_once(register_path, hashes, sel["selected"])
+        rec = claim["record"]
         out["holdout_access_log"] = {
             "recorded_before_evaluation": True,
-            "timestamp": pd.Timestamp.utcnow().isoformat(),
+            "persistent_path": str(register_path),
+            "artifact_hashset_key": claim["key"],
+            "guard_action": claim["action"],
+            "status": rec.get("status"),
+            "started_at": rec.get("started_at"),
+            "completed_at": rec.get("completed_at"),
             "selected": sel["selected"],
         }
-        print(f"  artifact hashes recorded pre-holdout: git={hashes.get('git_sha')}")
-        if sel["selected"] == "A":
-            out["holdout"] = _holdout_eval_a(cfg, cfg_a, panel, holdout_start,
-                                             groups, vol20, beta, lab5)
+        print(f"  artifact hashes recorded pre-holdout: git={hashes.get('git_sha')} "
+              f"guard={claim['action']}")
+        if claim["action"] == "evaluate":
+            if sel["selected"] == "A":
+                holdout_res = _holdout_eval_a(cfg, cfg_a, panel, holdout_start,
+                                              groups, vol20, beta, lab5,
+                                              feature_subset=a_feature_subset)
+            else:
+                holdout_res = _holdout_eval_b(cfg, panel, holdout_start, s_score, dv, cm)
+            rec = record_holdout_result(register_path, claim["key"], holdout_res)
+            out["holdout"] = holdout_res
+            out["holdout_access_log"].update({"status": "completed",
+                                              "completed_at": rec.get("completed_at")})
+            print(f"  holdout ({sel['selected']}): {out['holdout'].get('summary')}")
+        elif claim["action"] == "reuse":
+            out["holdout"] = rec.get("holdout_result")
+            out["holdout_access_log"].update({
+                "status": "completed_reused_without_reevaluation",
+                "repeat_disclosure": claim["disclosure"],
+                "evaluation_count": 1,
+            })
+            print("  holdout repeat disclosed: reusing first-pass recorded result; "
+                  "no new holdout evaluation performed")
         else:
-            out["holdout"] = _holdout_eval_b(cfg, panel, holdout_start, s_score, dv, cm)
-        print(f"  holdout ({sel['selected']}): {out['holdout'].get('summary')}")
+            out["holdout"] = None
+            out["holdout_guard_error"] = claim["disclosure"]
+            out["holdout_access_log"].update({"status": "refused_repeat_incomplete",
+                                              "repeat_disclosure": claim["disclosure"]})
+            print(f"  holdout evaluation refused: {claim['disclosure']}")
     else:
         out["holdout"] = None
         out["holdout_access_log"] = {"recorded_before_evaluation": False,

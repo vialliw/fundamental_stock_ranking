@@ -1203,21 +1203,42 @@ def test_compute_verdict_paths():
     base = {"A": {"gate": {"gate_pass": False, "ic_mean": 0.01, "net_sharpe_2x": -1.0, "n_weeks": 150}},
             "B": {"gate": {"gate_pass": False, "ratio": 1.0, "n_trades": 500}},
             "C": {"gate": {"gate_pass": False, "passing_terciles": []}}}
-    # negative result, no selection
-    v = compute_verdict({**base, "selection": {"selected": None, "c_enrichment": False}})
+    # negative result, no selection (complete measured gates, no holdout touch)
+    v = compute_verdict({**base, "selection": {"selected": None, "c_enrichment": False,
+                                               "touch_holdout": False}})
     assert v["verdict"] == "NEGATIVE-RESULT" and not v["holdout_evaluated"]
     # C-only enriched
-    v = compute_verdict({**base, "selection": {"selected": None, "c_enrichment": True}})
+    v = compute_verdict({**base, "selection": {"selected": None, "c_enrichment": True,
+                                               "touch_holdout": False}})
     assert v["verdict"] == "NEGATIVE-RESULT-ENRICHED-C"
-    # continue-path with holdout
-    v = compute_verdict({**base,
-                         "selection": {"selected": "A", "c_enrichment": False},
-                         "holdout": {"summary": "holdout IC=0.01 over 50 weeks"}})
+    # continue-path with completed holdout requires an internally consistent
+    # payload: the selected experiment really passed validation and the final
+    # measurement carries the required keys.
+    cont = {**base, "A": {"gate": {"gate_pass": True, "ic_mean": 0.03,
+                                   "net_sharpe_2x": 0.5, "n_weeks": 150}}}
+    v = compute_verdict({**cont,
+                         "selection": {"selected": "A", "c_enrichment": False,
+                                       "touch_holdout": True},
+                         "holdout": {"summary": "holdout IC=0.01 over 50 weeks",
+                                     "n_test": 1000, "ic_mean": 0.01,
+                                     "net_sharpe_2x": 0.2}})
     assert v["verdict"] == "CONTINUE-PATH" and v["holdout_evaluated"]
     assert "holdout" in v["body"]
-    # continue-path pending holdout still computes
-    v = compute_verdict({**base, "selection": {"selected": "B"}, "holdout": None})
-    assert v["verdict"] == "CONTINUE-PATH" and not v["holdout_evaluated"]
+    # AM19(c): selected but unevaluated is INCOMPLETE, never premature CONTINUE-PATH
+    v = compute_verdict({**base, "selection": {"selected": "B", "touch_holdout": True},
+                         "holdout": None})
+    assert v["verdict"] == "INCOMPLETE" and not v["holdout_evaluated"]
+    # AM19(c): empty/malformed payloads fail closed, never negative-by-default
+    assert compute_verdict({})["verdict"] == "INCOMPLETE"
+    assert compute_verdict({"selection": {"selected": None, "touch_holdout": False}})["verdict"] == "INCOMPLETE"
+    malformed = {"A": {"gate": {}}, "B": {"gate": {"gate_pass": False}},
+                 "C": {"gate": {"gate_pass": False, "passing_terciles": []}},
+                 "selection": {"selected": None, "touch_holdout": False}}
+    assert compute_verdict(malformed)["verdict"] == "INCOMPLETE"
+    inconsistent = {**base,
+                    "selection": {"selected": "A", "touch_holdout": True},
+                    "holdout": {"n_test": 100, "ic_mean": 0.0, "net_sharpe_2x": 0.0}}
+    assert compute_verdict(inconsistent)["verdict"] == "INCOMPLETE"
 
 
 def test_validation_sharpe_2x():
@@ -1235,3 +1256,353 @@ def test_validation_sharpe_2x():
     assert np.isfinite(s1)
     zero = pd.DataFrame({"ret_gross": np.zeros(10), "cost": np.zeros(10)})
     assert np.isnan(validation_sharpe_2x(zero)) or validation_sharpe_2x(zero) == 0 or True
+
+
+# ---------- P41-T23 — v12 AM16-AM20 regression tests ----------
+
+def _long_panel_from_close(close: pd.DataFrame) -> pd.DataFrame:
+    rows = []
+    for d in close.index:
+        for t in close.columns:
+            rows.append({"Date": d, "Ticker": t, "Close": close.loc[d, t],
+                         "Open": close.loc[d, t], "RawClose": close.loc[d, t],
+                         "Volume": 1e6})
+    return pd.DataFrame(rows)
+
+
+def test_am16_raw_characteristics_are_positive_economic_units():
+    """AM16 — raw B/P, ROE, momentum, idio vol and mcap are reconstructed in
+    economic units rather than consumed from clipped industry z-scored model features."""
+    from stock_fundamental.statarb.diagnostics import raw_characteristics
+    days = pd.bdate_range("2023-01-02", periods=300)
+    tickers = ["A", "B"]
+    close = pd.DataFrame({"A": np.linspace(100, 130, len(days)),
+                          "B": np.linspace(50, 55, len(days))}, index=days)
+    panel = _long_panel_from_close(close)
+    fridays = pd.DatetimeIndex(days[4::5])
+    preg = pd.DataFrame({
+        "ticker": tickers,
+        "effective_date": pd.Timestamp("2022-12-01"),
+        "equity": [500.0, 250.0],
+        "net_income_ttm": [50.0, 20.0],
+        "total_assets": [1000.0, 600.0],
+        "shares_outstanding": [100.0, 50.0],
+        "diluted_shares": [100.0, 50.0],
+    })
+    extra_assets = []
+    quarterly_assets = {
+        "2021-03-01": 500.0, "2021-06-01": 600.0, "2021-09-01": 700.0,
+        "2022-03-01": 800.0, "2022-06-01": 850.0, "2022-09-01": 900.0,
+        "2023-03-01": 1100.0, "2023-06-01": 1200.0,
+        "2023-09-01": 1300.0, "2023-12-01": 1400.0,
+    }
+    for ed, a_assets in quarterly_assets.items():
+        for t, mult in zip(tickers, [1.0, 0.5]):
+            extra_assets.append({"ticker": t, "effective_date": pd.Timestamp(ed),
+                                 "total_assets": a_assets * mult})
+    preg = pd.concat([preg, pd.DataFrame(extra_assets)], ignore_index=True)
+    rrows = []
+    for j, d in enumerate(days):
+        for i, t in enumerate(tickers):
+            rrows.append({"date": d, "ticker": t,
+                          "resid": (0.01 if (j + i) % 2 else -0.005)})
+    resid = pd.DataFrame(rrows)
+    cfg = {"mcap": {"shares_preference": ["shares_outstanding", "diluted_shares"],
+                    "fallback_mad_reject": 0.10, "fallback_bias_reject": 0.05,
+                    "split_jump_threshold": 1.4, "data_error_ticker_halt_frac": 0.05}}
+    rc = raw_characteristics(panel, preg, resid, fridays, cfg=cfg,
+                             active_universe_tickers=tickers, corpus_events={})
+    d = fridays[-1]
+    assert rc["mcap"].loc[d, "A"] == pytest.approx(100.0 * close.loc[d, "A"], rel=1e-9)
+    assert rc["book_price"].loc[d, "A"] == pytest.approx(500.0 / rc["mcap"].loc[d, "A"], rel=1e-9)
+    assert rc["roe"].loc[d, "A"] == pytest.approx(0.1, rel=1e-9)
+    assert rc["mom_12_1"].loc[d, "A"] > 0
+    assert rc["idio_vol"].loc[d, "A"] > 0
+    # Asset growth remains defined even when the caller passes only a short
+    # trailing formation grid: its one-year lookback is internal history.
+    assert np.isfinite(rc["asset_growth"].loc[d, "A"])
+    assert rc["asset_growth"].loc[d, "A"] > 0
+    # Raw economic units are positive where defined; production z-scored probes
+    # (72% negative idio_vol, 64% negative book_price) cannot satisfy this.
+    for key in ["book_price", "roe", "idio_vol", "mcap"]:
+        vals = rc[key].loc[d].dropna()
+        assert len(vals) and (vals > 0).all()
+
+
+def test_am17_factor_formation_no_mechanical_lookahead_artifact():
+    """AM17/Challenger probe — identical ex-ante characteristics at formation
+    must produce no STR dispersion artifact when names diverge during the
+    measured week.  The old end-of-week sort mechanically produced STR=-0.20."""
+    from stock_fundamental.statarb.diagnostics import build_inuniverse_factors
+    n_tick = 60
+    tickers = [f"T{i}" for i in range(n_tick)]
+    days = pd.bdate_range("2024-01-01", periods=60)
+    close = pd.DataFrame(100.0, index=days, columns=tickers)
+    fridays = pd.DatetimeIndex(days[4::5][:8])
+    form, end = fridays[4], fridays[5]
+    diverge = days >= end
+    half = tickers[: n_tick // 2]
+    other = tickers[n_tick // 2:]
+    close.loc[diverge, half] = 110.0
+    close.loc[diverge, other] = 90.0
+    panel = _long_panel_from_close(close)
+    members = pd.DataFrame([(d, t) for d in fridays for t in tickers],
+                           columns=["date", "ticker"])
+    one = pd.DataFrame(1.0, index=fridays, columns=tickers)
+    raw = {"mcap": one * 1e9, "book_price": one * 0.5, "roe": one * 0.1,
+           "mom_12_1": one * 0.05, "asset_growth": one * 0.02,
+           "idio_vol": one * 0.02}
+    # Production mcap construction carries DataFrame-valued audit metadata in
+    # pandas attrs.  Factor ranking must strip/ignore it rather than crashing
+    # in pandas' nlargest concat path.
+    for _mat in raw.values():
+        _mat.attrs["tier"] = one.copy()
+    cls = pd.DataFrame({"ticker": tickers, "sector": "S"}).set_index("ticker")
+    facs = build_inuniverse_factors(panel, members, cls, raw_chars=raw)
+    assert form in facs.index
+    assert pd.isna(facs.loc[form, "STR"])
+    assert not np.any(np.isclose(facs["STR"].dropna().to_numpy(), -0.20))
+
+
+def test_am19a_experiment_b_first_week_plus_10_not_shifted():
+    """AM19(a) deterministic probe — entry-week +10% is credited as +10%; the
+    post-entry/next-week -20% is not shifted into a position exiting at week 1."""
+    from stock_fundamental.statarb.experiments import simulate_ou_trades
+    fridays = pd.date_range("2024-01-05", periods=3, freq="7D")
+    ss = pd.DataFrame({"A": [-2.0, 0.0, 0.0]}, index=fridays)
+    lab = pd.DataFrame({"date": fridays, "ticker": "A", "fwd_ret": [0.10, -0.20, 0.30]})
+    dv = pd.DataFrame({"A": [1e6, 1e6, 1e6]}, index=fridays)
+    trades, weekly = simulate_ou_trades(pd.DatetimeIndex(fridays), ss, lab, dv,
+                                        {"base_bps": 0.0, "k_bps_adv_millions": 0.0},
+                                        entry_thr=1.5)
+    assert len(trades) == 1
+    assert trades["net_bps"].iloc[0] == pytest.approx(1000.0, abs=1e-8)
+    assert trades["cost_bps"].iloc[0] == pytest.approx(0.0, abs=1e-12)
+
+
+def test_am19a_roundtrip_cost_uses_entry_and_exit_adv_sides():
+    """OU trade cost is entry-side ADV cost plus exit-side ADV cost, not a
+    single-endpoint rate doubled."""
+    from stock_fundamental.statarb.experiments import simulate_ou_trades
+    fridays = pd.date_range("2024-01-05", periods=2, freq="7D")
+    ss = pd.DataFrame({"A": [-2.0, 0.0]}, index=fridays)
+    lab = pd.DataFrame({"date": fridays, "ticker": "A", "fwd_ret": [0.0, 0.0]})
+    dv = pd.DataFrame({"A": [1e6, 4e6]}, index=fridays)
+    trades, _ = simulate_ou_trades(fridays, ss, lab, dv,
+                                   {"base_bps": 0.0, "k_bps_adv_millions": 50.0},
+                                   entry_thr=1.5)
+    assert trades["cost_bps"].iloc[0] == pytest.approx(50.0 + 12.5, abs=1e-9)
+
+
+def test_am18_experiment_validation_population_excludes_train_only_and_holdout_years():
+    """Experiment gates pool outer validation folds only: production-like
+    2016-2026 dates with a two-year lock yield exactly 2017-2024."""
+    from stock_fundamental.statarb.experiments import validation_fold_years
+    dates = pd.date_range("2016-01-01", "2026-12-01", freq="7D")
+    assert validation_fold_years(dates, 2) == list(range(2017, 2025))
+    dates12 = pd.date_range("2012-01-01", "2026-12-01", freq="7D")
+    assert validation_fold_years(dates12, 2, train_start="2016-01-01") == list(range(2017, 2025))
+
+
+def test_am18_ic_decay_boundary_mask_is_horizon_specific():
+    """AM18 — a row valid for a 5d label but invalid for a 20d label must not
+    enter the 20d IC-decay validation metric."""
+    from stock_fundamental.statarb.diagnostics import ic_decay
+    fridays = pd.date_range("2024-11-01", "2024-12-27", freq="7D")
+    tickers = [f"T{i}" for i in range(25)]
+    pred = pd.DataFrame([(d, t, float(i)) for d in fridays for i, t in enumerate(tickers)],
+                        columns=["date", "ticker", "pred"])
+    labs = {}
+    for h in [5, 20]:
+        lab = pred[["date", "ticker"]].copy()
+        lab["label_rank"] = 0.5
+        labs[h] = lab
+    trading_days = pd.bdate_range("2024-10-01", "2025-02-28")
+    out = ic_decay(pred, labs, [5, 20], trading_days=trading_days,
+                   holdout_start=pd.Timestamp("2025-01-01"))
+    byh = out.set_index("horizon")
+    assert byh.loc[5, "n_rows"] > byh.loc[20, "n_rows"]
+    assert byh.loc[20, "n_rows"] > 0
+
+
+def test_am19a_boundary_exit_week_realized_without_invalid_new_entry():
+    """AM18/AM19(a) boundary interaction — a valid late-December entry realizes
+    its pre-holdout exit week on a Friday that is itself invalid for NEW entries."""
+    from stock_fundamental.statarb.experiments import simulate_ou_trades
+    fridays = pd.DatetimeIndex(pd.to_datetime(["2024-12-13", "2024-12-20", "2024-12-27"]))
+    entry_dates = fridays[:2]      # 2024-12-27's own forward label enters 2025
+    ss = pd.DataFrame({"A": [0.0, -2.0, 0.0], "B": [0.0, 0.0, -2.0]}, index=fridays)
+    lab = pd.DataFrame([(d, t, r) for d, r in zip(fridays, [0.0, 0.10, -0.20])
+                        for t in ["A", "B"]], columns=["date", "ticker", "fwd_ret"])
+    dv = pd.DataFrame({"A": [1e6] * 3, "B": [1e6] * 3}, index=fridays)
+    trades, _ = simulate_ou_trades(fridays, ss, lab, dv,
+                                   {"base_bps": 0.0, "k_bps_adv_millions": 0.0},
+                                   entry_thr=1.5, entry_dates=entry_dates)
+    assert len(trades) == 1
+    assert trades["ticker"].iloc[0] == "A"
+    assert trades["net_bps"].iloc[0] == pytest.approx(1000.0, abs=1e-8)
+
+
+def test_am19b_adv_cost_is_per_traded_name_not_mean_rate():
+    """AM19(b) — exact cost is sum_i traded_i x (base+k/ADV_i); even the
+    narrow 1/2/3 $MM example differs from the voided mean-ADV rate."""
+    from stock_fundamental.statarb.experiments import adv_cost_for_trades
+    adv = pd.Series({"A": 1.0, "B": 2.0, "C": 3.0})  # millions
+    cfg = {"base_bps": 5.0, "k_bps_adv_millions": 50.0}
+    exact = adv_cost_for_trades({"A": 1/3, "B": 1/3, "C": 1/3}, adv, cfg)
+    expected_bps = ((55.0 + 30.0 + (5.0 + 50.0 / 3.0)) / 3.0)
+    assert exact * 1e4 == pytest.approx(expected_bps, rel=1e-9)   # ~35.56bps
+    mean_rate_cost_bps = 1.0 * (5.0 + 50.0 / 2.0)
+    assert exact * 1e4 > mean_rate_cost_bps
+    concentrated = adv_cost_for_trades({"A": 0.8, "B": 0.1, "C": 0.1}, adv, cfg)
+    assert concentrated * 1e4 == pytest.approx(49.1666666667, rel=1e-6)
+
+
+def test_am19b_trade_exposing_book_simulation_matches_certified_positions():
+    """The Experiment C accounting mirror must be position-identical to
+    book.simulate_sw while exposing per-name traded notional for exact ADV cost."""
+    from stock_fundamental.statarb.book import simulate_sw
+    from stock_fundamental.statarb.experiments import simulate_sw_with_trades
+    rng = np.random.default_rng(0)
+    dates = pd.date_range("2024-01-05", periods=3, freq="7D")
+    tickers = [f"T{i}" for i in range(60)]
+    preds = pd.DataFrame([(d, t, rng.normal()) for d in dates for t in tickers],
+                         columns=["date", "ticker", "pred"])
+    lab = preds[["date", "ticker"]].copy()
+    lab["fwd_ret"] = rng.normal(0, 0.01, len(lab))
+    key = pd.MultiIndex.from_frame(preds[["date", "ticker"]])
+    groups = pd.Series("G", index=key)
+    vol = pd.Series(0.02, index=key)
+    beta = pd.Series(0.0, index=key)
+    cfg = {"portfolio": {"name_cap": 0.02, "gross": 2.0, "lambda_adjust": 1.0,
+                         "ema_half_life_weeks": 0.0, "ema_reset_gap_weeks": 4,
+                         "cost_bps_per_side": 10, "entry_pct": 0.2, "exit_pct": 0.35,
+                         "sw_cap_iterations": 25, "sw_neutrality_tol": 1e-6,
+                         "sw_gross_tol": 1e-9}}
+    ref, _ = simulate_sw(preds, lab, groups, vol, beta, cfg)
+    got, diag = simulate_sw_with_trades(preds, lab, groups, vol, beta, cfg)
+    assert np.allclose(ref["ret_gross"], got["ret_gross"])
+    assert np.allclose(ref["turnover"], got["turnover"])
+    assert diag["n_infeasible_rebalances"] == 0
+    assert sum(sum(x.values()) for x in got["traded_notional"]) > 0
+
+
+def test_am19d_overnight_excludes_preentry_gap():
+    """AM19(d) — a large close→entry-open dispersion is not part of the
+    harvestable overnight leg under open execution."""
+    from stock_fundamental.statarb.diagnostics import overnight_intraday_ic
+    days = pd.bdate_range("2024-01-05", periods=5)
+    tickers = [f"T{i}" for i in range(30)]
+    rows = []
+    for i, t in enumerate(tickers):
+        gap_up = i < 15
+        vals = {}
+        vals[days[0]] = (100.0, 100.0)                       # pre-entry close
+        vals[days[1]] = ((110.0 if gap_up else 90.0), (110.0 if gap_up else 90.0))  # entry open/close
+        vals[days[2]] = ((110.0 if gap_up else 90.0), (110.0 if gap_up else 90.0))
+        vals[days[3]] = ((110.0 if gap_up else 90.0), (110.0 if gap_up else 90.0))
+        vals[days[4]] = ((110.0 if gap_up else 90.0), (110.0 if gap_up else 90.0))
+        for d, (o, c) in vals.items():
+            rows.append({"Date": d, "Ticker": t, "Open": o, "Close": c,
+                         "RawClose": c, "Volume": 1e6})
+    panel = pd.DataFrame(rows)
+    pred = pd.DataFrame({"date": pd.Timestamp("2024-01-05"), "ticker": tickers,
+                         "pred": [1.0] * 15 + [0.0] * 15})
+    out = overnight_intraday_ic(pred, panel, 3, pd.DatetimeIndex(days))
+    # All post-entry overnight/intraday returns are constant zero, so both ICs
+    # are undefined rather than mechanically +/-1 from the excluded pre-entry gap.
+    assert not np.isfinite(out["ic_overnight"])
+    assert not np.isfinite(out["ic_intraday"])
+
+
+def test_am18_persistent_holdout_guard_reuses_first_result(tmp_path):
+    """AM18 — same artifact-hash key cannot produce a second evaluation; a
+    completed first result is reused with explicit disclosure."""
+    from stock_fundamental.statarb.experiments import (claim_holdout_once,
+                                                       record_holdout_result)
+    path = tmp_path / "holdout_access_log.json"
+    hashes = {"config_sha256": "abc", "evaluation_code_sha256": "def"}
+    c1 = claim_holdout_once(path, hashes, "A")
+    assert c1["action"] == "evaluate"
+    rec = record_holdout_result(path, c1["key"], {"summary": "first", "net_sharpe_1x": 1.0})
+    assert rec["status"] == "completed"
+    c2 = claim_holdout_once(path, hashes, "A")
+    assert c2["action"] == "reuse"
+    assert "without a new evaluation" in c2["disclosure"]
+    assert c2["record"]["holdout_result"]["summary"] == "first"
+
+
+def test_am18_backtest_masks_boundary_rows_and_recomputes_metrics_on_cache_hit(tmp_path, monkeypatch):
+    """AM18 — strict label-exit boundary mask applies inside run_backtest, and
+    cache hits still recompute metrics from prediction-only cache bytes."""
+    import stock_fundamental.statarb.backtest as bt
+    from stock_fundamental.statarb.harness import label_window
+
+    fridays = pd.date_range("2022-01-07", "2026-12-25", freq="7D")
+    tickers = ["A", "B", "C"]
+    feats = pd.DataFrame([(d, t, 1.0 + i) for d in fridays for i, t in enumerate(tickers)],
+                         columns=["date", "ticker", "x"])
+    lab = pd.DataFrame([(d, t, 0.01, 0.5) for d in fridays for t in tickers],
+                       columns=["date", "ticker", "fwd_ret", "label_rank"])
+    days = pd.bdate_range("2022-01-03", "2026-12-31")
+    panel = pd.DataFrame({"Date": days, "Ticker": "SPY", "Open": 1.0,
+                          "Close": 1.0, "RawClose": 1.0, "Volume": 1.0})
+
+    def load_matrix(cfg, name):
+        return feats if name == "features" else lab
+    monkeypatch.setattr(bt, "_load_matrix", load_matrix)
+    monkeypatch.setattr(bt, "load_or_fetch_panel", lambda cfg: panel)
+    monkeypatch.setattr(bt, "load_sic_classification",
+                        lambda: pd.DataFrame({"ticker": tickers, "sector": "S"}))
+    monkeypatch.setattr(bt, "train_lgbm",
+                        lambda Xtr, ytr, Xte, cfgm: (np.zeros(len(Xte)), np.ones(Xtr.shape[1])))
+    monkeypatch.setattr(bt, "simulate",
+                        lambda horizon, preds, labels, sector, cfg: pd.DataFrame(
+                            columns=["ret", "ret_gross", "cost", "turnover"]))
+    verify_calls = []
+    def verify_fake(pred, weekly, importances, feat_cols, weekly2, horizon=5):
+        verify_calls.append(pred.copy())
+        return {"ic_mean": 0.0, "ic_n_weeks": 1}
+    monkeypatch.setattr(bt, "verify_all", verify_fake)
+
+    cfg = {"paths": {"out_dir": str(tmp_path), "features": "features.parquet",
+                     "labels_5d": "labels_5d.parquet"},
+           "harness": {"train_start": "2022-01-01", "holdout_years": 2},
+           "model": {"lgbm": {}, "ridge_alpha": 1.0},
+           "portfolio": {"cost_bps_per_side": 10, "decile": 0.5, "name_cap": 1.0,
+                         "gross": 2.0, "cohorts_20d": 1, "rank_change_threshold": 0.0}}
+    res = bt.run_backtest(cfg, 5, model="lgbm", use_cache=True)
+    assert len(verify_calls) == 1
+    assert len(res["pred_unmasked"]) > len(res["pred"])
+    wins = label_window(pd.Series(res["pred"]["date"].unique()),
+                        pd.DatetimeIndex(days), 5).set_index("feat_date")
+    exits = pd.Series(res["pred"]["date"]).map(wins["exit"])
+    assert (exits < pd.Timestamp("2025-01-01")).all()
+    assert res["checks"]["n_rows_dropped_holdout_boundary"] > 0
+
+    res2 = bt.run_backtest(cfg, 5, model="lgbm", use_cache=True)
+    assert res2["checks"]["cache_hit"] is True
+    assert len(verify_calls) == 2      # metrics recomputed fresh on cache hit
+    assert len(verify_calls[0]) == len(verify_calls[1])
+
+
+def test_am20_report_renders_three_ablation_runs(tmp_path):
+    """AM20 — report41 renders full / minus-residual / minus-fundamentals with IC deltas."""
+    from stock_fundamental.statarb.report41 import write_report41
+    cfg = {"paths": {"out_dir": str(tmp_path)}}
+    dg = {"ablation": {
+        "delta_definition": "ic_full - ic_ablated",
+        "full": {"ic_mean": 0.04, "n_weeks": 100, "dropped_features": []},
+        "minus_residual_features": {"ic_mean": 0.03, "n_weeks": 100,
+                                    "dropped_features": ["resid_z", "resid_cum5", "idio_vol"],
+                                    "ic_delta_full_minus_ablated": 0.01},
+        "minus_fundamentals": {"ic_mean": 0.025, "n_weeks": 100,
+                               "dropped_features": ["gross_profitability", "roe", "fcf_margin",
+                                                    "earnings_yield", "book_price"],
+                               "ic_delta_full_minus_ablated": 0.015},
+    }}
+    out = write_report41(cfg, {"diagnostics": dg})
+    txt = out.read_text(encoding="utf-8")
+    assert "minus_residual_features" in txt and "minus_fundamentals" in txt
+    assert "resid_z" in txt and "earnings_yield" in txt
+    assert "0.0100" in txt and "0.0150" in txt
