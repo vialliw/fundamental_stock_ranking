@@ -1395,8 +1395,8 @@ def concentrated_grid_cell(merged: pd.DataFrame, open_wide: pd.DataFrame,
                 # Held to next rebalance: exact open-to-open total-return move.
                 vec = open_arr[int(e[i + 1])] / open_arr[int(e[i])] - 1.0
                 r = pd.Series(vec, index=ocols)
-                n_missing_next_open += int(
-                    (~np.isfinite(open_arr[int(e[i + 1])])).sum())
+                memb = r.reindex(row["longs"] + row["shorts"])
+                n_missing_next_open += int((~np.isfinite(memb)).sum())
             else:
                 # Terminal formation exits on its label exit date.
                 r = row["fwd"]
@@ -1569,6 +1569,7 @@ def concentrated_grid_cell(merged: pd.DataFrame, open_wide: pd.DataFrame,
 
 
 def run_concentrated_pair_grid(preds: dict, labels: dict[int, pd.DataFrame],
+                               economics: dict,
                                open_wide: pd.DataFrame, raw_close: pd.DataFrame,
                                adv_millions: pd.DataFrame,
                                net_offset_grids: dict,
@@ -1579,6 +1580,8 @@ def run_concentrated_pair_grid(preds: dict, labels: dict[int, pd.DataFrame],
     Each cell is compared against the same-frequency full-decile net result
     from the T3 machinery (``net_offset_grids`` summary, matched frequencies:
     3mo->quarterly, 6mo->semi_annual, 9mo->semi_annual nearest, 12mo->annual).
+    Variants outside the T3 cost-estimate set (e.g. price_only) get the same
+    full-decile baseline computed on the fly with identical machinery.
     """
     cfg = retail_settings()
     fd_index = {}
@@ -1586,6 +1589,51 @@ def run_concentrated_pair_grid(preds: dict, labels: dict[int, pd.DataFrame],
         if r.get("matched_frequency"):
             fd_index[(r["variant"], int(r["horizon"]),
                       float(r["book_size_dollars"]))] = r
+    extra_fd_costs: dict[tuple, dict] = {}
+
+    def full_decile_baseline(variant: str, pred: pd.DataFrame, h: int,
+                             book: float) -> dict | None:
+        r = fd_index.get((variant, int(h), float(book)))
+        if r:
+            return {
+                "frequency": r["frequency"],
+                "full_decile_net_ann_median": r["median_net_annualized"],
+                "full_decile_net_ann_min": r["min_net_annualized"],
+                "full_decile_net_ann_max": r["max_net_annualized"],
+                "full_decile_frac_offsets_net_positive":
+                    r["frac_offsets_net_positive"],
+            }
+        # Variant not covered by the T3 cost run: compute the identical
+        # matched-frequency full-decile economics directly.
+        freq = HORIZON_MATCHED_FREQUENCY[int(h)]
+        key = (variant, freq, float(book))
+        if key not in extra_fd_costs:
+            all_dates = pd.DatetimeIndex(sorted(pred["date"].unique()))
+            extra_fd_costs[key] = estimate_retail_cost_drag(
+                pred, all_dates, raw_close, adv_millions, freq, float(book))
+        ce = extra_fd_costs[key]
+        grids = (economics.get(variant, {}).get(str(int(h)), {})
+                 .get("outcomes", {}).get("raw", {})
+                 .get("nonoverlapping", {}).get("grids", []))
+        deploy = ce["mean_deployment_fraction_vs_gross2"]
+        drag = ce["annual_cost_drag_return"]
+        nets = pd.Series([
+            g["annualized_spread"] * deploy - drag
+            for g in grids
+            if np.isfinite(g["annualized_spread"]) and np.isfinite(deploy)
+            and np.isfinite(drag)
+        ], dtype=float).dropna()
+        if nets.empty:
+            return None
+        return {
+            "frequency": freq,
+            "computed_for_variant_outside_t3_cost_set": True,
+            "full_decile_net_ann_median": float(nets.median()),
+            "full_decile_net_ann_min": float(nets.min()),
+            "full_decile_net_ann_max": float(nets.max()),
+            "full_decile_frac_offsets_net_positive": float((nets > 0).mean()),
+        }
+
     cells = []
     for variant in variants:
         pred = preds[variant]
@@ -1599,16 +1647,9 @@ def run_concentrated_pair_grid(preds: dict, labels: dict[int, pd.DataFrame],
                 cell["variant"] = variant
                 fd = {}
                 for book in book_sizes:
-                    r = fd_index.get((variant, int(h), float(book)))
-                    if r:
-                        fd[str(int(book))] = {
-                            "frequency": r["frequency"],
-                            "full_decile_net_ann_median": r["median_net_annualized"],
-                            "full_decile_net_ann_min": r["min_net_annualized"],
-                            "full_decile_net_ann_max": r["max_net_annualized"],
-                            "full_decile_frac_offsets_net_positive":
-                                r["frac_offsets_net_positive"],
-                        }
+                    base = full_decile_baseline(variant, pred, int(h), book)
+                    if base:
+                        fd[str(int(book))] = base
                 cell["full_decile_comparison"] = {
                     "note": ("same-frequency full-decile 1x-long/1x-short book from "
                              "the T3 machinery; construction differs (market-neutral "
@@ -1904,6 +1945,114 @@ def generate_markdown(report: dict) -> str:
             vals = [_pct(by.get(str(y), np.nan)) for y in report["regime_years"]]
             lines.append(f"| {h} | " + " | ".join(vals) + " |")
     lines.append("")
+    lines.append("## Concentrated-pair grid — R3.5 (amendments A1/A2)")
+    lines.append("")
+    cp = report.get("concentrated_pairs", {})
+    cells = [c for c in cp.get("cells", []) if c.get("available")]
+    if cells:
+        lines.append("Construction: top-N scores long / bottom-N scores short, equal-weight within side. "
+                     "A2 sizing: long name = book x (10/13)/N, short name = book x (3/13)/N "
+                     "(gross 1.0x book, net long +7/13 ~ +0.538). The $8,000 ticket cap is "
+                     "CANCELLED — no cap compliance applies. Positions are held open-to-open "
+                     "to the next formation entry; each schedule's terminal formation exits on "
+                     "its label exit. Offset grids are alternative calendar paths, not "
+                     "independent replications.")
+        lines.append("")
+        lines.append("Gross annualized side returns (median across offset schedules; pair is the 10:3 book):")
+        lines.append("")
+        lines.append("| variant | rebal months | N | long ann. med | bottom-N ann. med | pair 10:3 ann. med [min/max] | 1:1 L-S ann. med | med pair t | periods/grid | pair per-period std ann. | worst period | turnover ann. | rank churn |")
+        lines.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+        for c in cells:
+            a = c["aggregate"]
+            pb = a["per_book"]
+            mid = pb[sorted(pb, key=int)[min(1, len(pb) - 1)]]
+            pa = a["pair_ann_10_3"]
+            lines.append(
+                f"| {c['variant']} | {c['rebalance_months']} | {c['n_pairs']} | "
+                f"{_pct(a['long_ann']['median'])} | {_pct(a['short_ann']['median'])} | "
+                f"{_pct(pa['median'])} [{_pct(pa['min'])}/{_pct(pa['max'])}] | "
+                f"{_pct(a['long_minus_short_ann_1_1']['median'])} | "
+                f"{a['pair_t_median']:.2f} | {a['n_periods_min']}-{a['n_periods_max']} | "
+                f"{_pct(a['pair_period_std_ann_equiv_median'],0)} | "
+                f"{_pct(a['worst_period_pair_return'])} | "
+                f"{mid['annual_turnover_median']:.2f}x | {mid['mean_rank_churn_median']:.2f} |")
+        lines.append("")
+        lines.append("Net annualized pair return after exact retail costs at 1% borrow "
+                     "(median across offsets; borrow drag = rate x 3/13 of book):")
+        lines.append("")
+        books = sorted({int(b) for c in cells for b in c["aggregate"]["per_book"]})
+        hdr = "| variant | rebal months | N |" + "".join(f" net@{b//1000}k med [min/max] |" for b in books)
+        lines.append(hdr)
+        lines.append("|---|---:|---:|" + "---:|" * len(books))
+        for c in cells:
+            row = f"| {c['variant']} | {c['rebalance_months']} | {c['n_pairs']} |"
+            for b in books:
+                nets = c["aggregate"]["per_book"][str(b)]["pair_net_ann_by_borrow"]["0.010"]
+                row += f" {_pct(nets['median'])} [{_pct(nets['min'])}/{_pct(nets['max'])}] |"
+            lines.append(row)
+        lines.append("")
+        lines.append("Borrow sensitivity of the pair (net annualized, median across offsets, mid book):")
+        lines.append("")
+        mid_b = str(books[min(1, len(books) - 1)])
+        lines.append("| variant | rebal months | N | net borrow 0.5% | net borrow 1% | net borrow 3% | short-ann med | short contribution ann. med |")
+        lines.append("|---|---:|---:|---:|---:|---:|---:|---:|")
+        for c in cells:
+            nets = c["aggregate"]["per_book"][mid_b]["pair_net_ann_by_borrow"]
+            sv = c["short_side_verdict"]
+            lines.append(
+                f"| {c['variant']} | {c['rebalance_months']} | {c['n_pairs']} | "
+                f"{_pct(nets['0.005']['median'])} | {_pct(nets['0.010']['median'])} | "
+                f"{_pct(nets['0.030']['median'])} | "
+                f"{_pct(sv['bottomN_total_return_ann_median'])} | "
+                f"{_pct(sv['short_contribution_to_pair_ann_median'])} |")
+        lines.append("")
+        lines.append("Long-only-N retail-relevant comparison (full book in top-N, no borrow), "
+                     "net annualized median across offsets:")
+        lines.append("")
+        lines.append("| variant | rebal months | N | long gross ann. med |" +
+                     "".join(f" long-only net@{b//1000}k |" for b in books) +
+                     " pair net mid-book | full-decile net mid-book | verdict |")
+        lines.append("|---|---:|---:|---:|" + "---:|" * len(books) + "---:|---:|---|")
+        for c in cells:
+            agg = c["aggregate"]
+            row = (f"| {c['variant']} | {c['rebalance_months']} | {c['n_pairs']} | "
+                   f"{_pct(agg['long_ann']['median'])} |")
+            for b in books:
+                row += f" {_pct(agg['per_book'][str(b)]['long_only_net_ann']['median'])} |"
+            pair_net = agg["per_book"][mid_b]["pair_net_ann_by_borrow"]["0.010"]["median"]
+            fdc = c.get("full_decile_comparison", {}).get("by_book", {}).get(mid_b, {})
+            row += (f" {_pct(pair_net)} | "
+                    f"{_pct(fdc.get('full_decile_net_ann_median', np.nan))} | "
+                    f"{c['short_side_verdict']['pair_vs_long_only_net_at_mid_book']} |")
+            lines.append(row)
+        lines.append("")
+        lines.append("Honest-inference notes for concentrated cells:")
+        lines.append("")
+        lines.append("- At N=5 a single long name is ~15.4% of book; per-period pair returns are "
+                     "means of N names per side, so single-name idiosyncratic shocks dominate. "
+                     "The per-period std and worst-period columns above quantify this directly.")
+        lines.append("- Effective formation counts per offset schedule are the periods/grid "
+                     "column: ~25-30 at 3 months, ~5-7 at 12 months — descriptive, not certified.")
+        lines.append("- 'short contribution' negative means shorting the bottom-N names lost "
+                     "gross return before borrow; where the long-only-N net exceeds the pair "
+                     "net, the verdict column says so explicitly.")
+        concl = cp.get("conclusion", {})
+        best = concl.get("best_cell_by_median_net_at_mid_book_1pct_borrow") or {}
+        worst = concl.get("worst_cell_by_median_net_at_mid_book_1pct_borrow") or {}
+        lines.append(f"- Certified-positive net alpha in any concentrated cell: "
+                     f"**{bool(concl.get('certified_positive_net_alpha_any_cell', False))}** "
+                     f"({concl.get('n_cells_median_net_positive_at_1pct_borrow_descriptive', 0)}"
+                     f"/{concl.get('n_cells_evaluated', 0)} cells descriptively median-net-positive at 1% borrow).")
+        if best:
+            lines.append(f"- Best cell: {best.get('variant')} N={best.get('n_pairs')} "
+                         f"{best.get('rebalance_months')}m net "
+                         f"{_pct(best.get('net_annualized_pair_at_1pct_borrow_median', np.nan))}; "
+                         f"worst: {worst.get('variant')} N={worst.get('n_pairs')} "
+                         f"{worst.get('rebalance_months')}m net "
+                         f"{_pct(worst.get('net_annualized_pair_at_1pct_borrow_median', np.nan))}.")
+        lines.append(f"- {concl.get('certification_reason', '')}")
+        lines.append("")
+
     lines.append("## Investable-economics conclusion")
     lines.append("")
     ic = report.get("investable_conclusion", {})
@@ -2064,7 +2213,8 @@ def run_measurement(out_dir: str | Path = "data/output/statarb",
     # net_offset_grids so each cell cites the same-frequency full-decile net.
     open_wide = pivot(panel, "Open")
     concentrated_pairs = run_concentrated_pair_grid(
-        preds, labels, open_wide, raw_close, adv_millions, net_offset_grids)
+        preds, labels, economics, open_wide, raw_close, adv_millions,
+        net_offset_grids)
 
     # H2(b): the implementable object is a staggered ladder, not a single
     # Cartesian horizon/frequency pair.  Simulate both long-only and long-short
@@ -2115,7 +2265,12 @@ def run_measurement(out_dir: str | Path = "data/output/statarb",
         "Cost estimates use decision-date raw closes rather than exact next-open executions and exclude market impact beyond the AM21 half-spread proxy. Steady-state cost excludes endpoints; initial formation and final liquidation are separately disclosed. The ladder includes weekly netted entries/exits and final liquidation.",
         "Short implementations include no borrow in the base cost model; 0%, 0.5%, 1%, and 3% annual borrow-on-short-notional scenarios are separately tabulated. Margin interest and borrow recall/locate risk remain excluded.",
         "Weights drift with prices between rebalances. A first-order displacement bound is reported for calendar schedules; the ladder fixes cohort weights internally and discloses rather than hides this approximation.",
-        "The $8,000 per-name ticket cap can reduce gross deployment when a decile is small; net rows scale gross spread by measured deployment rather than assuming unused capital earns the spread.",
+        "The $8,000 per-name ticket cap can reduce gross deployment when a decile is small; net rows scale gross spread by measured deployment rather than assuming unused capital earns the spread. For the concentrated-pair grid (R3.5) the cap is CANCELLED per amendment A2 and no cap applies there.",
+        "Concentrated-pair cells are net-long +7/13 of book (~+0.54), not market-neutral: raw pair returns embed market beta as well as any selection effect, and the 10:3 asymmetry was chosen because the short leg has no demonstrated selection value.",
+        "Concentrated-pair inference is weak by construction: at N=5 a single long name is ~15.4% of book and each period return is a mean of only 5 names per side, so single-name idiosyncratic shocks dominate; per-period standard deviation and worst-period losses are reported per cell, and offset-grid dispersion is the honest path-uncertainty object.",
+        "Concentrated-pair effective samples are tiny at slow rebalancing: roughly 25-30 formations per offset schedule at 3 months down to roughly 5-7 at 12 months. Median/min/max across offset grids are descriptive, not certified intervals.",
+        "Concentrated-pair holding returns are open-to-open to the next formation entry; the terminal formation of each schedule exits on its label exit, and the secondary label-convention series is reported alongside for continuity.",
+        "Concentrated-pair borrow uses the constant 3/13-of-book short notional at 0.5/1/3% annual scenarios; real borrow on small concentrated books can spike or fail to locate in hard-to-borrow names, which is not modeled.",
         "Static-premium conclusion: data do not demonstrate stable positive long-horizon fundamental premium.",
     ]
     report = {

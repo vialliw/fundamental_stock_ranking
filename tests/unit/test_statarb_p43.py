@@ -2,10 +2,17 @@ import numpy as np
 import pandas as pd
 
 from stock_fundamental.statarb.longhorizon43 import (
+    PAIR_LONG_SHARE,
+    PAIR_SHORT_SHARE,
     annualization_scale,
     annualize_mean_return,
     build_horizon_label_frame,
     choose_nonoverlap_step,
+    concentrated_grid_cell,
+    concentrated_membership,
+    concentrated_schedule_costs,
+    concentrated_formation_table,
+    concentrated_weights,
     entry_indices_after_feature,
     estimate_retail_cost_drag,
     long_short_decomposition,
@@ -13,6 +20,7 @@ from stock_fundamental.statarb.longhorizon43 import (
     retail_delta_cost,
     nonoverlapping_grid_inference,
     regime_spread_sensitivity,
+    run_concentrated_pair_grid,
     select_rebalance_dates,
     simulate_staggered_ladder,
     top_bottom_spread,
@@ -236,3 +244,179 @@ def test_vectorized_retail_delta_cost_matches_scalar_event_model():
         av = float(adv.loc[d, _])
         total += retail_event_cost_details(w, px, av, cfg, book_size_dollars=100000.0)["cost_return"]
     assert np.isclose(got["cost_return"], total)
+
+
+# ---------------------------------------------------------------------------
+# R3.5 concentrated-pair grid (P43-A1/A2)
+
+
+def concentrated_synthetic(n_names=30, n_dates=10, mode="roll"):
+    """Synthetic merged frame + open panel with deterministic per-name returns.
+
+    Ticker Tj has per-session growth 1 + 0.001*j, so the open-to-open return
+    over a k-position entry gap is exactly g_j^k - 1; terminal periods use the
+    same value as fwd_ret (k=5).  mode="roll" rotates ranks by one name per
+    date so a step-2 grid churns two names per side per rebalance; mode=
+    "reversal" flips ranks on odd dates (constant membership within a grid).
+    """
+    tickers = [f"T{j}" for j in range(n_names)]
+    fdates = pd.date_range("2020-01-03", periods=n_dates, freq="7D")
+    n_pos = 5 * n_dates + 20
+    trading = pd.date_range("2020-01-03", periods=n_pos, freq="B")
+    g = {t: 1.0 + 0.001 * j for j, t in enumerate(tickers)}
+    open_wide = pd.DataFrame(
+        {t: 100.0 * (g[t] ** np.arange(n_pos)) for t in tickers}, index=trading)
+    rows = []
+    for i, d in enumerate(fdates):
+        epos = 5 * i + 1
+        if mode == "reversal":
+            order = np.arange(n_names) if i % 2 == 0 else np.arange(n_names)[::-1]
+        else:
+            order = (np.arange(n_names) + i) % n_names
+        for j, t in enumerate(tickers):
+            rows.append({"date": d, "ticker": t, "pred": float(order[j]),
+                         "fwd_ret": g[t] ** 5 - 1.0,
+                         "entry_pos": float(epos),
+                         "exit_pos": float(min(epos + 9, n_pos - 1)),
+                         "entry_date": trading[epos],
+                         "exit_date": trading[min(epos + 9, n_pos - 1)]})
+    merged = pd.DataFrame(rows)
+    raw_close = pd.DataFrame(100.0, index=trading, columns=tickers)
+    adv = pd.DataFrame(1000.0, index=trading, columns=tickers)
+    return merged, fdates, open_wide, raw_close, adv
+
+
+def test_concentrated_membership_top_bottom_deterministic():
+    merged, _, _, _, _ = concentrated_synthetic()
+    g = merged[merged["date"] == merged["date"].min()]
+    longs, shorts = concentrated_membership(g, 5)
+    assert sorted(longs) == ["T25", "T26", "T27", "T28", "T29"]
+    assert sorted(shorts) == ["T0", "T1", "T2", "T3", "T4"]
+    # Insufficient cross-section cannot form disjoint sides.
+    few = g[g["ticker"].isin(["T0", "T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8"])]
+    assert concentrated_membership(few, 5) == ([], [])
+
+
+def test_concentrated_weights_10_3_sizing_and_no_ticket_cap():
+    longs = ["A", "B", "C", "D", "E"]
+    shorts = ["F", "G", "H", "I", "J"]
+    w = concentrated_weights(longs, shorts, "pair")
+    # A2: long name = book x (10/13)/N; at a $500k book and N=5 that is ~$76.9k
+    # per ticket -- far above the cancelled $8k cap, and weights must NOT clip.
+    assert np.isclose(w["A"], PAIR_LONG_SHARE / 5.0)
+    assert np.isclose(w["F"], -PAIR_SHORT_SHARE / 5.0)
+    assert np.isclose(w[w > 0].sum(), 10.0 / 13.0)
+    assert np.isclose(-w[w < 0].sum(), 3.0 / 13.0)
+    assert np.isclose(w.abs().sum(), 1.0)
+    wl = concentrated_weights(longs, shorts, "long_only")
+    assert np.isclose(wl["A"], 0.2) and np.isclose(wl.sum(), 1.0)
+
+
+def test_concentrated_grid_cell_math_dispersion_and_costs():
+    merged, _, open_wide, raw_close, adv = concentrated_synthetic(mode="roll")
+    from stock_fundamental.statarb.experiments import retail_settings
+    cell = concentrated_grid_cell(merged, open_wide, 10, 5, raw_close, adv,
+                                  retail_settings(), book_sizes=(100000.0, 250000.0, 500000.0))
+    assert cell["available"]
+    assert cell["n_pairs"] == 5
+    assert cell["ticket_cap"].startswith("cancelled")
+    assert len(cell["grids"]) == 2  # step=2 at H=10 with 5-position spacing
+    # Even-offset grid uses formation-date indices {0,2,4,6,8}; roll mode gives
+    # pred_j = (j + i) % 30 at date i, so longs = j with (j+i)%30 in {25..29}.
+    # Intermediate open-to-open returns span 10 positions (g^10 - 1); the
+    # terminal formation exits on its label value (g^5 - 1).
+    g10 = {j: (1.0 + 0.001 * j) ** 10 - 1.0 for j in range(30)}
+    g5 = {j: (1.0 + 0.001 * j) ** 5 - 1.0 for j in range(30)}
+    pairs, longs_m, shorts_m = [], [], []
+    for k, i in enumerate([0, 2, 4, 6, 8]):
+        rr = g10 if k < 4 else g5
+        lset = [(25 - i + m) % 30 for m in range(5)]
+        sset = [(0 - i + m) % 30 for m in range(5)]
+        lr = np.mean([rr[j] for j in lset])
+        sr = np.mean([rr[j] for j in sset])
+        longs_m.append(lr)
+        shorts_m.append(sr)
+        pairs.append(PAIR_LONG_SHARE * lr - PAIR_SHORT_SHARE * sr)
+    even = next(x for x in cell["grids"] if x["offset"] == 0)
+    assert np.isclose(even["pair_ann_10_3"], np.mean(pairs) * 252.0 / 10.0)
+    assert np.isclose(even["long_ann"], np.mean(longs_m) * 252.0 / 10.0)
+    assert np.isclose(even["short_ann"], np.mean(shorts_m) * 252.0 / 10.0)
+    # Offset dispersion is real and min <= median <= max.
+    agg = cell["aggregate"]
+    assert agg["pair_ann_10_3"]["min"] < agg["pair_ann_10_3"]["max"]
+    assert (agg["pair_ann_10_3"]["min"] <= agg["pair_ann_10_3"]["median"]
+            <= agg["pair_ann_10_3"]["max"])
+    assert agg["n_periods_min"] == agg["n_periods_max"] == 5
+    # Roll-by-2 within a grid churns 2 of 5 names per side per rebalance; the
+    # pair turnover is 4 exits+entries x (10/65 + 3/65) = 0.8 of book.
+    for bk in ("100000", "250000", "500000"):
+        pb = even["per_book"][bk]
+        assert np.isclose(pb["pair"]["cost"]["mean_rank_churn"], 0.4)
+        assert np.isclose(pb["pair"]["cost"]["mean_turnover_per_rebalance_per_book"], 0.8)
+        assert pb["pair"]["cost"]["annual_cost_drag_return"] > 0
+        assert pb["pair"]["cost"]["initial_formation_cost_return"] > 0
+        b = pb["pair"]["borrow_scenarios"]
+        assert set(b) == {"0.000", "0.005", "0.010", "0.030"}
+        assert (b["0.030"]["net_annualized_pair_return"]
+                < b["0.000"]["net_annualized_pair_return"])
+        # Borrow drag is the rate on the constant 3/13 short notional.
+        assert np.isclose(b["0.010"]["borrow_cost_annualized"], 0.01 * PAIR_SHORT_SHARE)
+        # Net decomposes exactly: gross - drag - borrow.
+        assert np.isclose(b["0.010"]["net_annualized_pair_return"],
+                          even["pair_ann_10_3"]
+                          - pb["pair"]["cost"]["annual_cost_drag_return"]
+                          - 0.01 * PAIR_SHORT_SHARE)
+        assert np.isfinite(pb["long_only"]["net_annualized_return"])
+    assert np.isclose(agg["per_book"]["250000"]["mean_rank_churn_median"], 0.4)
+
+
+def test_concentrated_reversal_grid_zero_churn_and_endpoint_costs():
+    merged, _, open_wide, raw_close, adv = concentrated_synthetic(mode="reversal")
+    from stock_fundamental.statarb.experiments import retail_settings
+    cell = concentrated_grid_cell(merged, open_wide, 10, 5, raw_close, adv,
+                                  retail_settings(), book_sizes=(250000.0,))
+    assert cell["available"]
+    even = next(x for x in cell["grids"] if x["offset"] == 0)
+    cost = even["per_book"]["250000"]["pair"]["cost"]
+    # Within one offset grid every formation has the same parity, so rank
+    # membership is constant: no transition turnover or steady-state drag.
+    assert cost["mean_rank_churn"] == 0.0
+    assert cost["mean_turnover_per_rebalance_per_book"] == 0.0
+    assert cost["annual_cost_drag_return"] == 0.0
+    # Endpoints are still charged explicitly.
+    assert cost["initial_formation_cost_return"] > 0
+    assert cost["final_liquidation_cost_return"] > 0
+    sv = cell["short_side_verdict"]
+    assert "pair_vs_long_only_net_at_mid_book" in sv
+    ivd = cell["idiosyncratic_variance_disclosure"]
+    assert np.isclose(ivd["single_name_weight_of_book_long"], PAIR_LONG_SHARE / 5.0)
+
+
+def test_run_concentrated_pair_grid_shape_and_conclusion():
+    merged, fdates, open_wide, raw_close, adv = concentrated_synthetic(n_dates=60)
+    pred = merged[["date", "ticker", "pred"]]
+    lab = merged[["date", "ticker", "fwd_ret", "entry_date",
+                  "exit_date", "entry_pos", "exit_pos"]]
+    labels = {63: lab, 126: lab, 189: lab, 252: lab}
+    # economics outside the T3 cost-estimate set exercise the on-the-fly
+    # full-decile baseline fallback inside run_concentrated_pair_grid.
+    grids = [{"annualized_spread": 0.05, "offset": k, "n": 5} for k in range(4)]
+    economics = {"baseline": {str(h): {"outcomes": {"raw": {
+        "nonoverlapping": {"grids": grids}}}} for h in (63, 126, 189, 252)}}
+    out = run_concentrated_pair_grid(
+        {"baseline": pred}, labels, economics, open_wide, raw_close, adv,
+        {"summary": []}, variants=("baseline",), book_sizes=(250000.0,))
+    assert len(out["cells"]) == 4 * 3
+    avail = [c for c in out["cells"] if c["available"]]
+    assert avail
+    assert all(c["variant"] == "baseline" for c in avail)
+    concl = out["conclusion"]
+    assert concl["certified_positive_net_alpha_any_cell"] is False
+    assert concl["n_cells_evaluated"] == len(avail)
+    # With synthetic prices, exit dates are pre-2025 so nothing is truncated.
+    for c in avail:
+        assert c["aggregate"]["n_grids"] >= 1
+        assert "250000" in c["aggregate"]["per_book"]
+        fd = c["full_decile_comparison"]["by_book"].get("250000")
+        assert fd is not None
+        assert np.isfinite(fd["full_decile_net_ann_median"])
