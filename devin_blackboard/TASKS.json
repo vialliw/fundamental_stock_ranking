@@ -1527,7 +1527,7 @@
     "id": "P41-T32",
     "title": "Challenger review of retail cost model (T31)",
     "role": "challenger",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "P41-T31"
     ],
