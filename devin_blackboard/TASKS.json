@@ -1884,7 +1884,7 @@
    "data/output/statarb/longhorizon43_report.json",
    "data/output/statarb/longhorizon43_report.md"
   ],
-  "acceptance_criteria": "Per amendment P43-A1 verbatim: 3x4 grid of concentrated-pair portfolios, gross/net per book size, $8k ticket-cap compliance flagging, borrow scenarios, path dispersion, long-only-N retail-relevant comparison. Tests pass.",
+  "acceptance_criteria": "Per amendments P43-A1+A2 verbatim: 3x4 grid N in {5,10,20} x rebalance {3,6,9,12}mo; long:short ratio 10:3 (long = book x 10/13 / N per name, short = book x 3/13 / N); $8k ticket cap CANCELLED (no compliance flagging); gross/net per book size {100k,250k,500k}; borrow scenarios 0.5/1/3% mandatory; path dispersion across offset grids; long-only-N retail-relevant comparison. Tests pass.",
   "assigned_to": "B"
  },
  {
