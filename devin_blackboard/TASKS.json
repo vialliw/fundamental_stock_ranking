@@ -1788,7 +1788,7 @@
     "id": "P41-T35",
     "title": "P4.1 AM23 retail fixes round 2: fail-closed corpus-confirmed split conversion, OU cost denominator fix, B grid non-deployable marking, audit/disclosure repairs, production re-run",
     "role": "executor",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "P41-T34"
     ],
