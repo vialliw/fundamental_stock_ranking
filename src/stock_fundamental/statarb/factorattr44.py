@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import math
 from datetime import datetime, timezone
 from pathlib import Path
@@ -52,6 +53,8 @@ from .labels import _ols_beta
 from .longhorizon43 import entry_indices_after_feature, select_rebalance_dates
 from .prices import load_config, load_or_fetch_panel, pivot
 from .verify import nw_tstat
+
+log = logging.getLogger(__name__)
 
 HORIZON = 5
 LABEL_COL = "label_rank"
@@ -330,11 +333,12 @@ def within_top_set_monotonicity(df: pd.DataFrame, mode: str = "decile",
                            "spread); conviction weighting inside the top set is supported "
                            "at the unadjusted level")
     elif label_detectable:
-        base["verdict"] = ("within-set ordering predicts the industry/beta-residualized rank "
-                           "label but NOT raw dollar forward returns (within-set fwd_ret IC "
-                           "and bucket spread are null); the residual-rank association does "
-                           "not translate into economic separation, so in dollar terms this "
-                           "supports the reviewer's claim that within-top-N ordering carries "
+        base["verdict"] = ("within-set ordering predicts the industry-residualized "
+                           "(within-group) rank label but NOT raw dollar forward returns "
+                           "(within-set fwd_ret IC and bucket spread are null); the "
+                           "within-industry-rank association does not translate into "
+                           "economic separation, so in dollar terms this supports the "
+                           "reviewer's claim that within-top-N ordering carries "
                            "little incremental information")
     else:
         base["verdict"] = ("no statistically detectable within-top-set ordering on either "
@@ -351,6 +355,10 @@ def score_characteristic_correlations(df: pd.DataFrame,
                                       char_cols: list[str],
                                       pred_col: str = "pred") -> dict:
     """Weekly Spearman correlation of the score against each characteristic."""
+    missing = [c for c in char_cols if c not in df.columns]
+    if missing:
+        log.warning("score_characteristic_correlations: characteristics absent "
+                    "from frame and skipped: %s", missing)
     out = {}
     for c in char_cols:
         if c not in df.columns:
@@ -378,8 +386,15 @@ def weekly_residualized_ic(df: pd.DataFrame, x_cols: list[str],
     on an intercept plus the characteristic rank-z's, and the Spearman
     correlation of the residual against the label is recorded.  Weeks with
     fewer than ``max(min_n, len(x_cols) + 2)`` complete cases are skipped.
-    Returns ``(ic_series, coverage_dict)``.
+    Returns ``(ic_series, coverage_dict)``; ``coverage_dict`` records which
+    requested columns were present (``x_columns``) and which were dropped
+    because they are absent from ``df`` (``x_columns_dropped``) — a missing
+    characteristic silently weakens the joint removal, so it is disclosed.
     """
+    x_cols_dropped = [c for c in x_cols if c not in df.columns]
+    if x_cols_dropped:
+        log.warning("weekly_residualized_ic: characteristic columns absent from "
+                    "frame and dropped from residualization: %s", x_cols_dropped)
     x_cols = [c for c in x_cols if c in df.columns]
     need = [pred_col, label_col] + x_cols
     ics = {}
@@ -396,6 +411,7 @@ def weekly_residualized_ic(df: pd.DataFrame, x_cols: list[str],
         n_used.append(len(g))
     cov = {
         "x_columns": x_cols,
+        "x_columns_dropped": x_cols_dropped,
         "n_weeks": int(len(ics)),
         "mean_complete_cases": float(np.mean(n_used)) if n_used else np.nan,
         "min_complete_cases": int(np.min(n_used)) if n_used else 0,
@@ -412,16 +428,23 @@ def orthogonalization_table(df: pd.DataFrame, char_cols: list[str],
     score, the label, and every characteristic, so baseline and residualized
     ICs are directly comparable (the decomp42 reconciliation convention).
     """
+    missing = [c for c in char_cols if c not in df.columns]
+    if missing:
+        log.warning("orthogonalization_table: requested characteristics absent "
+                    "from frame and excluded from removal: %s", missing)
     chars = [c for c in char_cols if c in df.columns]
     need = [pred_col, label_col] + chars
     complete = df[["date", "ticker"] + need].dropna().copy()
     result = {
         "characteristics": chars,
+        "missing_characteristics": missing,
         "residualization": ("per-week cross-sectional OLS of score rank-z on an intercept "
                             "plus characteristic rank-z's; Spearman IC of the residual vs label"),
         "sample": {
             "rows_input": int(len(df)),
             "rows_common_complete_case": int(len(complete)),
+            "frac_rows_retained": (float(len(complete) / len(df))
+                                   if len(df) else np.nan),
             "n_weeks": int(complete["date"].nunique()) if len(complete) else 0,
             "feature_date_min": str(complete["date"].min().date()) if len(complete) else None,
             "feature_date_max": str(complete["date"].max().date()) if len(complete) else None,
@@ -537,7 +560,7 @@ def monthly_top_n_returns(pred: pd.DataFrame, panel: pd.DataFrame,
     if len(rebal) < 2:
         return pd.DataFrame(columns=["formation_date", "entry_date", "exit_date",
                                      "ret_port", "ret_market", "ret_ew_universe",
-                                     "n_names"])
+                                     "n_names", "n_universe"])
     entry_i = entry_indices_after_feature(rebal, td)
     p = pred.set_index(["date", "ticker"])["pred"]
     rows = []
@@ -584,6 +607,7 @@ def monthly_top_n_returns(pred: pd.DataFrame, panel: pd.DataFrame,
             "ret_market": float(mkt),
             "ret_ew_universe": float(np.mean(ew)) if len(ew) else np.nan,
             "n_names": int(len(r)),
+            "n_universe": int(len(g)),
         })
     return pd.DataFrame(rows)
 
@@ -623,7 +647,8 @@ def long_book_attribution(pred: pd.DataFrame, panel: pd.DataFrame,
         {**{k: (str(v.date()) if hasattr(v, "date") else v)
             for k, v in row.items() if k in {"formation_date", "entry_date", "exit_date"}},
          **{k: float(v) for k, v in row.items()
-            if k in {"ret_port", "ret_market", "ret_ew_universe", "n_names", "holding_sessions"}}}
+            if k in {"ret_port", "ret_market", "ret_ew_universe", "n_names",
+                     "n_universe", "holding_sessions"}}}
         for row in series.to_dict("records")
     ]
     out["port_monthly_mean"] = float(port.mean())
@@ -631,6 +656,10 @@ def long_book_attribution(pred: pd.DataFrame, panel: pd.DataFrame,
     out["port_annualized_vol"] = float(port.std() * math.sqrt(12.0)) if len(series) > 1 else np.nan
     out["market_monthly_mean"] = float(series["ret_market"].mean())
     out["mean_names"] = float(series["n_names"].mean())
+    out["mean_universe_size"] = float(series["n_universe"].mean())
+    out["ew_universe_self_weight"] = (
+        float(top_n / series["n_universe"].mean())
+        if series["n_universe"].mean() > 0 else np.nan)
     out["mean_holding_sessions"] = float(series["holding_sessions"].mean())
     out["formation_min"] = str(series["formation_date"].min().date())
     out["formation_max"] = str(series["formation_date"].max().date())
@@ -670,11 +699,17 @@ def long_book_attribution(pred: pd.DataFrame, panel: pd.DataFrame,
                           f"vs market (alpha {reg_spy.get('alpha_annualized', np.nan):.1%}/yr, "
                           f"NW t={t_a:.2f}, beta {beta:.2f}); consistent with the return being "
                           "largely market exposure plus noise at this frequency")
+    self_w = out["ew_universe_self_weight"]
     out["disclosure"] = (
         "No risk-free series exists in the caches; raw returns are regressed so the intercept "
         "absorbs any cash-rate component. Monthly equal-weight top-20 with open-to-open windows "
         "ignores costs, borrow, and within-period weight drift. A positive alpha here is NOT "
-        "evidence against multi-factor tilt — only market beta is removed."
+        "evidence against multi-factor tilt — only market beta is removed. "
+        "The EW-universe sensitivity proxy is self-referential: it includes the top-"
+        f"{int(top_n)} names themselves "
+        f"(~{self_w:.1%} self-weight given the mean scored-universe size), which acts "
+        "conservatively — it attenuates the measured alpha and pulls the estimated "
+        "beta toward 1."
     )
     return out
 
@@ -762,6 +797,13 @@ def write_markdown(path: Path, report: dict) -> None:
     p3 = report["probe3_long_book"]
     p4 = report["probe4_proxy_check"]
 
+    # Attrition drivers: the lowest-coverage orthogonalization characteristics.
+    _cov = report.get("characteristic_coverage", {})
+    _drivers = sorted((c for c in p2.get("characteristics", []) if c in _cov),
+                      key=lambda c: _cov[c])[:2]
+    _drivers_txt = (", ".join(f"{c} ({_pct(_cov[c])} non-null)" for c in _drivers)
+                    or "n/a")
+
     lines = [
         "# P4.4 factor-attribution verification probes",
         "",
@@ -775,9 +817,14 @@ def write_markdown(path: Path, report: dict) -> None:
         "",
         "## P1 — within-top-set monotonicity",
         "",
-        "The within-set IC is measured against both the industry/beta-residualized rank label",
-        "and raw forward returns; the dollar spread is the top-vs-bottom within-set bucket",
-        "mean 5d forward return.",
+        "The within-set IC is measured against both label_rank — the industry-residualized",
+        "(within-group) rank label, i.e. the within-(date, industry-group) percentile rank",
+        "of fwd_ret minus the group median; since within-group ranks are invariant to the",
+        "median shift this is equivalently the within-group rank of raw fwd_ret — and raw",
+        "forward returns. The dollar spread is the top-vs-bottom within-set bucket mean",
+        "5d forward return. label_rank is industry-median residualization only; the",
+        "market/beta-residualized variant is a different column (label_rank_mkt) and is",
+        "not the label used here.",
         "",
         "| set | weeks | IC vs label | NW t | IC vs fwd_ret | NW t | B5-B1 (bps/5d) | NW t | frac spread>0 | frac weeks monotone |",
         "|---|---|---|---|---|---|---|---|---|---|---|",
@@ -803,11 +850,20 @@ def write_markdown(path: Path, report: dict) -> None:
         f"- Top-decile verdict: {p1d.get('verdict', 'n/a')}",
         f"- Top-30 verdict: {p1n.get('verdict', 'n/a')}",
         "",
+        "The label-vs-dollar gap is partly an estimand difference, not solely evidence",
+        "of ordering weakness: the model was trained on label_rank (a within-industry-",
+        "group ranking), so within-set IC vs label_rank mechanically exceeding the IC vs",
+        "raw fwd_ret is partly by construction — it is not by itself evidence of",
+        "shared-residualization inflation of the label-based measure.",
+        "",
         "## P2 — score orthogonalization on characteristics",
         "",
         "Residualization: per-week OLS of score rank-z on intercept + characteristic rank-z's;",
         "IC is Spearman(residual, label_rank). Common complete-case sample:",
-        f"{p2['sample']['rows_common_complete_case']} rows, {p2['sample']['n_weeks']} weeks.",
+        f"{p2['sample']['rows_common_complete_case']} rows, {p2['sample']['n_weeks']} weeks —",
+        f"retaining {_pct(p2['sample'].get('frac_rows_retained'))} of the "
+        f"{p2['sample']['rows_input']} input rows; the attrition is concentrated in",
+        f"characteristic coverage (lowest-coverage characteristics: {_drivers_txt}).",
         "",
         f"Baseline matched IC: mean {_fmt(p2['baseline_ic_matched_complete_case']['mean'])},",
         f"NW t {_fmt(p2['baseline_ic_matched_complete_case']['t_nw'], 2)}",
@@ -902,7 +958,7 @@ def overall_verdict(report: dict) -> str:
             f"(1) Within-top-decile ordering carries no detectable raw-dollar "
             f"forward-return information (within-set fwd_ret IC NW t={_fmt(t_ret, 2)}, "
             f"bucket spread NW t={_fmt(t_spread, 2)}, buckets non-monotone). The "
-            f"within-set IC vs the residualized rank label is {_fmt(p1d['within_set_ic_vs_label_rank']['mean'])} "
+            f"within-set IC vs the industry-residualized (within-group) rank label is {_fmt(p1d['within_set_ic_vs_label_rank']['mean'])} "
             f"(NW t={_fmt(t_lab, 2)}), but it does not translate into dollar separation, "
             "so in economic terms the reviewer's claim that within-top-N ordering adds "
             "little — and that conviction weighting inside the top set is not evidenced "
@@ -943,6 +999,13 @@ def build_report(cfg: dict) -> dict:
                            "strictly pre-holdout); monthly holding windows must end strictly "
                            "pre-holdout"),
         "baseline_model": "lgbm horizon-5 label_rank certified prediction-only strict cache",
+        "label_definition": (
+            "label_rank = within-(date, industry-group) percentile rank of fwd_ret minus "
+            "the group median — industry-median residualization only. Within-group ranks "
+            "are invariant to the median shift, so label_rank is equivalently the "
+            "within-group rank of raw fwd_ret. The market/beta-residualized variant is a "
+            "different column (label_rank_mkt, market-only residualization ranked across "
+            "the full date cross-section) and is not the label used here."),
         "market_ticker": cfg["flight"]["market_ticker"],
         "units": {
             "ic": "Spearman correlation units",
@@ -970,6 +1033,13 @@ def build_report(cfg: dict) -> dict:
         active_universe_tickers=active)
     chars_long = stack_characteristics(mats)
     merged = baseline.merge(chars_long, on=["date", "ticker"], how="left")
+    missing_chars = [c for c in ORTHOGONALIZATION_CHARS + PROXY_EXTRA_CHARS
+                     if c not in merged.columns]
+    if missing_chars:
+        print(f"[p44] WARNING: characteristic columns missing from merged frame "
+              f"and excluded from residualization/correlation probes: "
+              f"{missing_chars}", flush=True)
+    report["missing_characteristics"] = missing_chars
     report["characteristic_coverage"] = {
         c: float(merged[c].notna().mean()) for c in merged.columns
         if c in set(mats) or c in ORTHOGONALIZATION_CHARS or c in PROXY_EXTRA_CHARS

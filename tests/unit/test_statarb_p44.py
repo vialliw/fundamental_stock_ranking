@@ -126,6 +126,32 @@ def test_within_top_set_monotonicity_noise_is_not_significant():
     assert abs(out["within_set_ic_vs_label_rank"]["t_nw"]) < 3.0
 
 
+def test_within_top_set_verdict_label_detectable_dollar_null():
+    # The branch that fired in production: within-set IC vs label_rank is
+    # statistically detectable, while fwd_ret IC and the bucket spread are
+    # null. The verdict must describe the label correctly (industry-only
+    # residualization) and must not claim industry/beta residualization.
+    rng = np.random.default_rng(5)
+    dates = pd.date_range("2020-01-03", periods=40, freq="7D")
+    n = 100
+    rows = []
+    for d in dates:
+        label = rng.normal(size=n)
+        pred = label + 0.3 * rng.normal(size=n)
+        fwd = rng.normal(size=n)  # independent of score and label
+        for i in range(n):
+            rows.append({"date": d, "ticker": f"T{i:03d}", "pred": pred[i],
+                         "label_rank": label[i], "fwd_ret": fwd[i]})
+    df = pd.DataFrame(rows)
+    out = within_top_set_monotonicity(df, mode="decile")
+    assert abs(out["within_set_ic_vs_label_rank"]["t_nw"]) >= 2
+    assert abs(out["within_set_ic_vs_fwd_ret"]["t_nw"]) < 2
+    assert abs(out["top_minus_bottom_t_nw"]) < 2
+    assert "industry-residualized" in out["verdict"]
+    assert "NOT raw dollar forward returns" in out["verdict"]
+    assert "industry/beta" not in out["verdict"]
+
+
 # ---------------------------------------------------------------------------
 # P2 — residualization machinery
 
@@ -167,6 +193,53 @@ def test_weekly_residualized_ic_survives_independent_signal():
     assert base.mean() == pytest.approx(np.sqrt(0.5), abs=0.08)
     assert resid_ic.mean() > 0.5
     assert resid_ic.mean() > base.mean() - 0.01
+
+
+def test_weekly_residualized_ic_records_dropped_columns():
+    # A requested characteristic absent from the frame must be recorded as
+    # dropped rather than silently weakening the joint removal.
+    rng = np.random.default_rng(31)
+    dates = pd.date_range("2020-01-03", periods=10, freq="7D")
+    rows = []
+    for d in dates:
+        c1 = rng.normal(size=60)
+        label = rng.normal(size=60)
+        pred = c1 + label
+        for i in range(60):
+            rows.append({"date": d, "ticker": f"T{i}", "pred": pred[i],
+                         "label_rank": label[i], "c1": c1[i]})
+    df = pd.DataFrame(rows)
+    ic, cov = weekly_residualized_ic(df, ["c1", "c2_missing"])
+    assert cov["x_columns"] == ["c1"]
+    assert cov["x_columns_dropped"] == ["c2_missing"]
+    assert cov["n_weeks"] == 10
+    assert cov["min_complete_cases"] == 60
+    assert cov["mean_complete_cases"] == pytest.approx(60.0)
+
+
+def test_orthogonalization_table_missing_chars_and_retention():
+    rng = np.random.default_rng(37)
+    dates = pd.date_range("2020-01-03", periods=10, freq="7D")
+    rows = []
+    for d in dates:
+        c1 = rng.normal(size=60)
+        label = rng.normal(size=60)
+        pred = c1 + label
+        for i in range(60):
+            rows.append({"date": d, "ticker": f"T{i}", "pred": pred[i],
+                         "label_rank": label[i], "c1": c1[i]})
+    df = pd.DataFrame(rows)
+    df.loc[df.sample(frac=0.1, random_state=1).index, "c1"] = np.nan
+    out = orthogonalization_table(df, ["c1", "c2_missing"])
+    assert out["missing_characteristics"] == ["c2_missing"]
+    assert out["characteristics"] == ["c1"]
+    s = out["sample"]
+    assert s["frac_rows_retained"] == pytest.approx(
+        s["rows_common_complete_case"] / s["rows_input"])
+    assert s["frac_rows_retained"] == pytest.approx(0.9)
+    # Joint removal must actually use only the surviving characteristic; the
+    # dropped column is disclosed at the table level (missing_characteristics).
+    assert out["joint_all_characteristics"]["coverage"]["x_columns"] == ["c1"]
 
 
 def test_orthogonalization_table_joint_structure():
@@ -295,6 +368,24 @@ def test_long_book_attribution_structure():
     assert "ols_vs_market_ticker" in out and "excess_vs_market" in out
     assert out["excess_vs_market"]["monthly_mean"] > 0
     assert "verdict" in out and "disclosure" in out
+
+
+def test_long_book_ew_universe_self_weight_disclosed():
+    # The EW-universe sensitivity proxy contains the top-N names; the
+    # self-weight and its conservative direction must be reported.
+    panel, _ = _tiny_panel()
+    fridays = pd.date_range("2020-01-03", "2020-03-20", freq="7D")
+    rows = []
+    for d in fridays:
+        for t, s in {"AAA": 9.0, "BBB": 5.0, "CCC": 1.0, "DDD": 0.0}.items():
+            rows.append({"date": d, "ticker": t, "pred": s})
+    pred = pd.DataFrame(rows)
+    out = long_book_attribution(pred, panel, top_n=1, market_ticker="SPY",
+                                holdout_start=pd.Timestamp("2020-04-01"))
+    assert out["mean_universe_size"] == pytest.approx(4.0)
+    assert out["ew_universe_self_weight"] == pytest.approx(1.0 / 4.0)
+    assert "self-weight" in out["disclosure"]
+    assert "attenuates" in out["disclosure"]
 
 
 # ---------------------------------------------------------------------------
