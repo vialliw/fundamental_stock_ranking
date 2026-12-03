@@ -48,6 +48,8 @@ NW_LAG = 2  # ceil(5 / 5) + 1, matching certified H5 diagnostics
 BOOTSTRAP_DRAWS = 2000
 BOOTSTRAP_CI_LEVEL = 0.95
 BOOTSTRAP_SEED = 20261203
+NULL_CALIBRATION_SIMS = 200
+NULL_CALIBRATION_SEED = 20261204
 
 # Corrected joint residualization columns.  The superseded construction that
 # subtracted full beta after industry-median subtraction is intentionally absent.
@@ -287,6 +289,7 @@ def decile_metrics(df: pd.DataFrame, ret_col: str = "fwd_ret",
         "top_minus_bottom": np.nan,
         "top_minus_bottom_t": np.nan,
         "top_minus_bottom_t_nw": np.nan,
+        "top_minus_bottom_weekly_lag1_autocorr": np.nan,
         "mean_cross_sectional_count": np.nan,
         "min_cross_sectional_count": 0,
         "max_cross_sectional_count": 0,
@@ -336,6 +339,8 @@ def decile_metrics(df: pd.DataFrame, ret_col: str = "fwd_ret",
         "top_minus_bottom_t": (float(spread.mean() / (spread.std() / np.sqrt(len(spread))))
                                if len(spread) > 1 and spread.std() > 0 else np.nan),
         "top_minus_bottom_t_nw": nw_tstat(spread, NW_LAG),
+        "top_minus_bottom_weekly_lag1_autocorr": (
+            float(spread.autocorr(1)) if len(spread.dropna()) > 2 else np.nan),
         "mean_cross_sectional_count": float(cs_counts.mean()),
         "min_cross_sectional_count": int(cs_counts.min()),
         "max_cross_sectional_count": int(cs_counts.max()),
@@ -805,6 +810,403 @@ def lagged_ic_decay(pred: pd.DataFrame, label_col: str = LABEL_COL,
     }
 
 
+def score_innovation_ic(pred: pd.DataFrame, label_col: str = LABEL_COL,
+                        min_n: int = 20) -> dict:
+    """Weekly IC of score-level and week-over-week score-rank innovation.
+
+    The innovation is ``rank_pct(score_t) - rank_pct(score_t-1)`` for the same
+    ticker, computed after cross-sectionally ranking scores inside each week.
+    It is compared with the forward label at week ``t``.  The level IC is also
+    recomputed on exactly the rows with a non-missing innovation so level and
+    innovation evidence are side by side on a matched sample.
+    """
+    empty_stats = _series_stats(pd.Series(dtype=float))
+    clean = pred[["date", "ticker", "pred", label_col]].dropna().copy()
+    if clean.empty:
+        return {
+            "level_ic_full_validation_sample": empty_stats,
+            "level_ic_matched_innovation_sample": empty_stats,
+            "innovation_ic": empty_stats,
+            "n_transitions": 0,
+            "mean_matched_cross_sectional_count": np.nan,
+            "innovation_definition": "rank_pct(pred_t) - rank_pct(pred_t-1)",
+        }
+    wide_score = clean.pivot(index="date", columns="ticker", values="pred").sort_index()
+    wide_label = clean.pivot(index="date", columns="ticker", values=label_col).sort_index()
+    if len(wide_score) < 2:
+        return {
+            "level_ic_full_validation_sample": ic_stats(pred, label_col),
+            "level_ic_matched_innovation_sample": empty_stats,
+            "innovation_ic": empty_stats,
+            "n_transitions": 0,
+            "mean_matched_cross_sectional_count": np.nan,
+            "innovation_definition": "rank_pct(pred_t) - rank_pct(pred_t-1)",
+        }
+    score_rank = wide_score.rank(axis=1, method="average", pct=True)
+    innovation = score_rank.diff()
+    rows = []
+    for i in range(1, len(score_rank)):
+        d = score_rank.index[i]
+        x = innovation.iloc[i]
+        level = score_rank.iloc[i]
+        y = wide_label.iloc[i]
+        ok = x.notna() & level.notna() & y.notna()
+        n = int(ok.sum())
+        if n < min_n:
+            continue
+        xx = x.loc[ok]
+        yy = y.loc[ok]
+        ll = level.loc[ok]
+        rows.append({
+            "date": d,
+            "innovation_ic": xx.rank().corr(yy.rank()),
+            "level_ic_matched": ll.rank().corr(yy.rank()),
+            "n": n,
+        })
+    z = pd.DataFrame(rows)
+    if z.empty:
+        innov_stats = empty_stats
+        level_matched = empty_stats
+        mean_n = np.nan
+    else:
+        innov_stats = _series_stats(z.set_index("date")["innovation_ic"])
+        level_matched = _series_stats(z.set_index("date")["level_ic_matched"])
+        mean_n = float(z["n"].mean())
+    return {
+        "level_ic_full_validation_sample": ic_stats(pred, label_col),
+        "level_ic_matched_innovation_sample": level_matched,
+        "innovation_ic": innov_stats,
+        "n_transitions": int(len(z)),
+        "mean_matched_cross_sectional_count": mean_n,
+        "innovation_definition": (
+            "rank_pct(pred_t) - rank_pct(pred_t-1), with scores ranked cross-sectionally "
+            "within each week; IC is Spearman correlation against the week-t forward label"
+        ),
+        "interpretation_note": (
+            "A static characteristic premium can live in the persistent level of a score even "
+            "when week-over-week rank innovations have little or no incremental association "
+            "with outcomes. Level and innovation ICs are therefore complementary diagnostics, "
+            "not a complete identification strategy."
+        ),
+    }
+
+
+def lagged_ic_controlling_current_score(pred: pd.DataFrame, label_col: str = LABEL_COL,
+                                        min_n: int = 20) -> dict:
+    """Lagged IC after rank-residualizing lagged score on current score.
+
+    For transition ``t -> t+1``, group rows by the next week ``t+1``.  Let
+    ``x`` be the cross-sectional rank of the lagged score ``s_t`` and ``z`` the
+    cross-sectional rank of the contemporaneous next-week score ``s_t+1`` on
+    the overlapping ticker set.  The control residual is the OLS residual of
+    ``x`` on an intercept and ``z`` within that week.  The reported partial
+    statistic is the Pearson correlation of that residual with the week-t+1
+    label rank (a rank-residual/partial-Spearman statistic).  This is a transparent
+    rank-residual control, not a full causal or
+    characteristics-spanning regression.
+    """
+    empty_stats = _series_stats(pd.Series(dtype=float))
+    clean = pred[["date", "ticker", "pred", label_col]].dropna().copy()
+    if clean.empty:
+        return {
+            "raw_lagged_ic_matched": empty_stats,
+            "residualized_lagged_ic": empty_stats,
+            "current_score_ic_matched": empty_stats,
+            "n_transitions": 0,
+            "mean_matched_cross_sectional_count": np.nan,
+        }
+    wide_score = clean.pivot(index="date", columns="ticker", values="pred").sort_index()
+    wide_label = clean.pivot(index="date", columns="ticker", values=label_col).sort_index()
+    rows = []
+    for i in range(len(wide_score) - 1):
+        next_d = wide_score.index[i + 1]
+        lagged = wide_score.iloc[i]
+        current = wide_score.iloc[i + 1]
+        y = wide_label.iloc[i + 1]
+        ok = lagged.notna() & current.notna() & y.notna()
+        n = int(ok.sum())
+        if n < min_n:
+            continue
+        lg = lagged.loc[ok]
+        cu = current.loc[ok]
+        yy = y.loc[ok]
+        xr = lg.rank().to_numpy(dtype=float)
+        zr = cu.rank().to_numpy(dtype=float)
+        yr = yy.rank().to_numpy(dtype=float)
+        xmat = np.column_stack([np.ones(n), zr])
+        beta, *_ = np.linalg.lstsq(xmat, xr, rcond=None)
+        resid = xr - xmat @ beta
+
+        def pearson(a, b):
+            aa = np.asarray(a, dtype=float) - np.mean(a)
+            bb = np.asarray(b, dtype=float) - np.mean(b)
+            den = np.sqrt(float((aa * aa).sum() * (bb * bb).sum()))
+            return float((aa * bb).sum() / den) if den > 0 else np.nan
+
+        rows.append({
+            "date": next_d,
+            # Inputs are already cross-sectional ranks, so Pearson correlations
+            # here are Spearman correlations in the original score/label units.
+            "raw_lagged_ic": pearson(xr, yr),
+            # The controlled statistic is a rank-residual/partial-Spearman
+            # correlation: do not re-rank the OLS residual, since re-ranking it
+            # can reintroduce nonlinear dependence on the controlling rank.
+            "residualized_lagged_ic": pearson(resid, yr),
+            "current_score_ic": pearson(zr, yr),
+            "n": n,
+        })
+    z = pd.DataFrame(rows)
+    if z.empty:
+        raw = empty_stats
+        part = empty_stats
+        cur = empty_stats
+        mean_n = np.nan
+    else:
+        idx = z.set_index("date")
+        raw = _series_stats(idx["raw_lagged_ic"])
+        part = _series_stats(idx["residualized_lagged_ic"])
+        cur = _series_stats(idx["current_score_ic"])
+        mean_n = float(z["n"].mean())
+    return {
+        "raw_lagged_ic_matched": raw,
+        "residualized_lagged_ic": part,
+        "current_score_ic_matched": cur,
+        "n_transitions": int(len(z)),
+        "mean_matched_cross_sectional_count": mean_n,
+        "methodology": (
+            "Per next-week cross-section: rank the lagged score and the contemporaneous "
+            "next-week score, regress the lagged rank linearly on an intercept plus the "
+            "current rank, then compute Pearson correlation of the residual with the "
+            "next-week label rank (a rank-residual/partial-Spearman statistic). No nonlinear "
+            "interaction, fixed effect, or characteristic-"
+            "spanning control is included."
+        ),
+    }
+
+
+def _rank_rows_no_ties(x: np.ndarray) -> np.ndarray:
+    """Fast average-free row ranks for continuous no-tie Monte-Carlo panels."""
+    x = np.asarray(x, dtype=float)
+    n = x.shape[1]
+    order = np.argsort(x, axis=1)
+    ranks = np.empty_like(order, dtype=float)
+    row_ix = np.arange(x.shape[0])[:, None]
+    ranks[row_ix, order] = np.arange(1, n + 1, dtype=float)
+    return ranks
+
+
+def _rowwise_pearson(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Pearson correlation independently for each row of two matrices."""
+    aa = a - a.mean(axis=1, keepdims=True)
+    bb = b - b.mean(axis=1, keepdims=True)
+    den = np.sqrt((aa * aa).sum(axis=1) * (bb * bb).sum(axis=1))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return (aa * bb).sum(axis=1) / den
+
+
+def simulate_static_premium_retention_null(n_weeks: int, n_names: int,
+                                           score_autocorr: float,
+                                           target_contemporaneous_ic: float,
+                                           n_sims: int = NULL_CALIBRATION_SIMS,
+                                           seed: int = NULL_CALIBRATION_SEED) -> dict:
+    """Monte-Carlo lag-retention null for persistent scores and noisy outcomes.
+
+    The stylized null is intentionally narrow: each name has a stationary
+    Gaussian AR(1) score with the observed week-to-week autocorrelation, and
+    each week's outcome depends only on that same week's score plus independent
+    noise.  Under linear Pearson algebra the exact lag/contemporaneous retention
+    ratio is the score autocorrelation; the Monte Carlo measures the finite-
+    sample distribution after cross-sectional Spearman ranking and after using
+    the empirical ratio-of-mean-ICs construction.  It is a calibration heuristic,
+    not a full model of cross-sectional equity-return dependence or of latent
+    fixed characteristics.
+    """
+    if n_weeks < 2 or n_names < 3:
+        raise ValueError("n_weeks must be >=2 and n_names >=3")
+    a = float(score_autocorr)
+    if not -0.999 < a < 0.999:
+        raise ValueError("score_autocorr must be inside (-0.999, 0.999)")
+    rho_s = float(np.clip(target_contemporaneous_ic, -0.95, 0.95))
+    # Spearman rho of a bivariate normal is approximately
+    # (6/pi) asin(rho Pearson/2).  Invert that relation before converting the
+    # Pearson coefficient into a signal-loading coefficient.
+    rho_p = 2.0 * np.sin(np.pi * rho_s / 6.0)
+    beta = float(rho_p / np.sqrt(max(1e-12, 1.0 - rho_p * rho_p)))
+    rng = np.random.default_rng(seed)
+    innov_std = np.sqrt(1.0 - a * a)
+    ratios = []
+    cont_means = []
+    lag_means = []
+    for _ in range(int(n_sims)):
+        eps = rng.normal(size=(n_weeks, n_names))
+        score = np.empty_like(eps)
+        score[0] = rng.normal(size=n_names)
+        for t in range(1, n_weeks):
+            score[t] = a * score[t - 1] + innov_std * eps[t]
+        outcome = beta * score + rng.normal(size=(n_weeks, n_names))
+        # Random normals are continuous with probability one, so no-tie ranks
+        # are valid inside this Monte Carlo.  Pearson correlation of those row
+        # ranks is the weekly Spearman IC.
+        sr = _rank_rows_no_ties(score[:-1])
+        yr = _rank_rows_no_ties(outcome)
+        cont = _rowwise_pearson(sr, yr[:-1])
+        lag = _rowwise_pearson(sr, yr[1:])
+        cm = float(np.mean(cont))
+        lm = float(np.mean(lag))
+        cont_means.append(cm)
+        lag_means.append(lm)
+        ratios.append(lm / cm if cm != 0.0 and np.isfinite(cm) else np.nan)
+    rr = np.asarray(ratios, dtype=float)
+    rr = rr[np.isfinite(rr)]
+    return {
+        "model": (
+            "independent Gaussian AR(1) score panel; outcome_t depends only on score_t "
+            "plus independent noise; weekly Spearman ICs; retention is mean lag IC / mean "
+            "contemporaneous IC over matched transitions"
+        ),
+        "n_weeks": int(n_weeks),
+        "n_names_per_week": int(n_names),
+        "n_sims": int(n_sims),
+        "seed": int(seed),
+        "score_autocorrelation": a,
+        "target_contemporaneous_ic": rho_s,
+        "implied_linear_signal_loading": beta,
+        "analytical_expected_retention_ratio": a,
+        "simulated_contemporaneous_ic_mean": float(np.mean(cont_means)),
+        "simulated_lagged_ic_mean": float(np.mean(lag_means)),
+        "retention_ratio_mean": float(np.mean(rr)) if len(rr) else np.nan,
+        "retention_ratio_median": float(np.median(rr)) if len(rr) else np.nan,
+        "retention_ratio_std": float(np.std(rr, ddof=1)) if len(rr) > 1 else np.nan,
+        "retention_ratio_ci_lower": float(np.quantile(rr, 0.025)) if len(rr) else np.nan,
+        "retention_ratio_ci_upper": float(np.quantile(rr, 0.975)) if len(rr) else np.nan,
+        "retention_ratio_draws": [float(x) for x in rr],
+    }
+
+
+def persistence_only_null_calibration(pred: pd.DataFrame, lagged_decay: dict,
+                                      score_autocorr: float,
+                                      n_sims: int = NULL_CALIBRATION_SIMS,
+                                      seed: int = NULL_CALIBRATION_SEED) -> dict:
+    """Match the static-premium Monte Carlo to one observed prediction frame."""
+    dates = pd.DatetimeIndex(sorted(pd.to_datetime(pred["date"]).unique()))
+    mean_n = lagged_decay.get("mean_matched_cross_sectional_count", np.nan)
+    n_names = int(round(mean_n)) if np.isfinite(mean_n) else int(pred.groupby("date")["ticker"].size().mean())
+    target = lagged_decay.get("contemporaneous_ic_matched", {}).get("mean", np.nan)
+    if not np.isfinite(target):
+        target = lagged_decay.get("contemporaneous_ic_full_validation_sample", {}).get("mean", 0.0)
+    sim = simulate_static_premium_retention_null(
+        n_weeks=max(2, len(dates)), n_names=max(3, n_names),
+        score_autocorr=score_autocorr, target_contemporaneous_ic=target,
+        n_sims=n_sims, seed=seed)
+    observed = lagged_decay.get("decay_ratio", np.nan)
+    draws = np.asarray(sim.get("retention_ratio_draws", []), dtype=float)
+    draws = draws[np.isfinite(draws)]
+    frac_ge = float(np.mean(draws >= observed)) if len(draws) and np.isfinite(observed) else np.nan
+    sim.update({
+        "observed_retention_ratio": observed,
+        "observed_minus_simulated_mean": (observed - sim["retention_ratio_mean"]
+                                          if np.isfinite(observed) else np.nan),
+        "fraction_simulated_retention_ge_observed": frac_ge,
+        "comparison_note": (
+            "If the observed retention is close to this narrow persistence-only null, high "
+            "lag-1 retention is uninformative about incremental timing alpha. If it is above "
+            "the null, that rejects only this exact observed-score AR(1) calibration; it does "
+            "not rule out a latent fixed-characteristic static premium, which can produce "
+            "near-unit retention even when measured scores are noisy."
+        ),
+    })
+    return sim
+
+
+def score_turnover_metrics(pred: pd.DataFrame, min_overlap: int = 20) -> dict:
+    """Weekly turnover diagnostics implied by a prediction-score cache.
+
+    Three approximations are reported: top-decile membership churn, mean absolute
+    percentile-rank change on overlapping names, and one-way turnover of a
+    dollar-neutral score-weighted rank book.  The book approximation centers
+    within-week percentile ranks and normalizes gross absolute weights to one;
+    one-way turnover is ``0.5 * sum(abs(w_t - w_t-1))`` over the union of names,
+    with absent names assigned zero weight.  These are position-churn diagnostics,
+    not cost-aware portfolio simulations.
+    """
+    empty_stats = _series_stats(pd.Series(dtype=float))
+    clean = pred[["date", "ticker", "pred"]].dropna().copy()
+    if clean.empty:
+        return {
+            "top_decile_membership_churn": empty_stats,
+            "mean_abs_percentile_rank_change": empty_stats,
+            "score_weighted_one_way_turnover": empty_stats,
+            "n_transitions": 0,
+        }
+    wide = clean.pivot(index="date", columns="ticker", values="pred").sort_index()
+    if len(wide) < 2:
+        return {
+            "top_decile_membership_churn": empty_stats,
+            "mean_abs_percentile_rank_change": empty_stats,
+            "score_weighted_one_way_turnover": empty_stats,
+            "n_transitions": 0,
+        }
+    ranks = wide.rank(axis=1, method="average", pct=True)
+    centered = ranks.sub(ranks.mean(axis=1), axis=0)
+    gross = centered.abs().sum(axis=1).replace(0.0, np.nan)
+    weights = centered.div(gross, axis=0).fillna(0.0)
+    rows = []
+    for i in range(1, len(wide)):
+        prev_r = ranks.iloc[i - 1]
+        cur_r = ranks.iloc[i]
+        overlap = prev_r.notna() & cur_r.notna()
+        n_overlap = int(overlap.sum())
+        if n_overlap < min_overlap:
+            continue
+        mean_abs = float((cur_r.loc[overlap] - prev_r.loc[overlap]).abs().mean())
+        cur_top = set(cur_r.index[(cur_r >= 0.9).fillna(False)])
+        prev_top = set(prev_r.index[(prev_r >= 0.9).fillna(False)])
+        churn = (1.0 - len(cur_top & prev_top) / float(len(cur_top))) if cur_top else np.nan
+        wdiff = (weights.iloc[i] - weights.iloc[i - 1]).abs().sum()
+        rows.append({
+            "date": wide.index[i],
+            "top_decile_membership_churn": churn,
+            "mean_abs_percentile_rank_change": mean_abs,
+            "score_weighted_one_way_turnover": float(0.5 * wdiff),
+            "n_overlap": n_overlap,
+            "current_top_decile_count": int(len(cur_top)),
+        })
+    z = pd.DataFrame(rows)
+    if z.empty:
+        churn_s = empty_stats
+        rank_s = empty_stats
+        turn_s = empty_stats
+        mean_overlap = np.nan
+    else:
+        idx = z.set_index("date")
+        churn_s = _series_stats(idx["top_decile_membership_churn"])
+        rank_s = _series_stats(idx["mean_abs_percentile_rank_change"])
+        turn_s = _series_stats(idx["score_weighted_one_way_turnover"])
+        mean_overlap = float(z["n_overlap"].mean())
+    out = {
+        "top_decile_membership_churn": churn_s,
+        "mean_abs_percentile_rank_change": rank_s,
+        "score_weighted_one_way_turnover": turn_s,
+        "n_transitions": int(len(z)),
+        "mean_n_overlap": mean_overlap,
+        "methodology": (
+            "Scores are percentile-ranked within week. Top-decile churn is one minus the "
+            "week-over-week overlap share of the current top decile. The score-weighted "
+            "book uses centered percentile ranks normalized to gross absolute weight one; "
+            "one-way turnover is half the L1 weight change, with absent names at zero weight."
+        ),
+        "cost_note": (
+            "Turnover is measured in gross position units only. No commission, spread, "
+            "market impact, borrow, financing, tax, or capacity cost is priced in this phase."
+        ),
+    }
+    if np.isfinite(turn_s.get("mean", np.nan)):
+        out["score_weighted_one_way_turnover_annualized_simple"] = float(turn_s["mean"] * 52.0)
+    else:
+        out["score_weighted_one_way_turnover_annualized_simple"] = np.nan
+    return out
+
+
 def middle_tail_ic_decomposition(pred: pd.DataFrame, label_col: str = LABEL_COL,
                                  n_deciles: int = 10, min_n: int = 20) -> dict:
     """Weekly Spearman IC within middle-six prediction deciles and tails.
@@ -854,8 +1256,9 @@ def persistence_probes(cfg: dict, baseline: pd.DataFrame | None = None,
                        variant_frames: dict[str, pd.DataFrame] | None = None,
                        dollar: pd.DataFrame | None = None,
                        panel: pd.DataFrame | None = None,
-                       lab: pd.DataFrame | None = None) -> dict:
-    """M7 persistence, lag-IC, and middle-vs-tail diagnostics."""
+                       lab: pd.DataFrame | None = None,
+                       null_sims: int = NULL_CALIBRATION_SIMS) -> dict:
+    """M7 persistence, identification, turnover, and middle-vs-tail diagnostics."""
     if baseline is None:
         baseline = load_validation_baseline(cfg, panel=panel, lab=lab)
     if variant_frames is None:
@@ -901,6 +1304,24 @@ def persistence_probes(cfg: dict, baseline: pd.DataFrame | None = None,
         "FUND_ONLY": middle_tail_ic_decomposition(fund, LABEL_COL),
         "PRICE_ONLY": middle_tail_ic_decomposition(price, LABEL_COL),
     }
+    innovation = {
+        "FUND_ONLY": score_innovation_ic(fund, LABEL_COL),
+        "PRICE_ONLY": score_innovation_ic(price, LABEL_COL),
+    }
+    lag_control = {
+        "FUND_ONLY": lagged_ic_controlling_current_score(fund, LABEL_COL),
+        "PRICE_ONLY": lagged_ic_controlling_current_score(price, LABEL_COL),
+    }
+    null_calibration = {
+        "FUND_ONLY": persistence_only_null_calibration(
+            fund, lag["FUND_ONLY"], pred_ac["FUND_ONLY"]["mean"],
+            n_sims=null_sims, seed=NULL_CALIBRATION_SEED),
+    }
+    turnover = {
+        "certified_baseline": score_turnover_metrics(baseline),
+        "FUND_ONLY": score_turnover_metrics(fund),
+        "PRICE_ONLY": score_turnover_metrics(price),
+    }
 
     out = {
         "method": {
@@ -908,12 +1329,24 @@ def persistence_probes(cfg: dict, baseline: pd.DataFrame | None = None,
                                      "ranked within each week and adjacent weeks are correlated on "
                                      "the overlapping ticker set"),
             "lagged_ic": "this week's prediction versus next strict-validation week's label_rank",
+            "score_innovation_ic": ("week-t forward label versus rank_pct(score_t)-rank_pct(score_t-1); "
+                                    "level IC is reported on the same matched rows"),
+            "lagged_ic_controlling_current_score": ("lagged score rank linearly residualized on the "
+                                                    "contemporaneous next-week score rank within each week"),
+            "persistence_only_null": ("narrow Gaussian AR(1) observed-score null matched to FUND_ONLY "
+                                      "score autocorrelation, contemporaneous IC, week count, and mean "
+                                      "cross-sectional size"),
             "middle_tail": "weekly Spearman IC recomputed within prediction-decile subsets",
+            "turnover": "top-decile churn, mean absolute rank change, and a gross rank-weighted-book approximation",
         },
         "prediction_rank_autocorrelation": pred_ac,
         "feature_rank_autocorrelation": feat_ac,
         "label_and_residual_rank_autocorrelation": label_ac,
         "lagged_1w_ic_decay": lag,
+        "score_innovation_probes": innovation,
+        "lagged_ic_controlling_current_score": lag_control,
+        "persistence_only_null_calibration": null_calibration,
+        "turnover_metrics": turnover,
         "middle_tail_ic_decomposition": middle_tail,
         "sample_notes": {
             "feature_probe_row_universe": "intersection of FUND_ONLY and PRICE_ONLY validation prediction rows",
@@ -942,6 +1375,54 @@ def fund_paradox_verdict(probes: dict) -> dict:
     tails = mt["tails4_d1_d2_d9_d10"]["mean"]
     low = mt["lower_tail_d1_d2"]["mean"]
     high = mt["upper_tail_d9_d10"]["mean"]
+    innov_f = probes.get("score_innovation_probes", {}).get("FUND_ONLY", {})
+    innov_p = probes.get("score_innovation_probes", {}).get("PRICE_ONLY", {})
+    control_f = probes.get("lagged_ic_controlling_current_score", {}).get("FUND_ONLY", {})
+    control_p = probes.get("lagged_ic_controlling_current_score", {}).get("PRICE_ONLY", {})
+    null_f = probes.get("persistence_only_null_calibration", {}).get("FUND_ONLY", {})
+    fi = innov_f.get("innovation_ic", {}).get("mean", np.nan)
+    pi = innov_p.get("innovation_ic", {}).get("mean", np.nan)
+    f_level = innov_f.get("level_ic_full_validation_sample", {}).get("mean", np.nan)
+    p_level = innov_p.get("level_ic_full_validation_sample", {}).get("mean", np.nan)
+    fpart = control_f.get("residualized_lagged_ic", {}).get("mean", np.nan)
+    ppart = control_p.get("residualized_lagged_ic", {}).get("mean", np.nan)
+    null_mean = null_f.get("retention_ratio_mean", np.nan)
+    null_lo = null_f.get("retention_ratio_ci_lower", np.nan)
+    null_hi = null_f.get("retention_ratio_ci_upper", np.nan)
+
+    positive_timing_support = (
+        np.isfinite(fi) and fi > 0.005 and np.isfinite(fpart) and fpart > 0.005)
+    no_positive_innovation = (not np.isfinite(fi)) or fi <= 0.005
+    positive_partial = np.isfinite(fpart) and fpart > 0.005
+    weak_or_negative_timing = no_positive_innovation and (not positive_partial)
+    if positive_timing_support:
+        identification_reading = (
+            "The innovation and current-score-controlled lagged probes are both positive enough "
+            "to leave incremental timing information empirically open, but they still do not identify it."
+        )
+    elif no_positive_innovation and positive_partial:
+        identification_reading = (
+            "The near-zero FUND innovation IC is direct evidence against fast incremental timing. "
+            "The positive current-score-controlled lagged IC does not overturn that reading: when a "
+            "persistent latent characteristic is measured with transient noise, the lagged proxy can "
+            "still contain latent-level information after controlling for the current proxy "
+            "(errors-in-variables/attenuation). The evidence is therefore more consistent with a "
+            "static characteristic premium/level effect than with demonstrated timing alpha, while "
+            "slow-moving timing variation remains impossible to exclude."
+        )
+    elif weak_or_negative_timing:
+        identification_reading = (
+            "The innovation and current-score-controlled lagged probes do not provide positive "
+            "incremental-timing support, so the evidence tilts toward a static characteristic "
+            "premium/level interpretation rather than harvestable timing alpha. That is a tilt, "
+            "not identification."
+        )
+    else:
+        identification_reading = (
+            "The innovation and current-score-controlled lagged probes are mixed, so the static-"
+            "premium versus incremental-timing interpretation remains genuinely unresolved."
+        )
+
     return {
         "fund_prediction_rank_autocorr_mean": fp,
         "price_prediction_rank_autocorr_mean": pp,
@@ -952,6 +1433,12 @@ def fund_paradox_verdict(probes: dict) -> dict:
         "corrected_residual_rank_autocorr_mean_excess_beta": resb,
         "fund_lag1_ic_retention_ratio": fl["decay_ratio"],
         "price_lag1_ic_retention_ratio": pl["decay_ratio"],
+        "fund_score_innovation_ic_mean": fi,
+        "price_score_innovation_ic_mean": pi,
+        "fund_lagged_ic_controlling_current_score_mean": fpart,
+        "price_lagged_ic_controlling_current_score_mean": ppart,
+        "fund_persistence_only_null_retention_mean": null_mean,
+        "fund_persistence_only_null_retention_ci": [null_lo, null_hi],
         "fund_middle6_ic_mean": mid,
         "fund_tail_combined_ic_mean": tails,
         "fund_lower_tail_ic_mean": low,
@@ -959,19 +1446,28 @@ def fund_paradox_verdict(probes: dict) -> dict:
         "verdict": (
             "FUND_ONLY score persistence is mechanical slow-feature persistence: its predictions and "
             "the pure fundamental inputs are highly week-to-week rank persistent, while rev_1w is not. "
-            "But label_rank and the corrected dollar residuals are near-zero persistent, so persistent "
-            "scores do not by themselves explain positive contemporaneous IC as repeated outcome "
-            "persistence. The high lag-1 IC retention indicates a slow, multi-week ordinal signal. "
-            "The positive middle-six IC shows genuine broad middle ordering, while combined-tail IC is "
-            "larger and upper-tail ordering is stronger than lower-tail ordering. Thus the FUND_ONLY "
-            "paradox is best read as genuine validation-window ordinal ordering with broad-but-small "
-            "middle ordering plus asymmetric upper-tail ordering—not as a pure tail-alpha phenomenon, "
-            "and not as an artifact produced solely by prediction persistence. Its economic expression "
-            "in extreme dollar tails remains weak/uncertain."
+            "Label_rank and the corrected dollar residuals are near-zero persistent, so one narrow "
+            "mechanical channel—joint label-persistence—is ruled out: persistent scores are not merely "
+            "being matched to persistent weekly outcomes. However, the high lag-1 IC retention is only "
+            "a descriptive validation-window ordinal association; it is **not** identified as multi-week "
+            "incremental alpha. The unresolved alternative is a static characteristic premium (level "
+            "effect) versus incremental timing information. "
+            f"For FUND_ONLY, level IC is {_fmt(f_level)} versus innovation IC {_fmt(fi)}, and the "
+            f"current-score-controlled lagged IC is {_fmt(fpart)}; for PRICE_ONLY the corresponding "
+            f"innovation/control values are {_fmt(pi)} and {_fmt(ppart)}. Under the narrow AR(1) "
+            f"persistence-only calibration, expected FUND retention is {_fmt(null_mean, 3)} with Monte-"
+            f"Carlo 95% range {_ci_text({'ci_lower': null_lo, 'ci_upper': null_hi}, 3)} versus observed "
+            f"{_fmt(fl['decay_ratio'], 3)}. {identification_reading} "
+            "The positive middle-six IC shows broad validation-window ordering, while combined-tail IC is "
+            "larger and upper-tail ordering is stronger than lower-tail ordering. Extreme-dollar economic "
+            "expression remains weak/uncertain under the unadjusted bootstrap intervals."
         ),
         "caveat": (
-            "These probes are descriptive validation-window diagnostics. Persistence does not prove "
-            "causality, and the middle/tail subset ICs are not additive decompositions of total IC."
+            "These are descriptive validation-window diagnostics, not causal identification. Innovation "
+            "IC, rank-residual controls, and the stylized persistence-only null do not include nonlinear "
+            "interactions, latent fixed characteristics, errors-in-variables corrections, characteristic-"
+            "spanning controls, or a full cross-sectional dependence model; middle/tail subset ICs are "
+            "not additive decompositions."
         ),
     }
 
@@ -1007,6 +1503,10 @@ def _fmt(x, digits=4):
     return "NA" if x is None or not np.isfinite(x) else f"{x:.{digits}f}"
 
 
+def _pct(x, digits: int = 1):
+    return "NA" if x is None or not np.isfinite(x) else f"{100.0 * x:.{digits}f}%"
+
+
 def _ci_text(z: dict, digits: int = 1) -> str:
     if not z or not np.isfinite(z.get("ci_lower", np.nan)):
         return "NA"
@@ -1027,9 +1527,13 @@ def write_markdown(path: Path, report: dict) -> None:
         "",
         "## Statistical-inference caveat (read first)",
         "",
+        f"**{inference.get('feature_variant_dollar_spread_null_statement', '')}**",
+        "",
         inference.get("multiple_comparisons_caveat", ""),
         "",
-        "All Newey-West t statistics and all bootstrap intervals below are **unadjusted, non-simultaneous** statistics. Bootstrap intervals resample weeks but are univariate percentile intervals. No family-wise significance claim is made for any dollar spread.",
+        inference.get("bootstrap_interval_caveat", ""),
+        "",
+        "All Newey-West t statistics and all bootstrap intervals below are **unadjusted, non-simultaneous** statistics. No family-wise significance claim is made for any dollar spread.",
         "",
         "## Corrected residual-dollar reconciliation",
         "",
@@ -1199,6 +1703,55 @@ def write_markdown(path: Path, report: dict) -> None:
             f"{_fmt(z.get('lagged_1w_ic', {}).get('mean'))} | {_fmt(z.get('decay_ratio'), 3)} |")
     lines += [
         "",
+        "### Score-level versus score-innovation IC",
+        "",
+        "Score innovation is `rank_pct(score_t) - rank_pct(score_t-1)` for the same ticker. Static premia can live in persistent score levels; incremental timing information, if present, should appear in innovations. The matched level column is recomputed only on rows with non-missing innovations; the full-sample level IC is shown beside it.",
+        "",
+        "| model | full-sample level IC | matched level IC | innovation IC | innovation weekly t (unadj.) | transitions |",
+        "|---|---:|---:|---:|---:|---:|",
+    ]
+    for nm, z in pers.get("score_innovation_probes", {}).items():
+        lines.append(
+            f"| {nm} | {_fmt(z.get('level_ic_full_validation_sample', {}).get('mean'))} | "
+            f"{_fmt(z.get('level_ic_matched_innovation_sample', {}).get('mean'))} | "
+            f"{_fmt(z.get('innovation_ic', {}).get('mean'))} | "
+            f"{_fmt(z.get('innovation_ic', {}).get('t'), 2)} | {z.get('n_transitions', 0)} |")
+    lines += [
+        "",
+        "This side-by-side comparison is deliberately descriptive. A near-zero innovation IC with positive level IC is consistent with a static/level premium; a positive innovation IC would be necessary but not sufficient evidence of incremental timing alpha.",
+        "",
+        "### Lagged IC controlling for the contemporaneous next-week score",
+        "",
+        "Within each next-week cross-section, the lagged score rank is linearly residualized on the contemporaneous next-week score rank. The residual's Pearson correlation with the next-week label rank is a transparent rank-residual/partial-Spearman control; it is not a nonlinear or characteristic-spanning identification regression.",
+        "",
+        "| model | raw lagged IC (matched) | residualized lagged IC | residualized weekly t (unadj.) | current-score IC | mean count |",
+        "|---|---:|---:|---:|---:|---:|",
+    ]
+    for nm, z in pers.get("lagged_ic_controlling_current_score", {}).items():
+        lines.append(
+            f"| {nm} | {_fmt(z.get('raw_lagged_ic_matched', {}).get('mean'))} | "
+            f"{_fmt(z.get('residualized_lagged_ic', {}).get('mean'))} | "
+            f"{_fmt(z.get('residualized_lagged_ic', {}).get('t'), 2)} | "
+            f"{_fmt(z.get('current_score_ic_matched', {}).get('mean'))} | "
+            f"{_fmt(z.get('mean_matched_cross_sectional_count'), 1)} |")
+    nc = pers.get("persistence_only_null_calibration", {}).get("FUND_ONLY", {})
+    lines += [
+        "",
+        "### Persistence-only null calibration for the 98.6% FUND lag-1 retention",
+        "",
+        (
+            f"The narrow Gaussian AR(1) observed-score null is matched to FUND_ONLY score autocorrelation "
+            f"{_fmt(nc.get('score_autocorrelation'), 3)}, contemporaneous IC {_fmt(nc.get('target_contemporaneous_ic'))}, "
+            f"{nc.get('n_weeks', 'NA')} weeks, and mean cross-section {nc.get('n_names_per_week', 'NA')}. "
+            f"Its analytical expected retention is {_fmt(nc.get('analytical_expected_retention_ratio'), 3)}; "
+            f"Monte-Carlo mean is {_fmt(nc.get('retention_ratio_mean'), 3)} with 95% simulation range "
+            f"{_ci_text({'ci_lower': nc.get('retention_ratio_ci_lower', np.nan), 'ci_upper': nc.get('retention_ratio_ci_upper', np.nan)}, 3)}. "
+            f"Observed retention is {_fmt(nc.get('observed_retention_ratio'), 3)}; the fraction of simulations at or above it is "
+            f"{_fmt(nc.get('fraction_simulated_retention_ge_observed'), 3)}."
+        ),
+        "",
+        nc.get("comparison_note", ""),
+        "",
         "### Middle-vs-tail within-subset IC",
         "",
         "| model | all | middle6 D3-D8 | combined tails D1/D2/D9/D10 | lower tail D1-D2 | upper tail D9-D10 |",
@@ -1209,6 +1762,22 @@ def write_markdown(path: Path, report: dict) -> None:
             f"| {nm} | {_fmt(z.get('all', {}).get('mean'))} | {_fmt(z.get('middle6_d3_d8', {}).get('mean'))} | "
             f"{_fmt(z.get('tails4_d1_d2_d9_d10', {}).get('mean'))} | {_fmt(z.get('lower_tail_d1_d2', {}).get('mean'))} | "
             f"{_fmt(z.get('upper_tail_d9_d10', {}).get('mean'))} |")
+    fmtail = pers.get("middle_tail_ic_decomposition", {}).get("FUND_ONLY", {})
+    low_tail = fmtail.get("lower_tail_d1_d2", {})
+    high_tail = fmtail.get("upper_tail_d9_d10", {})
+    lines += [
+        "",
+        (
+            f"**Short-leg implication.** For FUND_ONLY, lower-tail within-subset IC is {_fmt(low_tail.get('mean'))} "
+            f"(unadjusted weekly t {_fmt(low_tail.get('t'), 2)}) versus upper-tail IC {_fmt(high_tail.get('mean'))} "
+            f"(unadjusted weekly t {_fmt(high_tail.get('t'), 2)}). Within-tail IC is **not** direct short-leg P&L, "
+            "but this asymmetry means fundamental ordering provides almost no validated discrimination "
+            "among loser candidates. Support for short-leg selection alpha is therefore weak; whatever "
+            "ordinal economic expression exists may be concentrated in long-side/upper-tail ordering. "
+            "A symmetric long/short book should not be assumed—book construction shape needs separate "
+            "long-side emphasis, explicit short-leg evidence, and cost/borrow analysis."
+        ),
+    ]
     verdict = pers.get("fund_paradox_verdict", {})
     lines += [
         "",
@@ -1217,6 +1786,38 @@ def write_markdown(path: Path, report: dict) -> None:
         verdict.get("verdict", ""),
         "",
         verdict.get("caveat", ""),
+        "",
+        "## Gross turnover implications from existing prediction caches",
+        "",
+        "These diagnostics use only the existing strict validation prediction caches. Top-decile churn is one minus the overlap share of the current top decile; mean rank change is mean absolute week-over-week percentile-rank movement; score-weighted one-way turnover is half the L1 weight change of a gross-normalized centered-rank book approximation.",
+        "",
+        "| model | top-decile membership churn/week | mean abs percentile-rank change | score-weighted one-way turnover/week | simple annualized turnover |",
+        "|---|---:|---:|---:|---:|",
+    ]
+    for nm, z in pers.get("turnover_metrics", {}).items():
+        lines.append(
+            f"| {nm} | {_pct(z.get('top_decile_membership_churn', {}).get('mean'))} | "
+            f"{_fmt(z.get('mean_abs_percentile_rank_change', {}).get('mean'))} | "
+            f"{_pct(z.get('score_weighted_one_way_turnover', {}).get('mean'))} | "
+            f"{_fmt(z.get('score_weighted_one_way_turnover_annualized_simple'), 2)}x |")
+    tmetrics = pers.get("turnover_metrics", {})
+    tf = tmetrics.get("FUND_ONLY", {})
+    tp = tmetrics.get("PRICE_ONLY", {})
+    tb = tmetrics.get("certified_baseline", {})
+    lines += [
+        "",
+        (
+            f"FUND_ONLY is slower than the certified baseline and PRICE_ONLY but not turnover-free: "
+            f"top-decile churn is {_pct(tf.get('top_decile_membership_churn', {}).get('mean'))}/week versus "
+            f"{_pct(tb.get('top_decile_membership_churn', {}).get('mean'))} baseline and "
+            f"{_pct(tp.get('top_decile_membership_churn', {}).get('mean'))} PRICE_ONLY, while approximate "
+            f"score-weighted one-way turnover is {_pct(tf.get('score_weighted_one_way_turnover', {}).get('mean'))}/week "
+            f"({_fmt(tf.get('score_weighted_one_way_turnover_annualized_simple'), 2)}x/year simple) versus "
+            f"{_pct(tp.get('score_weighted_one_way_turnover', {}).get('mean'))}/week for PRICE_ONLY. "
+            "Weekly rebalancing therefore remains economically material even for slow fundamental scores."
+        ),
+        "",
+        "**Cost status:** every economic number in this P4.2 report is gross. Commissions, spread, impact, borrow, financing, taxes, participation, and capacity are unpriced in this phase. The retail cost phase (P4.1 AM21/AM22) prices costs separately and remains the authoritative cost-aware gate for those implementations.",
         "",
         "## R2.4 Broken-ablation defect disclosure",
         "",
@@ -1333,6 +1934,41 @@ def summarize_variant_cache(cfg: dict, name: str,
     return stats
 
 
+def feature_variant_dollar_null_statement(report: dict) -> str:
+    """Programmatic top-line null statement for feature-variant dollar spreads."""
+    parts = []
+    missing = []
+    contains = []
+    for name in VARIANT_NAMES:
+        ci = (report.get("variants", {}).get(name, {})
+              .get("raw_fwd_ret_deciles", {}).get("bootstrap", {})
+              .get("top_minus_bottom", {}))
+        lo = ci.get("ci_lower", np.nan)
+        hi = ci.get("ci_upper", np.nan)
+        if not (np.isfinite(lo) and np.isfinite(hi)):
+            missing.append(name)
+            continue
+        parts.append(f"{name} [{lo:.1f}, {hi:.1f}]")
+        contains.append(bool(lo <= 0.0 <= hi))
+    if missing:
+        return ("Feature-variant dollar-spread null statement unavailable because bootstrap "
+                f"intervals are missing for {', '.join(missing)}.")
+    detail = "; ".join(parts)
+    if all(contains):
+        return (
+            "Top-line unadjusted dollar-spread result: even before multiple-comparison adjustment, "
+            "every feature-variant raw-dollar D10-D1 bootstrap 95% interval contains zero "
+            f"({detail} bps/5d); therefore no variant's dollar spread is statistically "
+            "distinguishable from zero at the unadjusted interval level."
+        )
+    nonzero = [name for name, c in zip(VARIANT_NAMES, contains) if not c]
+    return (
+        "Feature-variant raw-dollar D10-D1 bootstrap intervals are not uniformly null "
+        f"({detail} bps/5d); intervals excluding zero occur for {', '.join(nonzero)}. "
+        "These remain unadjusted, non-simultaneous intervals."
+    )
+
+
 def statistical_inference_metadata(report: dict) -> dict:
     """Explicit multiple-comparison caveats and observed dollar-t maximum."""
     ts = []
@@ -1346,7 +1982,23 @@ def statistical_inference_metadata(report: dict) -> dict:
             if t is not None and np.isfinite(t):
                 ts.append(float(abs(t)))
     max_t = max(ts) if ts else np.nan
+    spread_acs = []
+    for name, v in report.get("variants", {}).items():
+        ac = v.get("raw_fwd_ret_deciles", {}).get("top_minus_bottom_weekly_lag1_autocorr")
+        if ac is not None and np.isfinite(ac):
+            spread_acs.append((name, float(ac)))
+    if spread_acs:
+        vals = np.array([x for _, x in spread_acs], dtype=float)
+        ac_detail = ", ".join(f"{n} {x:.2f}" for n, x in spread_acs)
+        ac_sentence = (
+            f" As a cheap diagnostic, lag-1 autocorrelations of the weekly raw-dollar D10-D1 "
+            f"spread series are {ac_detail} (mean {vals.mean():.2f}); whole-week independent "
+            "resampling does not represent that temporal dependence."
+        )
+    else:
+        ac_sentence = ""
     return {
+        "feature_variant_dollar_spread_null_statement": feature_variant_dollar_null_statement(report),
         "multiple_comparisons_caveat": (
             "This report examines five model variants, several dollar/rank reconciliation spaces, "
             "ten deciles per space, adjacent-decile contrasts, reversal regressions, persistence probes, "
@@ -1362,8 +2014,12 @@ def statistical_inference_metadata(report: dict) -> dict:
         "max_observed_unadjusted_abs_dollar_spread_t_nw": max_t,
         "bootstrap_interval_caveat": (
             "Week-bootstrap intervals are percentile intervals for individual estimands. They resample "
-            "weeks to respect time-series dependence but are not simultaneous across deciles, spaces, or variants."
+            "whole weeks to preserve within-week cross-sectional dependence, but treat weeks as "
+            "independent; they do not model temporal dependence such as autocorrelation or volatility "
+            "clustering. They are also not simultaneous across deciles, spaces, or variants."
+            + ac_sentence
         ),
+        "weekly_dollar_spread_lag1_autocorr_by_variant": dict(spread_acs),
     }
 
 

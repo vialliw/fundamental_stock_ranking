@@ -17,8 +17,13 @@ from stock_fundamental.statarb.decomp42 import (
     decile_reconciliation,
     feature_subsets,
     industry_median_residual,
+    feature_variant_dollar_null_statement,
+    lagged_ic_controlling_current_score,
     lagged_ic_decay,
     market_beta_residual,
+    score_innovation_ic,
+    score_turnover_metrics,
+    simulate_static_premium_retention_null,
     week_to_week_rank_autocorrelation,
     with_disp,
 )
@@ -241,3 +246,80 @@ def test_reconciliation_uses_common_complete_case_intersection():
         assert "bootstrap" in tbl
     assert "nw_t_ratio" not in str(out.get("rank_dollar_reconciliation", {})).lower()
     assert out["rank_dollar_reconciliation"]["t_ratio_metric_withdrawn"] is True
+
+
+def test_score_innovation_ic_synthetic_rank_change_math():
+    # Week 0 score ranks are 1..30. Week 1 uses a non-monotonic permutation,
+    # so score-level and score-innovation orderings are distinct. A label equal
+    # to the signed innovation must produce innovation IC exactly +1 while the
+    # matched level IC is materially below 1; this verifies that the innovation
+    # column rather than the contemporaneous level is driving the statistic.
+    n = 30
+    perm = np.random.default_rng(0).permutation(n)
+    week1_rank_position = np.argsort(np.argsort(perm)) + 1
+    innovation = week1_rank_position / n - (np.arange(n) + 1) / n
+    rows = []
+    for w in range(2):
+        d = pd.Timestamp("2020-01-03") + pd.Timedelta(days=7 * w)
+        for i in range(n):
+            score = float(i) if w == 0 else float(perm[i])
+            label = score / n if w == 0 else float(innovation[i])
+            rows.append({"date": d, "ticker": f"T{i}", "pred": score,
+                         "label_rank": label})
+    out = score_innovation_ic(pd.DataFrame(rows), min_n=20)
+    assert out["n_transitions"] == 1
+    assert np.isclose(out["innovation_ic"]["mean"], 1.0)
+    assert 0.68 < out["level_ic_matched_innovation_sample"]["mean"] < 0.69
+
+
+def test_lagged_ic_controlling_current_score_static_level_synthetic():
+    # Outcomes are exactly the contemporaneous current score.  After linearly
+    # residualizing lagged score ranks on current score ranks, the partial-rank
+    # IC must vanish numerically even though raw lagged IC is very high.
+    rng = np.random.default_rng(11)
+    n = 100
+    base = rng.normal(size=n)
+    rows = []
+    for w in range(8):
+        d = pd.Timestamp("2020-01-03") + pd.Timedelta(days=7 * w)
+        score = base + rng.normal(scale=0.1, size=n)
+        for i, s in enumerate(score):
+            rows.append({"date": d, "ticker": f"T{i}", "pred": float(s),
+                         "label_rank": float(s)})
+    out = lagged_ic_controlling_current_score(pd.DataFrame(rows), min_n=20)
+    assert out["n_transitions"] == 7
+    assert out["raw_lagged_ic_matched"]["mean"] > 0.95
+    assert abs(out["residualized_lagged_ic"]["mean"]) < 1e-10
+    assert np.isclose(out["current_score_ic_matched"]["mean"], 1.0)
+    assert "rank-residual" in out["methodology"]
+
+
+def test_static_premium_null_calibration_machinery_ar1():
+    out = simulate_static_premium_retention_null(
+        n_weeks=100, n_names=200, score_autocorr=0.9,
+        target_contemporaneous_ic=0.05, n_sims=5, seed=123)
+    assert out["n_sims"] == 5
+    assert len(out["retention_ratio_draws"]) == 5
+    assert np.isclose(out["analytical_expected_retention_ratio"], 0.9)
+    assert abs(out["retention_ratio_mean"] - 0.9) < 0.08
+    assert abs(out["simulated_contemporaneous_ic_mean"] - 0.05) < 0.02
+
+
+def test_score_turnover_metrics_zero_for_perfectly_persistent_scores():
+    out = score_turnover_metrics(small_prediction_frame(n_weeks=3))
+    assert out["n_transitions"] == 2
+    assert np.isclose(out["top_decile_membership_churn"]["mean"], 0.0)
+    assert np.isclose(out["mean_abs_percentile_rank_change"]["mean"], 0.0)
+    assert np.isclose(out["score_weighted_one_way_turnover"]["mean"], 0.0)
+    assert np.isclose(out["score_weighted_one_way_turnover_annualized_simple"], 0.0)
+
+
+def test_feature_variant_dollar_null_statement_programmatic():
+    report = {"variants": {}}
+    for name in ["FUND_ONLY", "FUND_PURE_ONLY", "PRICE_ONLY", "MINUS_REVERSAL", "REVERSAL_ONLY"]:
+        report["variants"][name] = {"raw_fwd_ret_deciles": {"bootstrap": {
+            "top_minus_bottom": {"ci_lower": -1.0, "ci_upper": 2.0}}}}
+    txt = feature_variant_dollar_null_statement(report)
+    assert "even before multiple-comparison adjustment" in txt
+    assert "every feature-variant raw-dollar D10-D1 bootstrap 95% interval contains zero" in txt
+    assert "no variant's dollar spread is statistically distinguishable from zero" in txt
