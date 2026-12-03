@@ -1749,7 +1749,7 @@
     "id": "P43-T1",
     "title": "P4.3 long-horizon economics: 63/126/189/252d labels, per-variant decile spreads with overlap-aware inference, cost-adjusted retail economics at rebalancing frequencies",
     "role": "executor",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [],
     "input_files": [
       "docs/tasks/P4.3_long_horizon.md",
