@@ -1670,7 +1670,7 @@
     "id": "P42-T5",
     "title": "P4.2 fix round 2: prominent all-variant null statement, innovation-IC identifying probe, corrected verdict language, short-leg/turnover implications, bootstrap caveat correction",
     "role": "executor",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "P42-T4"
     ],
