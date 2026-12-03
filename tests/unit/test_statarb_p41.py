@@ -1241,6 +1241,53 @@ def test_compute_verdict_paths():
     assert compute_verdict(inconsistent)["verdict"] == "INCOMPLETE"
 
 
+def test_am19c_verdict_ratio_and_both_pass_sharpe_edges_fail_closed():
+    """T24 residual edge probes: a passing-B payload missing its central ratio
+    and a both-pass selection inconsistent with validation Sharpe are
+    INCOMPLETE, never CONTINUE-PATH."""
+    from stock_fundamental.statarb.experiments import compute_verdict
+
+    both = {
+        "A": {"gate": {"gate_pass": True, "ic_mean": 0.03,
+                       "net_sharpe_2x": 0.5, "n_weeks": 150}},
+        "B": {"gate": {"gate_pass": True, "ratio": 3.5, "n_trades": 500}},
+        "C": {"gate": {"gate_pass": False, "passing_terciles": []}},
+    }
+    holdout_b = {"n_trades": 25, "summary": "B holdout complete"}
+    consistent = {**both,
+                  "selection": {"selected": "B", "touch_holdout": True,
+                                "sharpe_a_2x": 0.1, "sharpe_b_2x": 2.0},
+                  "holdout": holdout_b}
+    assert compute_verdict(consistent)["verdict"] == "CONTINUE-PATH"
+
+    inverted = {**consistent,
+                "selection": {"selected": "A", "touch_holdout": True,
+                              "sharpe_a_2x": 0.1, "sharpe_b_2x": 2.0},
+                "holdout": {"n_test": 100, "ic_mean": 0.01,
+                            "net_sharpe_2x": 0.2}}
+    v = compute_verdict(inverted)
+    assert v["verdict"] == "INCOMPLETE"
+    assert any("both-pass Sharpe hierarchy" in r for r in v["incomplete_reasons"])
+
+    missing_sharpe = {**consistent,
+                      "selection": {"selected": "B", "touch_holdout": True,
+                                    "sharpe_b_2x": 2.0}}
+    assert compute_verdict(missing_sharpe)["verdict"] == "INCOMPLETE"
+
+    missing_ratio = {
+        "A": {"gate": {"gate_pass": False, "ic_mean": 0.0,
+                       "net_sharpe_2x": -1.0, "n_weeks": 150}},
+        "B": {"gate": {"gate_pass": True, "n_trades": 500}},
+        "C": {"gate": {"gate_pass": False, "passing_terciles": []}},
+        "selection": {"selected": "B", "touch_holdout": True,
+                      "sharpe_a_2x": -1.0, "sharpe_b_2x": 2.0},
+        "holdout": holdout_b,
+    }
+    v = compute_verdict(missing_ratio)
+    assert v["verdict"] == "INCOMPLETE"
+    assert any("ratio" in r for r in v["incomplete_reasons"])
+
+
 def test_validation_sharpe_2x():
     """R5.5(d) — net Sharpe at 2x cost = gross - 2x cost, annualized weekly."""
     from stock_fundamental.statarb.experiments import validation_sharpe_2x
@@ -1458,6 +1505,42 @@ def test_am19b_adv_cost_is_per_traded_name_not_mean_rate():
     assert concentrated * 1e4 == pytest.approx(49.1666666667, rel=1e-6)
 
 
+def test_am19b_experiment_c_migrated_holdover_own_adv_inversion_probe():
+    """T24 inversion probe — a migrated low-ADV holdover must be charged its
+    own ADV, not the current high-liquidity tercile minimum.  With traded
+    weight 0.2 the legacy cost is +1.2bp and exact own-ADV cost is +11.0bp;
+    gross alpha midway between them is therefore +4.9bp under the legacy bug
+    and -4.9bp under exact accounting."""
+    from stock_fundamental.statarb.experiments import adv_cost_for_trades
+    from stock_fundamental.statarb.pipeline41 import experiment_c_week_costs
+
+    low = [f"L{i}" for i in range(29)] + ["T1"]
+    mid = [f"M{i}" for i in range(30)]
+    high = [f"H{i}" for i in range(30)]
+    vals = ([5e6] * 29 + [1e6] + [20e6] * 30 + [50e6] * 30)
+    dv_d = pd.Series(vals, index=low + mid + high)
+    cm = {"base_bps": 5.0, "k_bps_adv_millions": 50.0}
+    traded = {"T1": 0.2}
+
+    exact, _audit = experiment_c_week_costs(dv_d, 3, traded, 0.2, cm)
+    exact_independent = adv_cost_for_trades(traded, dv_d / 1e6, cm)
+    assert exact == pytest.approx(exact_independent, rel=0, abs=1e-15)
+    assert exact == pytest.approx(0.0011, rel=1e-12)       # 11.0bp
+
+    # Reconstruct the old implementation exactly: ADV lookup restricted to
+    # current tercile members, with missing T1 valued at that bucket minimum.
+    q = pd.qcut(dv_d.rank(method="first"), 3, labels=[1, 2, 3])
+    mem = q[q == 3].index
+    legacy_adv = dv_d.reindex(mem) / 1e6
+    assert "T1" not in set(mem)
+    legacy = adv_cost_for_trades(traded, legacy_adv, cm)
+    assert legacy == pytest.approx(0.00012, rel=1e-12)     # 1.2bp
+
+    gross = (exact + legacy) / 2
+    assert gross - legacy == pytest.approx(+0.00049, rel=1e-12)   # +4.9bp
+    assert gross - exact == pytest.approx(-0.00049, rel=1e-12)    # -4.9bp
+
+
 def test_am19b_trade_exposing_book_simulation_matches_certified_positions():
     """The Experiment C accounting mirror must be position-identical to
     book.simulate_sw while exposing per-name traded notional for exact ADV cost."""
@@ -1539,10 +1622,11 @@ def test_am18_backtest_masks_boundary_rows_and_recomputes_metrics_on_cache_hit(t
     from stock_fundamental.statarb.harness import label_window
 
     fridays = pd.date_range("2022-01-07", "2026-12-25", freq="7D")
-    tickers = ["A", "B", "C"]
+    tickers = [f"T{i}" for i in range(25)]
     feats = pd.DataFrame([(d, t, 1.0 + i) for d in fridays for i, t in enumerate(tickers)],
                          columns=["date", "ticker", "x"])
-    lab = pd.DataFrame([(d, t, 0.01, 0.5) for d in fridays for t in tickers],
+    lab = pd.DataFrame([(d, t, 0.001 * (i + 1), i / (len(tickers) - 1))
+                        for d in fridays for i, t in enumerate(tickers)],
                        columns=["date", "ticker", "fwd_ret", "label_rank"])
     days = pd.bdate_range("2022-01-03", "2026-12-31")
     panel = pd.DataFrame({"Date": days, "Ticker": "SPY", "Open": 1.0,
@@ -1555,15 +1639,17 @@ def test_am18_backtest_masks_boundary_rows_and_recomputes_metrics_on_cache_hit(t
     monkeypatch.setattr(bt, "load_sic_classification",
                         lambda: pd.DataFrame({"ticker": tickers, "sector": "S"}))
     monkeypatch.setattr(bt, "train_lgbm",
-                        lambda Xtr, ytr, Xte, cfgm: (np.zeros(len(Xte)), np.ones(Xtr.shape[1])))
+                        lambda Xtr, ytr, Xte, cfgm: (Xte[:, 0].astype(float),
+                                                     np.ones(Xtr.shape[1])))
     monkeypatch.setattr(bt, "simulate",
                         lambda horizon, preds, labels, sector, cfg: pd.DataFrame(
                             columns=["ret", "ret_gross", "cost", "turnover"]))
     verify_calls = []
-    def verify_fake(pred, weekly, importances, feat_cols, weekly2, horizon=5):
+    real_verify_all = bt.verify_all
+    def verify_spy(pred, weekly, importances, feat_cols, weekly2, horizon=5):
         verify_calls.append(pred.copy())
-        return {"ic_mean": 0.0, "ic_n_weeks": 1}
-    monkeypatch.setattr(bt, "verify_all", verify_fake)
+        return real_verify_all(pred, weekly, importances, feat_cols, weekly2, horizon=horizon)
+    monkeypatch.setattr(bt, "verify_all", verify_spy)
 
     cfg = {"paths": {"out_dir": str(tmp_path), "features": "features.parquet",
                      "labels_5d": "labels_5d.parquet"},
@@ -1573,6 +1659,15 @@ def test_am18_backtest_masks_boundary_rows_and_recomputes_metrics_on_cache_hit(t
                          "gross": 2.0, "cohorts_20d": 1, "rank_change_threshold": 0.0}}
     res = bt.run_backtest(cfg, 5, model="lgbm", use_cache=True)
     assert len(verify_calls) == 1
+    cache = bt._cache_path(cfg, 5, "label_rank", "lgbm")
+    assert list(pd.read_parquet(cache).columns) == bt.PREDICTION_CACHE_COLUMNS
+    assert list(res["pred_unmasked"].columns) == bt.PREDICTION_CACHE_COLUMNS
+    assert {"label_rank", "fwd_ret"}.issubset(verify_calls[0].columns)  # fresh metric-time join
+    joined = verify_calls[0].set_index(["date", "ticker"])
+    sample_date = verify_calls[0]["date"].iloc[0]
+    assert joined.loc[(sample_date, "T0"), "label_rank"] == pytest.approx(0.0)
+    assert joined.loc[(sample_date, "T24"), "label_rank"] == pytest.approx(1.0)
+    assert joined.loc[(sample_date, "T24"), "fwd_ret"] == pytest.approx(0.025)
     assert len(res["pred_unmasked"]) > len(res["pred"])
     wins = label_window(pd.Series(res["pred"]["date"].unique()),
                         pd.DatetimeIndex(days), 5).set_index("feat_date")
@@ -1584,6 +1679,9 @@ def test_am18_backtest_masks_boundary_rows_and_recomputes_metrics_on_cache_hit(t
     assert res2["checks"]["cache_hit"] is True
     assert len(verify_calls) == 2      # metrics recomputed fresh on cache hit
     assert len(verify_calls[0]) == len(verify_calls[1])
+    for key in ["ic_mean", "ic_tstat_nw", "ic_lag1w", "decile_spread_top_bottom",
+                "n_rows_dropped_holdout_boundary"]:
+        assert res2["checks"][key] == pytest.approx(res["checks"][key], nan_ok=True)
 
 
 def test_am20_report_renders_three_ablation_runs(tmp_path):

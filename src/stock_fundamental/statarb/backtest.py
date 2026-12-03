@@ -22,7 +22,11 @@ from .residuals import load_sic_classification
 from .verify import verify_all, weekly_ic
 
 FEAT_EXCLUDE = {"date", "ticker"}
-CACHE_VERSION = "v2_prediction_only_am18"
+PREDICTION_CACHE_COLUMNS = ["date", "ticker", "pred"]
+# The original v2 name was briefly used by cache files that still carried
+# outcomes.  The strict tag intentionally invalidates those non-conforming
+# files without requiring any manual parquet repair.
+CACHE_VERSION = "v2_prediction_only_strict_am18"
 
 
 def _load_matrix(cfg: dict, name: str) -> pd.DataFrame:
@@ -49,6 +53,18 @@ def _fresh(cfg: dict, cache: Path, horizon: int) -> bool:
         if fp.exists() and os.path.getmtime(fp) > cmt:
             return False
     return True
+
+
+def _cache_has_strict_prediction_schema(cache: Path) -> bool:
+    """True only when the parquet columns are exactly date/ticker/pred."""
+    try:
+        import pyarrow.parquet as pq
+        return list(pq.read_schema(cache).names) == PREDICTION_CACHE_COLUMNS
+    except Exception:
+        try:
+            return list(pd.read_parquet(cache).columns) == PREDICTION_CACHE_COLUMNS
+        except Exception:
+            return False
 
 
 def _training_signature(cfg: dict, horizon: int, label_col: str, model: str,
@@ -82,8 +98,9 @@ def _compute_validation_metrics(cfg: dict, horizon: int, label_col: str,
     """Apply AM18 strict boundary masking and compute all metrics fresh.
 
     Returns ``(pred_validation, weekly_validation, checks)``.  The unmasked
-    prediction frame may be cached for reproducibility, but no metric is ever
-    computed from it when a locked-holdout boundary exists.
+    cached frame contains prediction scores only; label outcomes are joined
+    fresh here after the strict validation-boundary mask and no metric is ever
+    computed from unmasked rows when a locked-holdout boundary exists.
     """
     from .experiments import holdout_start_date, preholdout_feat_mask
 
@@ -91,9 +108,21 @@ def _compute_validation_metrics(cfg: dict, horizon: int, label_col: str,
     if holdout_start is not None and len(pred_unmasked):
         vmask = preholdout_feat_mask(pred_unmasked["date"], horizon,
                                      trading_days, holdout_start)
-        pred = pred_unmasked[vmask.to_numpy()].copy()
+        pred_scores = pred_unmasked[vmask.to_numpy()].copy()
     else:
-        pred = pred_unmasked.copy()
+        pred_scores = pred_unmasked.copy()
+
+    # Cache bytes are prediction-only by contract.  Realized outcomes are
+    # joined fresh from the labels parquet at metric time, never persisted in
+    # the cache.  The join key is exactly the prediction row's feature date and
+    # ticker, so no outcome information can cross rows or dates.
+    outcome_cols = ["date", "ticker", "fwd_ret"]
+    if label_col not in outcome_cols:
+        outcome_cols.append(label_col)
+    outcomes = lab[outcome_cols].copy()
+    if label_col != "label_rank":
+        outcomes = outcomes.rename(columns={label_col: "label_rank"})
+    pred = pred_scores.merge(outcomes, on=["date", "ticker"], how="inner")
 
     weekly = simulate(horizon, pred[["date", "ticker", "pred"]],
                       lab, sector_map, cfg)
@@ -157,6 +186,11 @@ def run_backtest(cfg: dict, horizon: int, label_col: str = "label_rank",
             cached = _meta0.get("training_signature") == train_sig
         except Exception:
             cached = False
+    if cached and not _cache_has_strict_prediction_schema(cache):
+        # Fail closed on any legacy/malformed cache that carries outcomes or
+        # unexpected columns.  It is regenerated from training inputs rather
+        # than partially trusted.
+        cached = False
     importances = []
     fold_log = []
     feat_cols = [c for c in feats.columns if c not in FEAT_EXCLUDE]
@@ -215,10 +249,13 @@ def run_backtest(cfg: dict, horizon: int, label_col: str = "label_rank",
                 cv_log = None
                 p, imp = train_lgbm(Xtr, ytr, Xte, cfg["model"]["lgbm"])
                 importances.append(imp)
-            t = test[["feat_date", "ticker", label_col, "fwd_ret"]].copy()
-            t = t.rename(columns={"feat_date": "date", label_col: "label_rank"})
+            # Persistable fold output is prediction-only.  Training outcomes
+            # remain in ``df`` for fitting, but they are not copied into the
+            # cache payload; realized outcomes are re-joined at metric time.
+            t = test[["feat_date", "ticker"]].copy()
+            t = t.rename(columns={"feat_date": "date"})
             t["pred"] = p
-            preds.append(t)
+            preds.append(t[PREDICTION_CACHE_COLUMNS])
             fold_log.append({"test_year": f["test_year"], "n_train": len(tr),
                              "n_test": len(test), "n_purged": n_purged,
                              "ridge_alpha": cv_log.get("chosen") if cv_log else None,
@@ -227,7 +264,8 @@ def run_backtest(cfg: dict, horizon: int, label_col: str = "label_rank",
         if preds:
             pred_unmasked = pd.concat(preds, ignore_index=True)
         else:
-            pred_unmasked = pd.DataFrame(columns=["date", "ticker", "label_rank", "fwd_ret", "pred"])
+            pred_unmasked = pd.DataFrame(columns=PREDICTION_CACHE_COLUMNS)
+        pred_unmasked = pred_unmasked[PREDICTION_CACHE_COLUMNS]
         imp_mean = np.mean(importances, axis=0) if importances else None
 
         if use_cache:

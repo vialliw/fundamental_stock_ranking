@@ -426,6 +426,35 @@ def _holdout_eval_b(cfg: dict, panel: pd.DataFrame, holdout_start: pd.Timestamp,
     return stats
 
 
+def experiment_c_week_costs(dv_d: pd.Series, tercile: int,
+                            traded_notional: dict[str, float], turnover: float,
+                            cost_cfg: dict) -> tuple[float, float]:
+    """Experiment C exact/audit cost for one week.
+
+    Exact cost must use the traded name's own contemporaneous ADV for every
+    position change, including holdover names that migrated out of this week's
+    tercile.  The tercile membership is therefore used only for the retained
+    mean-ADV audit comparison; the exact ADV map is the full contemporaneous
+    universe, not the current tercile members.  Returns ``(exact_cost,
+    mean_adv_cost_audit)`` in return units.
+    """
+    from .experiments import adv_cost_for_trades
+
+    dv_d = pd.Series(dv_d).dropna()
+    q = pd.qcut(dv_d.rank(method="first"), 3, labels=[1, 2, 3])
+    mem = q[q == tercile].index
+    bucket_adv_millions = dv_d.reindex(mem) / 1e6
+    universe_adv_millions = dv_d / 1e6
+
+    exact_cost = adv_cost_for_trades(traded_notional or {}, universe_adv_millions, cost_cfg)
+    adv_mean = bucket_adv_millions.mean()
+    adv_mean = adv_mean if np.isfinite(adv_mean) and adv_mean > 0 else 0.1
+    mean_rate = (cost_cfg.get("base_bps", 5.0) +
+                 cost_cfg.get("k_bps_adv_millions", 50.0) / max(adv_mean, 0.1)) / 1e4
+    mean_cost_audit = float(turnover) * mean_rate
+    return float(exact_cost), float(mean_cost_audit)
+
+
 def run_experiments(cfg: dict, panel: pd.DataFrame) -> dict:
     """R5 experiments A/B/C with pre-registered gates — validation folds only.
 
@@ -438,8 +467,7 @@ def run_experiments(cfg: dict, panel: pd.DataFrame) -> dict:
     """
     from .backtest import run_backtest, _load_matrix
     from .book import simulate_sw
-    from .experiments import (adv_cost_for_trades, artifact_hashes,
-                              claim_holdout_once, gate_a, gate_c,
+    from .experiments import (artifact_hashes, claim_holdout_once, gate_a, gate_c,
                               holdout_selection, holdout_start_date, ou_sscores,
                               pca_residuals, per_trade_expectancy,
                               preholdout_feat_mask, record_holdout_result,
@@ -620,19 +648,14 @@ def run_experiments(cfg: dict, panel: pd.DataFrame) -> dict:
             dv_d = dv_stack.loc[d].dropna()
             if len(dv_d) < 30:
                 continue
-            q = pd.qcut(dv_d.rank(method="first"), 3, labels=[1, 2, 3])
-            mem = q[q == terc].index
-            adv_millions = dv_d.reindex(mem) / 1e6
             traded = wrow.get("traded_notional", {})
             if not isinstance(traded, dict):
                 traded = {}
-            exact_cost = adv_cost_for_trades(traded, adv_millions, cm)
-            # Retain the voided mean-rate number purely as an audit comparison;
-            # it is never consumed by net alpha or the gate.
-            adv_mean = adv_millions.mean()
-            mean_rate = (cm.get("base_bps", 5.0) +
-                         cm.get("k_bps_adv_millions", 50.0) / max(adv_mean, 0.1)) / 1e4
-            mean_cost_audit = wrow["turnover"] * mean_rate
+            # Exact cost uses the full contemporaneous universe ADV map, so a
+            # holdover that migrated out of this tercile is still charged its
+            # own ADV.  The mean-rate number is audit-only and never gated.
+            exact_cost, mean_cost_audit = experiment_c_week_costs(
+                dv_d, tercile, traded, wrow["turnover"], cm)
             net = wrow["ret_gross"] - exact_cost
             if np.isfinite(net):
                 rows.append({"date": d, "net": float(net), "cost": float(exact_cost),

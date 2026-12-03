@@ -589,7 +589,11 @@ def compute_verdict(exp: dict) -> dict:
     """R5.4/R5.5 — verdict COMPUTED from experiment outcomes.
 
     AM19(c) fail-closed contract: empty, partial, malformed, or internally
-    inconsistent payloads are INCOMPLETE.  NEGATIVE-RESULT is reserved for a
+    inconsistent payloads are INCOMPLETE.  For both-pass selections this
+    verifier intentionally fails closed rather than silently correcting the
+    input: the emitted selection must already match the deterministic
+    higher-Sharpe/tie-to-A hierarchy, otherwise the payload is not certifiable.
+    NEGATIVE-RESULT is reserved for a
     complete set of genuinely measured validation gate failures; it is never
     the default rendering of missing data.  A selected A/B experiment without
     its completed single-holdout record is likewise INCOMPLETE rather than a
@@ -610,7 +614,7 @@ def compute_verdict(exp: dict) -> dict:
 
     required_gate_keys = {
         "A": {"gate_pass", "ic_mean", "n_weeks", "net_sharpe_2x"},
-        "B": {"gate_pass", "n_trades"},
+        "B": {"gate_pass", "n_trades", "ratio"},
         "C": {"gate_pass", "passing_terciles"},
     }
     gates = {}
@@ -661,6 +665,29 @@ def compute_verdict(exp: dict) -> dict:
             reasons.append(f"selection selects {selected}, whose validation gate did not pass")
         if pa != pb and selected != ("A" if pa else "B"):
             reasons.append("selection inconsistent with the deterministic single-pass hierarchy")
+        if pa and pb:
+            sharpe_keys = ["sharpe_a_2x", "sharpe_b_2x"]
+            missing_sharpes = [k for k in sharpe_keys if k not in sel]
+            if missing_sharpes:
+                reasons.append(f"both-pass selection missing {missing_sharpes}")
+            else:
+                numeric_sharpes = all(
+                    isinstance(sel.get(k), (int, float, np.number)) and
+                    not isinstance(sel.get(k), (bool, np.bool_))
+                    for k in sharpe_keys)
+                if not numeric_sharpes:
+                    reasons.append("both-pass selection Sharpe fields non-numeric")
+                else:
+                    sa = float(sel["sharpe_a_2x"])
+                    sb = float(sel["sharpe_b_2x"])
+                    sa_cmp = sa if np.isfinite(sa) else -np.inf
+                    sb_cmp = sb if np.isfinite(sb) else -np.inf
+                    expected = "A" if sa_cmp >= sb_cmp else "B"   # tie -> A
+                    if selected != expected:
+                        reasons.append(
+                            "selection inconsistent with the deterministic both-pass "
+                            f"Sharpe hierarchy (A={sa_cmp:.3f}, B={sb_cmp:.3f}, "
+                            f"expected {expected})")
     elif selected is None:
         if sel.get("touch_holdout"):
             reasons.append("selection selects no experiment but touch_holdout is true")
