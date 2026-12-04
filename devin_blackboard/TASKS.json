@@ -2065,7 +2065,7 @@
     "id": "P31-UP2",
     "title": "Challenger delta review of P31-UP1 registry-key canonicalization fix (canonical_decimal both sides; 10 events flipped 48→58; BRK-B date-mismatch residual)",
     "role": "challenger",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "P31-UP1"
     ],
