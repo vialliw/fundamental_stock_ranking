@@ -2106,7 +2106,7 @@
     "id": "P31-UP4",
     "title": "Challenger delta review of P31-UP3 BRK-B yaml/test date fix + re-ingest (BRK-B flipped CONFIRMED, 59 total)",
     "role": "challenger",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "P31-UP3"
     ],
