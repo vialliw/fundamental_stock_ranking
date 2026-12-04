@@ -95,10 +95,10 @@ events:
     canonical_event_class: SPINOFF_DISTRIBUTION
     evidence_ref: "GE Wabtec merger/spin exchange completing 2019-02-25; 1.04 provider factor"
   - ticker: BRK-B
-    ex_date: "2010-01-22"
+    ex_date: "2010-01-21"
     factor: "50"
     canonical_event_class: FORWARD_SPLIT
-    evidence_ref: "Berkshire Hathaway Class B 50-for-1 split effective 2010-01-22 (approved 2010-01-20, BNSF acquisition)"
+    evidence_ref: "Berkshire Hathaway Class B 50-for-1 split ex-date 2010-01-21 (approved 2010-01-20, BNSF acquisition; CME advisory 10-22, SEC S-8, NYSE Amex RBO-AMEX-10-07)"
   # --- 2026-10-18 curation pass: top row-impact events verified against
   #     SEC filings / issuer announcements (full-universe run evidence) ---
   - ticker: CMG

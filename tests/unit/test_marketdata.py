@@ -383,7 +383,7 @@ class TestClassify:
             ("AMZN", date(2022, 6, 6), "20.0"),
             ("GOOGL", date(2022, 7, 18), "20.0"),
             ("GOOG", date(2022, 7, 18), "20.0"),
-            ("BRK-B", date(2010, 1, 22), "50.0"),
+            ("BRK-B", date(2010, 1, 21), "50.0"),
         ]
         for ticker, exd, raw in cases:
             ev = ProviderEvent(ex_date=exd, factor_raw=raw,
