@@ -10,6 +10,7 @@ from typing import Any
 
 import yaml
 
+from .canonical import canonical_decimal
 from .provider import ProviderEvent
 
 logger = logging.getLogger(__name__)
@@ -82,8 +83,21 @@ def parse_factor(raw: str) -> tuple[Decimal | None, float | None, str]:
     return dec, float(dec), "OK"
 
 
-def _registry_key(ticker: str, ex_date: date, factor_decimal: Decimal | None) -> str:
-    return f"{ticker}|{ex_date.isoformat()}|{factor_decimal}"
+def _registry_key(ticker: str, ex_date, factor: str) -> str:
+    """Registry lookup key: ticker|ISO ex_date|canonical factor string.
+
+    `factor` must already be in canonical decimal form
+    (canonical_decimal output). ex_date may be a date or an ISO string —
+    f-string rendering is identical for both.
+    """
+    return f"{ticker}|{ex_date}|{factor}"
+
+
+def _canonical_factor(value) -> str:
+    """Canonical factor string for registry keys — accepts yaml
+    literals (str/int/float) and Decimals alike."""
+    dec = value if isinstance(value, Decimal) else Decimal(str(value))
+    return canonical_decimal(dec)
 
 
 class EvidenceRegistry:
@@ -113,7 +127,10 @@ class EvidenceRegistry:
         data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
         entries: dict[str, dict[str, str]] = {}
         for item in data.get("events", []) or []:
-            key = f"{item['ticker']}|{item['ex_date']}|{item['factor']}"
+            key = _registry_key(
+                item["ticker"], item["ex_date"],
+                _canonical_factor(item["factor"]),
+            )
             entries[key] = {
                 "canonical_event_class": item["canonical_event_class"],
                 "evidence_ref": item.get("evidence_ref", ""),
@@ -126,7 +143,7 @@ class EvidenceRegistry:
         if factor_decimal is None:
             return None
         return self._entries.get(
-            _registry_key(ticker, ex_date, str(factor_decimal.normalize()))
+            _registry_key(ticker, ex_date, canonical_decimal(factor_decimal))
         )
 
 

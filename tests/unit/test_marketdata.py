@@ -293,6 +293,105 @@ class TestClassify:
         _, _, st2 = parse_factor("1" + "0" * 30 + ".1")
         assert st2 == "UNREPRESENTABLE"
 
+    # -- P31-UP1 regression: registry-key canonicalization -----------
+    #
+    # Decimal.normalize() emits EXPONENT form for multiple-of-10 factors
+    # ('50.0' -> '5E+1', '10.0' -> '1E+1', '20.0' -> '2E+1') while yaml
+    # stores literals ('50', '10', '20'). The lookup key must use
+    # canonical_decimal() on BOTH sides so these events can reach
+    # CONFIRMED at ingest.
+
+    @staticmethod
+    def _yaml_registry(tmp_path, rows):
+        p = tmp_path / "ev.yaml"
+        p.write_text("events:\n" + "\n".join(rows) + "\n",
+                     encoding="utf-8")
+        return EvidenceRegistry.from_yaml(p)
+
+    @pytest.mark.parametrize(
+        "yaml_factor,raw,cls",
+        [
+            ("10", "10.0", "FORWARD_SPLIT"),
+            ("20", "20.0", "FORWARD_SPLIT"),
+            ("50", "50.0", "FORWARD_SPLIT"),
+            ("0.1", "0.1", "REVERSE_SPLIT"),
+            ("0.125", "0.125", "REVERSE_SPLIT"),
+            ("0.3333333333333333", "0.3333333333333333", "OTHER"),
+            # non-multiples of 10 already normalized cleanly — must
+            # not regress (existing CONFIRMED set)
+            ("25", "25.0", "FORWARD_SPLIT"),
+            ("15", "15.0", "FORWARD_SPLIT"),
+            ("4", "4.0", "FORWARD_SPLIT"),
+            ("1.5", "1.5", "FORWARD_SPLIT"),
+            ("1.998", "1.998", "STOCK_DISTRIBUTION"),
+        ],
+    )
+    def test_registry_factor_canonicalization(self, tmp_path,
+                                              yaml_factor, raw, cls):
+        reg = self._yaml_registry(tmp_path, [
+            "  - ticker: T",
+            "    ex_date: \"2024-06-26\"",
+            f"    factor: \"{yaml_factor}\"",
+            f"    canonical_event_class: {cls}",
+            "    evidence_ref: ev",
+        ])
+        ev = ProviderEvent(ex_date=date(2024, 6, 26), factor_raw=raw,
+                           provider_event_type="Stock Splits")
+        ce = classify_event("T", ev, reg)
+        assert ce.canonical_event_class == cls
+        assert ce.classification_status == "CONFIRMED"
+        assert ce.classification_evidence_ref == "ev"
+        if cls in ("FORWARD_SPLIT", "REVERSE_SPLIT"):
+            assert ce.share_count_factor == Decimal(raw)
+            assert ce.share_factor_status == "CONFIRMED"
+
+    def test_registry_lookup_key_form(self, tmp_path):
+        """Both key sides land on the canonical no-exponent form:
+        str(Decimal('50.0').normalize()) is '5E+1' — the key must be
+        'T|2024-06-26|50'."""
+        reg = self._yaml_registry(tmp_path, [
+            "  - ticker: T",
+            "    ex_date: \"2024-06-26\"",
+            "    factor: \"50\"",
+            "    canonical_event_class: FORWARD_SPLIT",
+            "    evidence_ref: ev",
+        ])
+        assert str(Decimal("50.0").normalize()) == "5E+1"  # the bug
+        assert "T|2024-06-26|50" in reg._entries
+        hit = reg.lookup("T", date(2024, 6, 26), Decimal("5E+1"))
+        assert hit is not None
+        assert hit["canonical_event_class"] == "FORWARD_SPLIT"
+
+    def test_real_evidence_yaml_multiple_of_ten(self):
+        """The shipped config/event_evidence.yaml confirms all
+        multiple-of-10 corpus splits (CMG-50, NVDA-10, AMZN-20, ...)."""
+        from pathlib import Path
+
+        reg = EvidenceRegistry.from_yaml(
+            Path(__file__).resolve().parents[2]
+            / "config" / "event_evidence.yaml"
+        )
+        cases = [
+            ("CMG", date(2024, 6, 26), "50.0"),
+            ("NVDA", date(2024, 6, 10), "10.0"),
+            ("AVGO", date(2024, 7, 15), "10.0"),
+            ("MSTR", date(2024, 8, 8), "10.0"),
+            ("SMCI", date(2024, 10, 1), "10.0"),
+            ("LRCX", date(2024, 10, 3), "10.0"),
+            ("COKE", date(2025, 5, 27), "10.0"),
+            ("KLAC", date(2026, 6, 12), "10.0"),
+            ("AMZN", date(2022, 6, 6), "20.0"),
+            ("GOOGL", date(2022, 7, 18), "20.0"),
+            ("GOOG", date(2022, 7, 18), "20.0"),
+            ("BRK-B", date(2010, 1, 22), "50.0"),
+        ]
+        for ticker, exd, raw in cases:
+            ev = ProviderEvent(ex_date=exd, factor_raw=raw,
+                               provider_event_type="Stock Splits")
+            ce = classify_event(ticker, ev, reg)
+            assert ce.canonical_event_class == "FORWARD_SPLIT", ticker
+            assert ce.classification_status == "CONFIRMED", ticker
+
 
 # ---------------------------------------------------------------- engine
 
