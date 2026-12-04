@@ -2086,7 +2086,7 @@
     "id": "P31-UP3",
     "title": "Fix BRK-B yaml ex_date 2010-01-22→2010-01-21 (provider/SEC/CME all confirm Jan 21; yaml wrong) + evidence_ref wording + test_marketdata.py:386 case + re-ingest BRK-B to CONFIRMED",
     "role": "executor",
-    "status": "in_progress",
+    "status": "done",
     "depends_on": [
       "P31-UP2"
     ],
