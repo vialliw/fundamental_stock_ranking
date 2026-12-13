@@ -2,19 +2,19 @@
 
 | Field | Value |
 |---|---|
-| Spec version | v3 |
+| Spec version | v4 |
 | Date | 2026-12-13 |
-| Status | FOR REVIEW |
-| Depends-on | P3.9 ACCEPTED; GitHub issue #1; v1 review-1 (C1–C5 + D1–D7 applied); v2 review-2 (C1–C5 + cleanups applied) |
+| Status | APPROVED WITH REQUIRED CLEANUPS — review-3 cleanups C1–C3 applied in v4 |
+| Depends-on | P3.9 ACCEPTED; GitHub issue #1; v1 review-1 (C1–C5 + D1–D7 applied); v2 review-2 (C1–C5 + cleanups applied); v3 review-3 (APPROVE WITH REQUIRED CLEANUPS — C1–C3 applied) |
 | Architecture source | Audit report (code-level, evidence-cited) + issue #1 remediation spec |
-| Reviewed-by | ChatGPT external review (thread: Draft GitHub Reply, `c/6b1d85f0-66a8-83eb-9196-01b2ec641175`) |
+| Reviewed-by | ChatGPT external review (thread 1: Draft GitHub Reply, `c/6b1d85f0-66a8-83eb-9196-01b2ec641175` — context limit reached; thread 2: `c/6b1f1467-4d88-83eb-931d-e0c4bc94bd0d`) |
 | Governance | Single milestone spec covering tasks P5-T1…P5-T7 + verification gate; per-task completion evidence inside one implementation report chain |
 
 ## Context & Objective
 
 A code-level audit (verdict **PARTIAL**) established that the system has a sound fact-level PIT selection core (`filed <= analysis_date`, latest-filed-wins per fact) but does **not** provide immutable filing snapshots, reproducible historical rankings, or strict point-in-time ranking across the whole pipeline. GitHub issue #1 defines thirteen remediation sections; this milestone implements all of them.
 
-**Binding principles carried through both reviews:**
+**Binding principles carried through all reviews:**
 - Deterministic ordering is not chronological correctness — fallback ordering is labelled, never claimed as chronology.
 - Inferred membership is not verified PIT membership — reconstructed evidence carries confidence labels; unverified outputs are `reconstructed`, never `pit_strict`.
 - Inferred amendment scope is not proof of replacement semantics — links/scope classes are descriptive; replacement follows the fact-status model only.
@@ -104,7 +104,12 @@ A code-level audit (verdict **PARTIAL**) established that the system has a sound
 - **R10. Annual-duration eligibility (both conditions required — no fp bypass).** A duration fact is annual-eligible iff:
   (a) `annual_min_days <= end_date - start_date <= annual_max_days` (config; defaults 300/380 — covers 53-week years), **and**
   (b) `end_date` equals the issuer's **authoritative FY end** for that `fy` (R11). Facts failing (b) are `transition_or_stub`-logged and excluded; `fp=="FY"` alone is **not** sufficient.
-- **R11. Authoritative period resolution (review-2 C3).** Per `(cik, fy)`: the authoritative FY end = the **modal `end_date`** among that issuer's `fp="FY"` annual-duration facts, cross-checked against `filings.report_date` for the base-form annual filing where available; disagreement between modal fact end and report_date is logged. The **canonical annual window** = `(fy_start = prior_year_end+1d or modal start, fy_end = authoritative end)`. If multiple eligible `(start,end)` windows survive for one `(cik,ticker,metric,fy)`: only the window whose `end_date` = authoritative FY end is canonical; other windows remain available for comparative/diagnostic use but never compete for the canonical FY metric. Two eligible same-end different-start facts: **longer duration preferred**; then ordering rule R12. If the authoritative end cannot be established → the fy group is classified `ambiguous_period`, excluded from canonical output, and reported.
+- **R11. Authoritative period resolution (review-2 C3; tightened per review-3 C1).** Per `(cik, fy)`: the authoritative FY end = the **modal `end_date`** computed over the issuer's `fp="FY"` facts that satisfy the R10(a) duration window, **with the following population and tie rules**:
+  - **Eligible population:** all deduplicated (R31 identity) duration facts for the CIK with `fp="FY"` and R10(a) duration — pooled across concepts/metrics and accessions, because the FY end is an issuer-period property, not a per-metric one. Dimensional/segment facts (non-default dimensional context) are **excluded** from the population; duplicate contexts collapse to one vote per distinct fact identity.
+  - **Tie handling:** if two `end_date`s tie for the mode, prefer the date that matches the base-form annual filing's `filings.report_date`; if the tie is unresolved (no report_date match), prefer the **latest** `end_date` deterministically and record `fy_end_tie=true` on the resolution evidence.
+  - **Modal-vs-report_date conflict:** when the modal `end_date` disagrees with `filings.report_date` for the base-form annual filing, the **filing's `report_date` wins** (the issuer-declared period end outranks fact-derived mode); the disagreement is logged with both values + evidence. If `report_date` is unavailable and no unambiguous mode exists → the fy group is classified `ambiguous_period`, excluded from canonical output, and reported.
+  - **Evidence preservation:** the resolution record `(cik, fy, population_count, modal_end, report_date, rule_applied, fact_identity_sample)` is persisted per `(cik,fy)` so the authoritative end is auditable and reproducible.
+  - The **canonical annual window** = `(fy_start = prior_year_end+1d or modal start, fy_end = authoritative end)`. If multiple eligible `(start,end)` windows survive for one `(cik,ticker,metric,fy)`: only the window whose `end_date` = authoritative FY end is canonical; other windows remain available for comparative/diagnostic use but never compete for the canonical FY metric. Two eligible same-end different-start facts: **longer duration preferred**; then ordering rule R12. If the authoritative end cannot be established → `ambiguous_period` as above.
 - **R12. Ordering + chronology labels.** Winner within the canonical window = latest `filed`; same-`filed` → `acceptance_datetime` (from `filings`); absent → `accession_number` with `ordering_fallback='accession'` recorded on the provenance row — labelled ordering fallback, not claimed chronology.
 - **R13.** Instant class: grouped by `(cik,ticker,metric_name,fy,instant_date)`; same winner rules. Value + provenance (`source_accn`, `source_form`, `source_filing_date`, `fp`, `ordering_fallback`) from the same winning row (DEC-009 invariant).
 
@@ -128,7 +133,7 @@ A code-level audit (verdict **PARTIAL**) established that the system has a sound
 - **R23. Lifecycle transitions.** `running → completed` only after all required outputs + manifests pass validation; `running → failed` on error (`error_summary`); `completed → superseded` only when the replacement run itself passed publication validation, in one atomic operation; `legacy_unverified` is terminal. Default readers select only `status='completed'`; superseded/legacy retrievable explicitly; superseding never mutates the old run's stored outputs or manifests.
 - **R24.** `run_id` added to `fundamental_metrics`, `ranking_results`, `historical_scores`; legacy rows → synthesized run with `status='legacy_unverified'` — never presented as reproducible.
 - **R25.** `run_universe(run_id, ticker)`; `run_reference(run_id, factor, lower, upper, reference_blob)`.
-- **R26. `run_manifest` + canonical digest (review-2 C5).** Manifest contents: run_id, fact-set digest, fact count, selected fact **identity-key list** (or its content-addressed storage key when too large for a row), code/parser version, config/mapping hashes. Digest = sha256 over the canonically serialized, sorted list of per-fact `identity_key + content_hash`; the reconstruction test rebuilds the digest by re-executing the run's recorded input query and compares — proven reproducibility, not just matching hashes.
+- **R26. `run_manifest` + canonical digest (review-2 C5; tightened per review-3 C2).** Manifest contents: run_id, fact-set digest, fact count, selected fact **identity-key list** (or its content-addressed storage key when too large for a row), code/parser version, config/mapping hashes. Digest = sha256 over the canonically serialized, sorted list of per-fact `identity_key + content_hash`. **Every material input must be identified by an immutable or recoverable version** — a hash alone is insufficient: for each input class the manifest records where the input is recoverable (raw_artifacts key for source payloads; immutable table/coordinate for facts, universe, reference distribution, governance map version, scoring config version, code `git_commit`). An input that cannot be recovered from its manifest entry makes the run `non_reproducible`-labelled, not `pit_strict`-reproducible. The reconstruction test rebuilds the digest by re-executing the run's recorded input query and compares (AC22).
 - **R27.** Run-comparison command: two `run_id`s same `analysis_date` → diff report.
 
 **Migration safety contract (applies to T3/T4/T5 mutations):**
@@ -149,8 +154,9 @@ A code-level audit (verdict **PARTIAL**) established that the system has a sound
 - **R36. Bitemporal membership.** `company_membership(ticker, valid_from, valid_to NULL, recorded_at, confidence ∈ {verified, reconstructed, unknown}, source)`. Re-entry → new interval; removal closes `valid_to`. Overlapping intervals for the same ticker resolve deterministically by confidence precedence `verified > reconstructed > unknown`, then latest `valid_from`.
 - **R37. Backfill (D3):** preference order — (1) historical universe config snapshots, (2) git history, (3) recorded change logs, (4) earliest fact `filed` as weak proxy only (confidence ≤ `reconstructed`). Never presented as verified entry.
 - **R38.** PIT resolution: `valid_from <= T < COALESCE(valid_to,∞)` AND `recorded_at <= T`; unverified-membership outputs labelled `reconstructed`.
-- **R39. `pit_strict` five conditions:** facts ≤ T; membership valid+known ≤ T; metadata ≤ T; applicable governance mapping + methodology version; reference distribution without future information.
+- **R39. `pit_strict` five conditions:** facts ≤ T; membership valid+known ≤ T; metadata ≤ T; applicable governance mapping + methodology version + scoring configuration each **effective AND knowable ≤ T** (R40a); reference distribution without future information.
 - **R40. pit_strict reference construction (review-2 C5 — now defined):** **as-of cross-sectional** — the reference distribution is computed at each historical date T over the T-eligible universe using only facts available ≤ T (the same construction `score_universe` uses on its as-of input). No rolling window, no imported current distribution. Governance mappings must be effective- AND knowledge-valid ≤ T, else the output is labelled `reconstructed`.
+- **R40a. Methodology/config time-validity (review-3 C3).** A `pit_strict` run at T requires the methodology version and scoring configuration to have been **effective** (applicable to that period) **and knowable** (created/recorded ≤ T — no retroactive definitions) at T. The applicable version must be recoverable from the run manifest (config/mapping hashes resolving to immutable artifacts or recorded versions). For the milestone's stored historical reruns, `methodology_version` is treated as a single fixed version covering the period — this is declared an **explicit limitation** recorded in the evidence pack, not implied PIT correctness; any future methodology/config change must record `effective_from`/`recorded_at` so the pit_strict test can enforce these bounds (AC16).
 - **R41.** `score_type ∈ {pit_strict, comparability}` on historical-score outputs; per-run reference persistence; exports label the type. `methodology_version` continuity does not imply score-type equivalence.
 
 ### P5-T7 — Amendment semantics + provenance depth
@@ -196,13 +202,13 @@ A code-level audit (verdict **PARTIAL**) established that the system has a sound
 - **AC13.** Identical-payload re-ingestion → 0 rows; changed-content → conflict record; interrupted+retried converges; dedupe migration staged/validated/restartable with before/after counts.
 - **AC14.** Shuffled input → identical values AND provenance.
 - **AC15.** PIT universe uses valid+known membership ≤ T; later additions don't alter earlier universes; add/remove/re-entry + confidence-precedence covered; unverified labelled `reconstructed`.
-- **AC16.** Strict-PIT invariance independently proven for future facts, companies, SIC change, governance-map change, future reference observations; pit_strict reference built per R40.
+- **AC16.** Strict-PIT invariance independently proven for future facts, companies, SIC change, governance-map change, future reference observations, **and a future configuration/methodology change** (a config/methodology version created after T must not alter the pit_strict result at T — R40a); pit_strict reference built per R40.
 - **AC17.** Partial amendment preserves unaffected facts+provenance; full restatement follows independently testable selection/status rules; `withdrawn` distinct from never-reported, excluded from selection, evidence+reason recorded; ambiguous link → no destructive replacement.
 - **AC18.** Amendment links carry confidence+rationale; multiple candidates preserved.
 - **AC19.** Current SIC/metadata changes don't alter strict-PIT results under effective- AND knowledge-time resolution; governance-map version per run.
 - **AC20.** Raw-cache replacement doesn't remove historical shares facts; shares normalization reads `sec_shares_facts`; coverage reconciliation documented before switch.
 - **AC21.** Content-addressed raw artifacts are write-once; overwrite attempt preserves original (test).
-- **AC22.** Reproducibility test rebuilds a completed run from manifest inputs (R26 digest procedure).
+- **AC22. Reproducibility test (review-3 C2).** An independent rebuild using only the recorded run-manifest inputs must reproduce the completed run, comparing at minimum: selected fact identities + content hashes; universe membership + score type; reference distribution + applicable config/mapping versions; per-ticker factor values, composite scores, and final ranks; and the relevant provenance fields (`source_accn`, `source_filing_date`, `period_end`, `ordering_fallback`). **Exact equality required on deterministic fields** (identities, hashes, membership, ranks, provenance strings); per-ticker factor values/scores compared with an explicit documented float tolerance (default rel-tol 1e-9). **Any mismatch fails the test** — no warning-only outcome. Manifest entries must resolve to recoverable inputs (R26); an unrecoverable input fails the test.
 - **AC23.** Full baseline executed chunked — `sum(chunks)==collected==all PASS`; executed counts reported; new task tests green.
 - **AC24.** Evidence pack incl. unresolved exceptions/limitations delivered.
 - **AC25.** Issue #1 Definition-of-done items 1–7 demonstrated → issue ready to close.
@@ -225,6 +231,16 @@ A code-level audit (verdict **PARTIAL**) established that the system has a sound
 | Cleanup: R48 shares | Coverage reconciliation required before canonical-source switch |
 | Cleanup: R18 legacy facts | Pre-manifest deletion prohibition |
 | Dependency table | Added (task → prerequisite mapping) |
+
+## Review-3 resolutions (changelog)
+
+Verdict: **APPROVE WITH REQUIRED CLEANUPS** (artifact: `docs/tasks/P5_sec_pit_integrity_remediation_review3.md`).
+
+| Finding | Change |
+|---|---|
+| C1 R11 FY-end population/ties | R11 expanded: eligible population defined (fp="FY" R10(a)-duration facts, deduped identity, dimensional contexts excluded); deterministic tie rules (report_date match → latest end_date, `fy_end_tie` flag); report_date **wins** over modal end on conflict; `ambiguous_period` if no reliable end; per-(cik,fy) resolution evidence persisted |
+| C2 AC22 rebuild-comparison | R26: manifest must identify immutable/recoverable versions of every material input (hash alone insufficient; unrecoverable input → `non_reproducible` label). AC22: independent rebuild compares fact identities+hashes, universe+score type, reference+config/mapping versions, per-ticker factors/scores/ranks, provenance fields; exact equality on deterministic fields, documented float tolerance (1e-9) on values; mismatch fails the test |
+| C3 methodology/config PIT | R39 fifth condition tightened (methodology + scoring config effective AND knowable ≤ T); new R40a defines effective/knowledge-time requirements + manifest recoverability; fixed-methodology declared explicit limitation; AC16 extended with future config/methodology-change invariance test |
 
 ## Implementation notes / Expected output
 
