@@ -333,7 +333,8 @@ def _cmd_rank(args: argparse.Namespace) -> int:
         f"SELECT ticker, snapshot_date, composite_score, data_quality_score, "
         f"methodology_version, snapshot_observation_count "
         f"FROM historical_scores_default "
-        f"WHERE methodology_version = ? AND snapshot_date IN ({placeholders})",
+        f"WHERE methodology_version = ? AND snapshot_date IN ({placeholders}) "
+        f"AND (score_type IS NULL OR score_type = 'comparability')",
         [ranking_cfg.methodology_version, *[str(d) for d in expected_dates]],
     )
     results = add_momentum(results, historical_df, ranking_cfg, analysis_date)
@@ -667,7 +668,8 @@ def _cmd_pipeline(args: argparse.Namespace) -> int:
         f"SELECT ticker, snapshot_date, composite_score, data_quality_score, "
         f"methodology_version, snapshot_observation_count "
         f"FROM historical_scores_default "
-        f"WHERE methodology_version = ? AND snapshot_date IN ({placeholders})",
+        f"WHERE methodology_version = ? AND snapshot_date IN ({placeholders}) "
+        f"AND (score_type IS NULL OR score_type = 'comparability')",
         [ranking_cfg.methodology_version, *[str(d) for d in expected_dates]],
     )
     results = add_momentum(results, historical_df, ranking_cfg, analysis_date)
@@ -1217,17 +1219,24 @@ def _cmd_historical(args: argparse.Namespace) -> int:
     db = DuckDBManager(app.storage.database)
     analysis_date = datetime.strptime(args.date, "%Y-%m-%d").date() if args.date else date.today()
 
-    # Freeze the reference distribution from the current universe (R2)
-    metrics = MetricsEngine(db, app_config=app, analysis_date=analysis_date).calculate()
-    if metrics.empty:
-        print("historical: no metrics available for reference date; run metrics first")
-        db.close()
-        return 1
-    frozen_ref = compute_frozen_reference(metrics, ranking_cfg)
-
-    historical = reconstruct_historical_scores(
-        db, analysis_date, ranking_cfg, app, frozen_ref
-    )
+    score_type = getattr(args, "score_type", "comparability")
+    metrics = None
+    if score_type == "pit_strict":
+        from .ranking.historical import reconstruct_pit_strict
+        historical = reconstruct_pit_strict(
+            db, analysis_date, ranking_cfg, app
+        )
+    else:
+        # Freeze the reference distribution from the current universe (R2)
+        metrics = MetricsEngine(db, app_config=app, analysis_date=analysis_date).calculate()
+        if metrics.empty:
+            print("historical: no metrics available for reference date; run metrics first")
+            db.close()
+            return 1
+        frozen_ref = compute_frozen_reference(metrics, ranking_cfg)
+        historical = reconstruct_historical_scores(
+            db, analysis_date, ranking_cfg, app, frozen_ref
+        )
     if historical.empty:
         print(f"historical: no historical scores produced for {analysis_date}")
         db.close()
@@ -1248,6 +1257,9 @@ def _cmd_historical(args: argparse.Namespace) -> int:
     # P1.2: optionally run momentum + quadrant + store ranking_results
     required = {"historical"}
     if getattr(args, "with_momentum", False):
+        if metrics is None:
+            metrics = MetricsEngine(
+                db, app_config=app, analysis_date=analysis_date).calculate()
         results = score_universe(metrics, ranking_cfg, analysis_date)
         results = add_momentum(results, historical, ranking_cfg, analysis_date)
         results = add_quadrant_columns(results, ranking_cfg)
@@ -1389,6 +1401,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     historical.add_argument("--skip-valuation", action="store_true", default=False,
                             help="Skip the valuation stage; store explicit FALSE markers (P3.2)")
+    historical.add_argument(
+        "--score-type", choices=["comparability", "pit_strict"],
+        default="comparability",
+        help="P5-T6 R41: comparability = frozen-reference series (default); "
+             "pit_strict = membership@T universe + as-of cross-sectional "
+             "reference (R39/R40)")
 
     prices = sub.add_parser("prices", help="Fetch market prices + reconstruct canonical closes (P3.1)")
     prices.add_argument("--start", type=str, default=None, help="Window start YYYY-MM-DD")

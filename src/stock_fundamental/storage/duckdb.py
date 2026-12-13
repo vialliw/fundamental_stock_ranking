@@ -393,9 +393,38 @@ class DuckDBManager:
             )
             """
         )
+        # P5-T6 R36: bitemporal universe membership intervals.
+        self._con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS company_membership (
+                ticker TEXT,
+                valid_from DATE,
+                valid_to DATE,
+                recorded_at TIMESTAMP,
+                confidence TEXT,
+                source TEXT
+            )
+            """
+        )
+        # P5-T6 R41: score-type separation — pit_strict and comparability
+        # coexist, so uniqueness gains score_type (migrate the old index).
+        self._con.execute(
+            "ALTER TABLE historical_scores "
+            "ADD COLUMN IF NOT EXISTS score_type TEXT"
+        )
+        self._con.execute(
+            "ALTER TABLE historical_scores "
+            "ADD COLUMN IF NOT EXISTS membership_label TEXT"
+        )
+        self._con.execute(
+            "UPDATE historical_scores SET score_type='comparability' "
+            "WHERE score_type IS NULL"
+        )
+        self._con.execute("DROP INDEX IF EXISTS idx_historical_scores_unique")
         self._con.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_historical_scores_unique "
-            "ON historical_scores (ticker, snapshot_date, methodology_version)"
+            "ON historical_scores (ticker, snapshot_date, methodology_version, "
+            "score_type)"
         )
 
         self._con.execute(
@@ -1606,6 +1635,16 @@ class DuckDBManager:
             f"AND run_id IS NOT DISTINCT FROM ?",
             [*map(str, dates), str(versions[0]), run_id],
         )
+        if "score_type" not in df.columns:
+            df["score_type"] = "comparability"
+        if "membership_label" not in df.columns:
+            df["membership_label"] = None
+        for col in ("composite_score", "growth_score", "profitability_score",
+                    "cash_generation_score", "balance_sheet_score",
+                    "shareholder_quality_score", "stability_score",
+                    "data_quality_score", "snapshot_observation_count"):
+            if col not in df.columns:
+                df[col] = None
         self._con.register("historical_df", df)
         self._con.execute(
             """
@@ -1614,14 +1653,16 @@ class DuckDBManager:
                 composite_score, growth_score, profitability_score,
                 cash_generation_score, balance_sheet_score,
                 shareholder_quality_score, stability_score,
-                data_quality_score, snapshot_observation_count, run_id
+                data_quality_score, snapshot_observation_count, run_id,
+                score_type, membership_label
             )
             SELECT
                 ticker, snapshot_date, methodology_version,
                 composite_score, growth_score, profitability_score,
                 cash_generation_score, balance_sheet_score,
                 shareholder_quality_score, stability_score,
-                data_quality_score, snapshot_observation_count, run_id
+                data_quality_score, snapshot_observation_count, run_id,
+                score_type, membership_label
             FROM historical_df
             """
         )
