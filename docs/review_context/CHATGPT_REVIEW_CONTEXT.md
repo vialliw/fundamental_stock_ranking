@@ -2017,3 +2017,10 @@ repaired baseline hash `a8808e07`. P1.0/legacy rows intact: 4,502 rows
 (2,250 P1.0-tagged + 2,252 NULL-version legacy). 591/591 tests.
 Phase 1 delivered; Phase 2 = OD4 activation, coverage push to 70%,
 momentum baseline accrual.
+
+# Current P5 Review State
+
+- Artifact: `docs/tasks/P5_sec_pit_integrity_remediation.md` v2 (commit pending below); review thread: "Draft GitHub Reply" (chatgpt `c/6b1d85f0-66a8-83eb-9196-01b2ec641175`).
+- Round 1: v1 submitted 2026-12-13 → verdict `STATUS: NEEDS_REVISION` (`docs/tasks/P5_sec_pit_integrity_remediation_review1.md`, relay artifact `rev/P5_sec_pit_integrity_remediation_v1_advices.md`).
+- v1 findings C1–C5 (4 BLOCKING + 1 HIGH) and all 7 open-decision rulings applied in v2 (see spec changelog); v2 resubmitted 2026-12-13 — pending reviewer verdict.
+- Governance deviation (one-off, disclosed): file-upload control unavailable in relay this session → spec submitted inline; review conducted in user-directed thread instead of `expert-cathy`.

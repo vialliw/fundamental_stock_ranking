@@ -2,19 +2,24 @@
 
 | Field | Value |
 |---|---|
-| Spec version | v1 |
+| Spec version | v2 |
 | Date | 2026-12-13 |
 | Status | FOR REVIEW |
-| Depends-on | P3.9 ACCEPTED; GitHub issue vialliw/fundamental_stock_ranking#1 (audit remediation scope, verbatim) |
+| Depends-on | P3.9 ACCEPTED; GitHub issue vialliw/fundamental_stock_ranking#1 (audit remediation scope, verbatim); P5 spec v1 review-1 verdict NEEDS_REVISION (C1–C5 applied) |
 | Architecture source | Audit report (code-level, evidence-cited) + issue #1 remediation spec |
-| Reviewed-by | ChatGPT external review (expert-cathy thread) |
+| Reviewed-by | ChatGPT external review (thread: Draft GitHub Reply, `c/6b1d85f0-66a8-83eb-9196-01b2ec641175`) |
 | Governance | Single milestone spec covering tasks P5-T1…P5-T7 + verification gate; per-task completion evidence inside one implementation report chain |
 
 ## Context & Objective
 
 A code-level audit (verdict **PARTIAL**) established that the system has a sound fact-level PIT selection core (`filed <= analysis_date`, latest-filed-wins per fact) but does **not** provide immutable filing snapshots, reproducible historical rankings, or strict point-in-time ranking across the whole pipeline. GitHub issue #1 defines thirteen remediation sections; this milestone implements all of them.
 
-The milestone is decomposed into seven implementation tasks and a closing verification gate. **Ordering is contractual**: snapshot protection (T4a) must land before any task that rewrites production fact/metric tables, or remediation itself destroys the history it is meant to protect.
+The milestone is decomposed into seven implementation tasks and a closing verification gate. **Ordering is contractual**: the protection floor (T4a) must land before any task that rewrites production fact/metric tables, or remediation itself destroys the history it is meant to protect. T1 is additive-only and carries its own backup/rollback procedure (review C-review binding control).
+
+**Review-1 binding principles now encoded as requirements:**
+- *Deterministic ordering is not chronological correctness* — fallback ordering is labelled, never claimed as chronology.
+- *Inferred membership is not verified PIT membership* — reconstructed membership carries a confidence label; unverified-membership outputs are labelled `reconstructed`, never `pit_strict`.
+- *Inferred amendment scope is not proof of replacement semantics* — amendment links and scope classes are descriptive evidence; replacement follows a fact-level status model only.
 
 ### Task map (issue § → task)
 
@@ -23,7 +28,7 @@ The milestone is decomposed into seven implementation tasks and a closing verifi
 | P5-T1 Filings registry repair | §1 | P0 |
 | P5-T2 Annual selection correctness (duration + same-day ordering) | §2, §10 | P0 |
 | P5-T3 period_end provenance | §3 | P0 |
-| P5-T4 Snapshot protection + run versioning | §4, §5 | P1 — lands early (see ordering) |
+| P5-T4 Snapshot protection + run versioning + migration safety | §4, §5 | P1 — T4a lands early |
 | P5-T5 Idempotent ingestion + dedupe | §8 | P1 |
 | P5-T6 PIT universe + score-type separation | §6, §7 | P1 |
 | P5-T7 Amendment semantics + metadata/TTM/shares provenance | §9, §11, §12 | P2 |
@@ -31,9 +36,7 @@ The milestone is decomposed into seven implementation tasks and a closing verifi
 
 ### Execution order
 
-`T1 → T4a (protection floor) → T2 → T3 → T5 → T4b (versioning) → T6 → T7 → GATE`
-
-T1 is additive-only (new `filings` rows, no fact mutation) and is safe before T4a. T4a = the minimal non-negotiable protection floor: stop destructive housekeeping of outputs and stop silent DELETE-replace of artifacts for historical dates; T4b adds the full versioning machinery.
+`T1 → T4a (protection floor + operational freeze) → T2 → T3 → T5 → T4b (versioning) → T6 → T7 → GATE`
 
 ## Inputs (authoritative)
 
@@ -50,144 +53,176 @@ T1 is additive-only (new `filings` rows, no fact mutation) and is safe before T4
 | `src/stock_fundamental/fundamentals/classification.py` `classify(sic, as_of)` + `sic_sectors.yaml` | Effective-dated label machinery (already exists) |
 | `src/stock_fundamental/valuation/normalize.py` `normalize_shares_outstanding_db` | Shares rebuild path |
 | `config/universe.yaml` (`load_universe_config().effective_tickers`) | Universe definition (flat, undated) |
-| Live SEC endpoints `data.sec.gov/submissions/CIK…json`, `…/files` aux payloads | Real payload shapes |
-| `data/fundamentals.duckdb` (production, R2-synced) | Migration/repair target — **file backup taken before any mutation** |
+| Live SEC endpoints `data.sec.gov/submissions/CIK…json`, `submissions/<files[i].name>` aux payloads | Real payload shapes |
+| `data/fundamentals.duckdb` (production, R2-synced) | Migration/repair target — **file backup + restore-verified checksum required before any mutation (C2)** |
 
 ## R0 — Verified findings (evidence captured 2026-12-12/13)
 
-1. `parse_recent_filings` reads `submissions.get("recent")` (filings.py:23). Live payload nests at `submissions["filings"]["recent"]`. AAPL live probe: **0 filings parsed vs 1,002 present**; plus `filings.files=[{name: CIK0000320193-submissions-001.json, filingCount: 1287, filingFrom: 1994-01-26, filingTo: 2015-10-07}]` — aux files exist and must be consumed for full backfill.
-2. `_latest_filing_date` (pipeline.py:20-30) has the same shape bug and filters `form ∈ {"10-K","10-Q"}` exactly — `10-K/A` never triggers refresh. Returns `None` today → `_should_refresh_companyfacts` always True → refresh happens by accident, not design.
-3. `filings` schema (duckdb.py): `(cik, accession_number) PK, form, filing_date, report_date, acceptance_datetime TIMESTAMP, primary_document, is_amendment`; `INSERT OR REPLACE` (duckdb.py:1093). Production `filings` n=**93** (all P3.8 provenance) vs **41,745** distinct accessions in `normalized_facts` (~99.9% uncovered).
-4. `normalized_facts` n=9,528,815 with **1,877,143 duplicate groups / 7,559,927 excess rows (~79%)**; ADTN alone 2,514 groups. `raw_facts` n=83,544,565. Both plain `INSERT`, no dedupe key, no caller-level transaction (duckdb.py:1116-1144).
-5. `_pivot_yearly` (metrics.py:111-121): candidates `form=="10-K" OR fp=="FY"`; sort `[cik,ticker,metric_name,fy,filed]`; `groupby(...).last()`. ADTN 10-K/A (filed 2025-05-20) emits **two** `fy=2024, fp=FY` revenue facts — full-year $922.72M and Q4-only $242.852M — identical filed; winner decided by insertion order. No duration discrimination.
-6. `period_end` bug: facts-stage `period_end = end_date.fillna(instant_date)` (metrics.py:99) is correct, but the melt overwrites `long["period_end"] = long["available_date"]` (metrics.py:755) where `available_date = cik_facts["available_date"].max()` — the **company-level** latest filed stamp (metrics.py:400,610). Production: `period_end == available_date` in 100% of 450,248 rows; `== source_filing_date` in only 36,506/259,468 annual rows (14%).
-7. `prune_old_data` (duckdb.py:1204-1225) deletes facts `fy < min_fy` and metrics/rankings `analysis_date < MAX(analysis_date) − 7 days`; `housekeep` = prune + compact, invoked at cli.py:614-615 (`pipeline` cmd). **Unexplained**: production DB retains 24 metric / 27 ranking analysis_dates back to 2026-08-29 — pruning is not actually biting (DB may be a synced artifact; must be root-caused in T4 before relying on retention code).
-8. `store_ranking` (scorer.py:435) does `DELETE FROM ranking_results WHERE analysis_date=?` then INSERT — historical artifacts silently replaced on rerun. Same pattern for `fundamental_metrics` and `historical_scores` (version-scoped DELETE + INSERT, duckdb.py:1179-1190).
-9. `historical_scores` unique index `idx_historical_scores_unique(ticker, snapshot_date, methodology_version)` — blocks run coexistence; schema migration required for versioning.
-10. `companies` n=1,133, `INSERT OR REPLACE`, `active BOOLEAN` only — no `valid_from`/membership history. Universe = `config/universe.yaml` flat list via `effective_tickers`.
-11. `historical` cmd (cli.py:1075-1102): `compute_frozen_reference` over **current** metrics → `reconstruct_historical_scores` → `store_historical_scores`. Reference distribution not persisted; past scores incorporate future cross-sectional information by design (comparability, not PIT).
-12. `build_ttm` (periods.py:168-216) emits `source_accn=None` (DEC-010); component-quarter accessions are computed but not persisted.
-13. `normalize_shares_outstanding_db` (normalize.py:80-108) `DELETE FROM normalized_facts WHERE metric_name='shares_outstanding'` — **all tickers, no cik filter** — then reinserts from current cache, in a transaction. `sec_shares_facts` is the immutable exception (content-hash `fact_id`, first-write-wins, verified byte-identical rerun).
-14. `classify(sic, as_of)` effective-dated label overlay already exists (P3.6, classification.py) — the gap is versioning of the **company→SIC assignment** (`companies.sic` is a single current value), not the mapping.
-15. RawStore writes one JSON per CIK (`{endpoint}/{key}.json` + `.meta`), overwritten on refresh; `companyfacts_mode="r2"` pushes to R2 and deletes locally — no versioned raw artifacts.
-16. SEC submissions aux files are sibling payloads at `submissions/{files[i].name}` under `data.sec.gov` (same host/path convention as the main document).
+1. `parse_recent_filings` reads `submissions.get("recent")` (filings.py:23). Live payload nests at `submissions["filings"]["recent"]`. AAPL live probe: **0 filings parsed vs 1,002 present**; plus `filings.files=[{name: CIK0000320193-submissions-001.json, filingCount: 1287, filingFrom: 1994-01-26, filingTo: 2015-10-07}]` — aux files exist and are consumed for **full available history** (ruling D7).
+2. `_latest_filing_date` (pipeline.py:20-30) has the same shape bug and filters `form ∈ {"10-K","10-Q"}` exactly — `10-K/A` never triggers refresh. Returns `None` today → `_should_refresh_companyfacts` always True → refresh happens by accident.
+3. `filings` schema: `(cik, accession_number) PK, form, filing_date, report_date, acceptance_datetime TIMESTAMP, primary_document, is_amendment`; `INSERT OR REPLACE` (duckdb.py:1093). Production `filings` n=**93** vs **41,745** distinct fact accessions (~99.9% uncovered).
+4. `normalized_facts` n=9,528,815 with **1,877,143 dup groups / 7,559,927 excess rows (~79%)**; `raw_facts` n=83,544,565. Plain `INSERT`, no dedupe key, no caller-level transaction.
+5. `_pivot_yearly` (metrics.py:111-121): candidates `form=="10-K" OR fp=="FY"`; sort `[cik,ticker,metric_name,fy,filed]`; `groupby().last()`. ADTN 10-K/A (filed 2025-05-20) emits **two** `fy=2024, fp=FY` revenue facts — full-year $922.72M and Q4-only $242.852M — identical filed; winner decided by insertion order.
+6. `period_end` bug: facts-stage `end_date`/`instant_date` correct (metrics.py:99); melt overwrites `long["period_end"]=long["available_date"]` (metrics.py:755); `available_date` = company-level max filed (metrics.py:400,610). Production: `period_end == available_date` 100%; `== source_filing_date` only 14% of annual rows.
+7. `prune_old_data` (duckdb.py:1204-1225) deletes facts `fy<min_fy` and metrics/rankings `analysis_date < MAX-7d`; `housekeep` = prune+compact, invoked at cli.py:614-615. **Unexplained**: production retains 24 metric / 27 ranking dates to 2026-08-29 — pruning is not biting; root-cause required in T4 before relying on retention code.
+8. `store_ranking` (scorer.py:435) `DELETE WHERE analysis_date=?` then INSERT — silent artifact replacement. Same pattern for metrics and `historical_scores` (duckdb.py:1179-1190).
+9. `historical_scores` unique index `idx_historical_scores_unique(ticker,snapshot_date,methodology_version)` — migration required for run coexistence.
+10. `companies` n=1,133, `INSERT OR REPLACE`, `active` only — no membership history. Universe = `config/universe.yaml` flat list.
+11. `historical` cmd (cli.py:1075-1102): frozen reference from **current** metrics → `reconstruct_historical_scores` → store; reference not persisted; comparability-by-design, not PIT.
+12. `build_ttm` (periods.py:168-216): `source_accn=None` (DEC-010); components computed, not persisted.
+13. `normalize_shares_outstanding_db` (normalize.py:80-108): `DELETE WHERE metric_name='shares_outstanding'` (all tickers) + reinsert in txn; `sec_shares_facts` is immutable (fact_id first-write-wins, byte-identical rerun verified).
+14. `classify(sic, as_of)` effective-dated overlay exists (P3.6); gap is company→SIC assignment versioning.
+15. RawStore: one JSON per CIK overwritten on refresh; `companyfacts_mode="r2"` pushes + deletes locally — no versioned artifacts.
 
 ## Requirements
 
-### P5-T1 — Filings registry repair
+### P5-T1 — Filings registry repair (additive-only)
 
-- **R1.** `parse_recent_filings` resolves the recent-filings array from `submissions["filings"]["recent"]` with a backward-compatible fallback to `submissions["recent"]`; preserves `accessionNumber, filingDate, reportDate, acceptanceDateTime, form, primaryDocument`; sets `is_amendment = "/A" in form`. Add `filingNumber` to the parsed row and to the `filings` table (additive column).
-- **R2.** New function to enumerate and fetch `submissions["filings"]["files"]` aux payloads (same `data.sec.gov/submissions/` path convention), parse identically, and union with `recent`.
-- **R3.** `_latest_filing_date`/`_should_refresh_companyfacts` use the corrected parse and treat forms by base-form membership: any form whose base (before `/A`) is in the watched set {10-K, 10-Q} triggers refresh. Watched set configurable (no Python-buried literals — add config key).
-- **R4.** Ingestion inserts the union of `recent` + aux-file filings for every company.
-- **R5.** Backfill command/script populates `filings` for the existing universe from cached/fetched submissions + aux files; produces a coverage report (distinct fact accessions vs registry rows, documented exceptions e.g. accessions from deleted filings).
-- **R6.** Amendment provenance reporting derives amendment counts from fact-level `form` containing `/A` directly (not solely from a `filings` join) so a partially populated registry cannot report zero amendments.
+- **R1.** `parse_recent_filings` resolves the recent array from `submissions["filings"]["recent"]` with backward-compatible fallback to `submissions["recent"]`; preserves `accessionNumber, filingDate, reportDate, acceptanceDateTime, form, primaryDocument, fileNumber`; sets `is_amendment = "/A" in form`. `filings` gains `filing_number` (additive column).
+- **R2.** Aux payload support: enumerate `submissions["filings"]["files"]`, fetch `submissions/<files[i].name>` from `data.sec.gov`, parse identically, union with `recent`. **Full available history** (ruling D7) — no bounded window.
+- **R3.** Refresh triggers use the corrected parse; watched forms matched by **base form** (strip `/A`): `{10-K, 10-Q}` from config key (no Python-buried literal). An amendment-only filing triggers refresh.
+- **R4.** Ingestion inserts union of `recent` + aux filings for every company.
+- **R5.** Backfill command populates `filings` for the universe (all aux files); produces coverage report vs distinct fact accessions with documented exceptions. Coverage denominator = distinct `accn` in `normalized_facts` ∪ `raw_facts`; expected-unmatched classes enumerated (deleted/superseded filings, parser-skipped rows, non-XBRL accessions). If coverage cannot be completed, the report states incomplete coverage explicitly — no false full-reconciliation claim.
+- **R6.** Amendment provenance reporting counts amendments from fact-level `form` containing `/A` directly — never solely via `filings` join.
+- **R7 (C-control).** T1 is **strictly additive**: no existing fact/metric row is rewritten. Because `insert_filings` uses `INSERT OR REPLACE`, the backfill first snapshots existing `filings` rows for the affected CIKs and records any changed rows in the migration log before replace.
+- **R8 (C-control).** T1 runs its own file backup + checksum before starting, and its rollback procedure restores that backup.
 
-### P5-T2 — Annual selection correctness (§2 + §10)
+### P5-T2 — Annual selection correctness (§2 + §10, strengthened per C1)
 
-- **R7.** Annual candidates restricted to annual-duration facts: duration facts require `end_date - start_date >= <config: annual_min_duration_days, default 300>`; instant facts (no start_date) pass.
-- **R8.** Latest-filed-wins selection is applied **within each `(cik, ticker, metric_name, fy, period-window)` group** — the winning annual fact is the latest-filed among eligible annual-duration facts; Q4-duration facts remain eligible only for quarterly/TTM paths.
-- **R9.** Deterministic ordering for equal `filed`: order by `acceptance_datetime` where available (join to `filings` on accn), then accn, then a documented stable key — never raw insertion order. Fallback rule documented when the filings join misses.
-- **R10.** Value and provenance (`source_accn`, `source_form`, `source_filing_date`, `fp`) carried from the same winning row (existing DEC-009/R1 invariant preserved).
-- **R11.** Production impact scan: enumerate `(ticker, metric_name, fy)` where the winning value changes under the new rule vs current logic; report count + impact on ranking inputs (ADTN FY2024 revenue must appear and resolve to $922,720,000).
+- **R9. Selection classes.** Duration facts and instant facts are separate selection classes; instant facts never compete with duration facts for a metric slot.
+- **R10. Annual-duration eligibility.** A duration fact is annual-eligible iff **both**:
+  (a) duration `end_date - start_date` within `[annual_min_days, annual_max_days]` (config; defaults 300/380 — covers 53-week years, excludes transitions), **and**
+  (b) fiscal-period alignment: the fact's `end_date` equals the issuer's fiscal period end for that `fy` (the modal `end_date` among that cik's same-`fy` duration facts), **or** the fact's `fp` is `"FY"`. Facts failing alignment but passing duration are logged as `transition_or_stub` and excluded.
+- **R11. Period-window grouping.** Within each `(cik, ticker, metric_name, fy)` group, eligible facts are clustered by `(end_date, duration_class)`; the winning fact is the latest-filed **inside the correct annual window** (`end_date` = the fy period end, duration class = annual). Quarterly-duration facts remain eligible only for quarterly/TTM paths. Comparative re-disclosures (earlier-period facts restated in later filings) participate normally in their own window group.
+- **R12. Ordering + chronology labels.** Winner per window = latest `filed`; same-`filed` ties resolved by `acceptance_datetime` (joined from `filings` on accn); if unavailable, by `accession_number` — and the result is labelled `ordering_fallback=accession` (recorded on the provenance row) rather than claimed as chronological precedence. Documented final stable key for full determinism.
+- **R13.** Value and provenance (`source_accn`, `source_form`, `source_filing_date`, `fp`, `ordering_fallback`) carried from the same winning row (DEC-009 invariant preserved).
 
-### P5-T3 — period_end provenance
+### P5-T3 — period_end provenance (strengthened per C1)
 
-- **R12.** `fundamental_metrics.period_end` = the winning fact's `end_date` (or `instant_date` for instants), carried through the same winning-row mechanism; `available_date` remains the company-level latest-filed stamp and is renamed/documented as such (column name may be kept for compatibility; semantics documented in DATA_PROVENANCE.md).
-- **R13.** TTM rows: `period_end` = latest component quarter end (max `end_date` of component facts); `available_date` = company-level stamp.
-- **R14.** Repair stored rows via join-back to `normalized_facts` on `(cik, accn, metric_name, fy)` where the join is unambiguous; log-and-skip rows where ambiguous; report repaired/skipped counts.
+- **R14.** `fundamental_metrics.period_end` = the winning fact's `end_date` (or `instant_date`), carried through the winning-row mechanism; `available_date` remains the company-level stamp (semantics documented in DATA_PROVENANCE.md).
+- **R15.** TTM rows: `period_end` = max component `end_date`; `available_date` = company-level stamp.
+- **R16. Repair identity (C1).** Stored-row repair uses the **complete fact identity** — `(cik, accn, metric_name, fy, concept, unit, start_date, end_date/instant_date, value)` — to join back to `normalized_facts` and recover the true `period_end`. Rows whose identity matches ≠1 fact remain **unrepaired and are individually reported**. The R14 `(cik,accn,metric,fy)` join from v1 is explicitly rejected: one accession can carry multiple duration variants for the same metric+fy — precisely this defect.
 
-### P5-T4 — Snapshot protection + run versioning
+### P5-T4 — Snapshot protection, run versioning, migration safety (C2)
 
 **T4a — protection floor (lands before T2/T3/T5 production writes):**
-- **R15.** `prune_old_data` no longer deletes `fundamental_metrics`/`ranking_results`/`historical_scores` by age in the normal pipeline path. Age-based deletion becomes an explicit, separately-invoked operator command with its own confirmation/logging. Fact pruning by `min_fy` may remain only if it cannot delete facts needed to reproduce retained analysis dates — otherwise it moves behind the same opt-in. **First root-cause** why production currently retains >7 days of dates and document the answer in the report.
-- **R16.** `store_ranking`, metrics store, `store_historical_scores`: a rerun for an existing `(analysis_date, methodology_version)` must not silently replace rows — either refuse (`fail-fast` with an explicit `--overwrite`/`--recompute` flag) or write under a new run identity. Chosen semantics is an **open decision** below.
+- **R17.** `prune_old_data` performs **no age-based deletion** of `fundamental_metrics`/`ranking_results`/`historical_scores` in the normal pipeline path. Fact deletion is likewise removed from the automatic path: retained runs must keep the fact history needed to reproduce them (C-review: R15 must protect facts as well as derived snapshots).
+- **R18.** Intentional deletion only via an explicit operator command that: displays affected runs + dependent facts, requires recorded operator confirmation, checks the deletion does not break reproducibility of retained runs, and writes a deletion log. Retention default = **retain everything needed to reproduce retained runs** (ruling D5; no default age window).
+- **R19.** Root-cause and document why production currently retains >7 days of `analysis_date`s despite the prune code.
+- **R20. Rerun semantics — MULTI-RUN (ruling D1).** A rerun for an existing `(analysis_date, methodology_version)` creates a **new run**; the previous run is marked `superseded` but remains stored and queryable. `--recompute` is an operator acknowledgement flag, not deletion permission. A failed run is recorded but never published as completed.
+- **R21. Operational freeze.** During T4/T5 migrations, no concurrent pipeline/ranking/housekeeping may mutate the production DB; enforcement via a documented lock procedure (single-writer file lock already exists — migration holds it exclusively).
 
-**T4b — versioning:**
-- **R17.** New `runs` table: `run_id` (uuid), `analysis_date`, `methodology_version`, `started_at`, `config_hash`, `xbrl_mapping_hash`, `universe_hash`, `reference_distribution_hash` (nullable until T6), `git_commit`, `source` (command line).
-- **R18.** `run_id` added to `fundamental_metrics`, `ranking_results`, `historical_scores` (schema migration; existing rows get a synthesized legacy `run_id`). `historical_scores` unique index extended/dropped accordingly so same-date runs coexist.
-- **R19.** Universe snapshot per run: persisted table `run_universe(run_id, ticker)` capturing membership actually used.
-- **R20.** Reference distribution persistence: the frozen reference used for comparability scoring stored per run (e.g. `run_reference(run_id, factor, lower, upper, reference_blob)`).
-- **R21.** `fact_runs`/manifest: per-run record of input fact content hash (e.g. sha256 over the fact-set digest) enabling two runs to be compared.
-- **R22.** Explicit run-comparison command: given two `run_id`s for the same `analysis_date`, report differing rows/metrics.
+**T4b — run lifecycle + versioning:**
+- **R22. `runs` table:** `run_id` (uuid), `analysis_date`, `methodology_version`, `status ∈ {running, completed, failed, superseded}`, `started_at`, `completed_at`, `supersedes_run_id`, `error_summary`, `git_commit`, `config_hash`, `xbrl_mapping_hash`, `universe_hash`, `reference_distribution_hash`, `fact_manifest_hash`, `source` (command line).
+- **R23. Publication contract.** A run is `completed` only after all required outputs and manifests pass validation; readers must not mistake `running`/`failed` runs for completed snapshots (query helpers filter `status='completed'` by default). Superseding a run does not change its stored outputs.
+- **R24.** `run_id` added to `fundamental_metrics`, `ranking_results`, `historical_scores` (migration). **Legacy rows receive a synthesized `run_id` with `status='legacy_unverified'`** — never presented as reproducible runs.
+- **R25.** `run_universe(run_id, ticker)` snapshot per run; `run_reference(run_id, factor, lower, upper, reference_blob)` persists the frozen reference.
+- **R26.** `run_manifest(run_id, artifact_type, storage_key, sha256)` records the exact SEC artifacts / fact-set digest used.
+- **R27.** Run-comparison command: two `run_id`s same `analysis_date` → differing rows/metrics report.
 
-### P5-T5 — Idempotent ingestion + dedupe
+**Migration safety contract (C2, applies to T4/T5/T3 repairs):**
+- **R28.** Precondition: file backup + sha256 recorded; **restore of that backup is verified on a scratch file before destructive migration begins**.
+- **R29.** Large dedupe/migration uses staging tables; postconditions validated (row-count reconciliation, checksum spot-checks) **before** swap; failure before swap leaves original untouched.
+- **R30.** Migration is restartable: an interrupted run resumes without deleting or corrupting preserved data; original rows preserved in the migration evidence artifact until validation passes.
 
-- **R23.** Stable fact identity key: `(cik, metric_name/concept+taxonomy where available, unit, start_date, end_date, instant_date, fy, fp, form, filed, accn, value, frame)` — final composition is an **open decision**; same key applied to `raw_facts` and `normalized_facts` (raw has `taxonomy`; normalized has `metric_name`+`concept`).
-- **R24.** Ingestion writes become first-write-wins on the identity key (anti-join or unique index); repeat ingestion of an unchanged payload inserts 0 rows.
-- **R25.** Fact writes wrapped in transactions per company-batch; interrupted+retried ingestion converges to identical final state.
-- **R26.** Deterministic fact ordering for all selection paths (explicit ORDER BY on the identity/tie-break key at load).
-- **R27.** Dedupe migration: quantify and remove existing exact-duplicate rows keeping first occurrence; report before/after counts per table. *(Expected: ~7.56M excess normalized rows, ~10K ADTN.)*
+### P5-T5 — Idempotent ingestion + dedupe (C5)
 
-### P5-T6 — PIT universe + score-type separation
+- **R31. Fact identity (ruling D2 — value EXCLUDED):** identity = `(cik, taxonomy_or_metric_concept, unit, accn, start_date, end_date, instant_date, fy, fp, form, filed, frame)`; `normalized_facts` maps `metric_name+concept` onto the concept slot with documented precedence. Content hash stored separately covering `value` + scale/decimals.
+- **R32. Conflict handling.** Same identity + same content → 0 rows. Same identity + **different content → conflict record** (`fact_conflicts` table: identity, old/new hash, old/new value, detected_at) + quarantined for investigation — never silently overwritten or discarded; conflicting content must not silently alter historical rankings.
+- **R33.** Null handling, decimal/unit normalization, taxonomy/concept precedence defined and documented.
+- **R34.** Ingestion writes transactional per company-batch; interrupted+retried converges to identical state; deterministic ORDER BY on identity key at every selection-path load.
+- **R35.** Dedupe migration per R28–R30: quantify groups, stage, validate, swap; report before/after counts (expected ~7.56M excess normalized rows).
 
-- **R28.** `companies` membership history: new `company_membership` table `(ticker, valid_from, valid_to NULL, source)`; every universe/company mutation appends; `INSERT OR REPLACE` on `companies` no longer erases membership history.
-- **R29.** All PIT/historical query paths resolve the universe as `valid_from <= T < COALESCE(valid_to, ∞)`.
-- **R30.** Score-type separation: two documented outputs — `score_type='pit_strict'` (as-of universe + as-of facts + as-of-consistent reference semantics) and `score_type='comparability'` (current frozen-reference method, explicitly labelled non-PIT). Storage: column + per-run reference persistence (R20); reports/exports label which type is shown.
-- **R31.** Backfill membership history: initial `valid_from` = best available evidence (earliest fact/filed or ingestion provenance); flagged-and-documented where exact entry date is unknowable.
+### P5-T6 — PIT universe + score-type separation (C3)
 
-### P5-T7 — Amendment semantics + provenance depth
+- **R36. Bitemporal membership.** `company_membership(ticker, valid_from, valid_to NULL, recorded_at, confidence ∈ {verified, reconstructed, unknown}, source)` — `valid_*` = effective time; `recorded_at` = knowledge time. Re-entry produces a new interval row; removals close `valid_to`; overlapping intervals allowed only across distinct confidence-tagged evidence and resolved deterministically.
+- **R37. Membership backfill (ruling D3 — reconstruct with confidence), preference order:** (1) historical universe configuration snapshots; (2) git history of `universe.yaml`/`companies`; (3) recorded universe-change logs; (4) earliest fact `filed` — weak proxy only, always `confidence='reconstructed'` or lower. Never described as verified entry.
+- **R38.** PIT queries resolve universe as `valid_from <= T < COALESCE(valid_to,∞)` **and** `recorded_at <= T` (knowledge-time bound). Results whose membership evidence is unverified are labelled `reconstructed`, not `pit_strict`.
+- **R39. `pit_strict` definition (all five conditions, C3):** (i) facts available ≤ T; (ii) universe membership valid AND known ≤ T; (iii) metadata available ≤ T; (iv) applicable governance mapping + methodology version; (v) reference distribution constructed without future information. The comparability method remains as `score_type='comparability'` — explicitly non-PIT; `methodology_version` staying P2.0 does **not** imply the two score types are equivalent.
+- **R40.** Storage: `score_type` column on historical-score outputs; per-run reference persistence (R25); exports/reports label which type is shown.
 
-- **R32.** Amendment linkage: `filings` gains `amends_accession` where derivable (SEC submissions expose amendment relationships only implicitly — derive via same `reportDate` + base-form + later filing; mark heuristic confidence; document limits).
-- **R33.** Amendment scope classification stored per amendment: `partial` vs `full_restatement` (heuristic: fraction of original-accession concepts re-reported in the amendment accession; threshold in config) + `unknown`.
-- **R34.** Company→SIC/metadata versioning: `company_metadata_history(ticker, field, value, valid_from)` for fields feeding historical rankings (at minimum `sic`); historical reruns resolve metadata as-of or are labelled reconstructions.
-- **R35.** Governance-map versioning: `xbrl_mapping_hash`/`fact_adjudications` version recorded per run (R17 consumer); reruns label which mapping version they used.
-- **R36.** TTM provenance: persist component-quarter accession list per TTM metric (new provenance column or side table `metric_components`); `build_ttm` already computes components — persist them.
-- **R37.** Derived ratios: provenance = all material input accessions (same `metric_components` mechanism).
-- **R38.** Shares: `sec_shares_facts`-style immutable store is the canonical shares source going forward; `normalize_shares_outstanding_db` rebuilt to write from `sec_shares_facts` (not the transient raw cache) and scoped per-cik on delete.
+### P5-T7 — Amendment semantics + provenance depth (C4)
+
+- **R41. Fact status model.** Every fact carries `fact_status ∈ {reported, restated, withdrawn, superseded, unknown}`. Selection semantics: `withdrawn` facts are preserved but **excluded** from winner selection; `restated`/`superseded` participate per latest-filed rules; `unknown` logged.
+- **R42. Amendment linkage (ruling D4 — accept with limits).** `filings.amendment_links`: candidate `(amendment_accn → original_accn)` links by same-cik + same `report_date` + same base form + later filing; each link stores `confidence` and `rationale`; multiple candidates preserved when ambiguous; an ambiguous link never causes destructive replacement; links are evidence, not proof of full replacement.
+- **R43. Scope classification descriptive-only.** `amendment_scope ∈ {partial, full_restatement, unknown}` stored per amendment (heuristic = fraction of original-accession concepts re-reported; threshold in config) — **descriptive metadata only; never drives deletion or wholesale replacement** (ruling: concept coverage is not proof of restatement scope).
+- **R44. Withdrawn-fact semantics.** An amendment that omits a previously reported fact does **not** mark it withdrawn by default (omission may be partial-scope). Withdrawal requires explicit evidence (e.g. a replacement filing context where the concept class is demonstrably restated) — otherwise status stays `unknown` and the fact remains selectable. Documented in DATA_PROVENANCE.md.
+- **R45.** `company_metadata_history(ticker, field, value, valid_from, recorded_at)` for `sic` at minimum; historical reruns resolve metadata as-of (effective + knowledge time) or are labelled reconstructions.
+- **R46.** `xbrl_mapping_hash`/governance version recorded per run (R22); reruns label the mapping version used.
+- **R47.** TTM + derived-ratio provenance: `metric_components(metric_row_id or (run_id,cik,metric_name,fy), component_accn, component_filed, component_end, component_value)` side table; `build_ttm` components persisted.
+- **R48.** Shares: `sec_shares_facts` is canonical shares source; `normalize_shares_outstanding_db` rewritten to read from `sec_shares_facts` and scope deletes per-cik.
+- **R49. Raw artifacts (ruling D6 — immutable content-addressed versions).** `raw_artifacts(artifact_id, cik, endpoint, retrieved_at, sec_context, sha256, storage_key, parser_version)`; a refresh creates a **new version**, never overwrites; R2 object versioning may add protection but is not the reproducibility mechanism; runs reference the artifact set via `run_manifest` (R26).
 
 ### P5-GATE — Verification
 
-- **R39.** The issue's 16-scenario regression matrix implemented as tests (verbatim scenarios 1–16).
-- **R40.** Evidence pack: registry coverage before/after; dup counts before/after; ADTN + full impact scan; snapshot-retention test evidence; strict-PIT vs comparability side-by-side; reproducibility demo for one historical date; documented remaining limitations.
+- **R50.** Issue-§13 16-scenario regression matrix implemented (verbatim), plus reviewer-added groups:
+  - **Migration recovery:** backup/restore validation; interruption during staging; interruption before swap; rerun after success; row-count reconciliation; no data loss.
+  - **Run integrity:** failed run not published; concurrent same-date runs do not corrupt; superseding doesn't mutate stored outputs; legacy rows not misrepresented as reproducible.
+  - **Fact conflict handling:** identical identity+content → 0 rows; changed content → conflict record; conflicts don't silently alter rankings.
+  - **PIT invariance:** future filing / future company / current-SIC change / governance-map change / future reference observations → historical strict-PIT result unchanged.
+  - **Amendment semantics:** partial amendment preserves unaffected facts+provenance; full restatement follows tested rules; withdrawn distinct from never-reported; ambiguous link → no destructive replacement.
+- **R51.** Evidence pack: registry coverage before/after; dup counts before/after; ADTN + full impact scan incl. ranking inputs; snapshot-retention test; strict-PIT vs comparability side-by-side; reproducibility demo for one historical date; **unresolved exceptions and remaining limitations explicitly listed.**
 
 ## Explicit non-changes (scope firewall)
 
-- `methodology_version` unchanged (P2.0 remains live; no new methodology version inside this milestone).
-- No changes to `ranking.yaml` weights/thresholds, factor set, or composite formula.
-- No change to the P3.x market-data/valuation packages beyond the shares-source and governance-hash recording points (R35, R38).
+- `methodology_version` unchanged (P2.0 stays live; P2.0 continuity does not imply score-type equivalence — R39).
+- No changes to `ranking.yaml` weights/thresholds, factor set, composite formula.
+- No change to P3.x market-data/valuation packages beyond R46/R48 touchpoints.
 - `sec_shares_facts` immutability contract unchanged.
-- No push to R2/remote, no schema changes outside the listed tables, no changes to PIT `statarb/` research engine (it already has stronger vintage semantics; out of scope).
-- The frozen-reference comparability method is **retained** (T6 adds strict-PIT alongside; it does not replace comparability).
+- No push to R2/remote; no schema changes outside listed tables; `statarb/` research engine out of scope.
+- Frozen-reference comparability method **retained** alongside new `pit_strict`.
+- **Implementation restriction (binding, review-1):** no production fact-table rewrite, deduplication, metric repair or snapshot deletion may begin under an unapproved spec; T1 proceeds only strictly-additive with its own verified backup/rollback (R7–R8).
 
-## Acceptance criteria (sequential)
+## Acceptance criteria (sequential, renumbered for v2)
 
-- **AC1.** `parse_recent_filings` parses a real SEC submissions fixture (including `filings.recent` and `filings.files` aux) correctly; AAPL live parse count matches source payload.
-- **AC2.** `filings` registry backfilled for the universe; coverage vs distinct fact accessions reconciled with documented exceptions; originals and amendments present as separate accession-keyed rows.
-- **AC3.** An amendment-only filing (e.g. 10-K/A, no newer 10-K/10-Q) triggers companyfacts refresh; verified by test.
-- **AC4.** Amendment-sourced metrics are counted correctly in provenance reporting even when registry coverage is incomplete (fact-level `form` basis).
-- **AC5.** ADTN-style regression fixture (unchanged FY fact + Q4-duration fact in one amendment): annual FY2024 revenue stays $922.72M post-amendment; the Q4 fact remains usable for quarterly/TTM paths only.
-- **AC6.** Same-filed-date facts resolve deterministically (acceptance_datetime → accn → stable key); result invariant under input row shuffling and re-ingestion.
-- **AC7.** Production impact scan run; affected (ticker, metric, fy) count and ranking-input impact reported.
-- **AC8.** `fundamental_metrics.period_end` = reporting-period end; `source_filing_date` = SEC filed date; tests verify non-conflation; production validation report on full table post-repair.
-- **AC9.** Full `pipeline` run does not delete historical `ranking_results`/`fundamental_metrics`/`historical_scores`; test creates snapshots → housekeeping → snapshots unchanged. Root cause of the historical non-deletion documented.
-- **AC10.** Every intentional deletion requires explicit operator action/retention flag; behavior documented and tested.
-- **AC11.** Two runs for the same `analysis_date` coexist; each traceable to facts (content hash), universe, config, methodology, reference distribution; run-comparison command works.
-- **AC12.** TTM and derived metrics expose complete component-filing provenance (accessions + filed dates).
-- **AC13.** Double ingestion produces zero duplicate rows; interrupted+retried ingestion converges; dedupe migration quantified before/after.
-- **AC14.** Shuffled input order produces identical metric values and provenance.
-- **AC15.** Historical rankings use only companies eligible in the universe at that date; adding a company today does not change an earlier PIT universe; tests cover add/remove/re-entry.
-- **AC16.** Strict-PIT scores provably unchanged when future observations are added (test); comparability scores reproducible from their stored reference distribution.
-- **AC17.** Partial amendment preserves unaffected facts and provenance; full-restatement follows documented rules; withdrawn-fact representation defined and tested.
-- **AC18.** Amendment linkage (`amends_accession`) populated where derivable with documented heuristic + confidence; scope classification populated.
-- **AC19.** Changes to current SIC/metadata do not silently alter strict-PIT historical results; governance-map version recorded per run.
-- **AC20.** Replacing the raw SEC cache does not remove historical shares facts; shares normalization sources from `sec_shares_facts`.
-- **AC21.** Full test baseline executed (not just collected): chunked A/B/C convention, `sum(chunks) == collected == all PASS`; new task tests all green.
-- **AC22.** Evidence pack per §13 delivered; remaining limitations documented; issue #1 ready to close.
+- **AC1.** Real SEC submissions fixture (nested `filings.recent` + `filings.files` aux) parsed deterministically in tests; a separate integration smoke test confirms AAPL live parse count matches the source payload.
+- **AC2.** Registry backfilled for full available history; coverage denominator (distinct fact accessions) reconciled with documented expected-unmatched classes; incomplete coverage reported explicitly rather than hidden.
+- **AC3.** Amendment-only filing triggers companyfacts refresh against an existing cache watermark (test).
+- **AC4.** Amendment-sourced metrics counted via fact-level `form` even with empty/incomplete registry (test).
+- **AC5.** ADTN-style fixture: annual FY2024 revenue = $922.72M after amendment; Q4-duration fact excluded from annual but usable in quarterly/TTM paths; instant-fact cases verified separately.
+- **AC6.** Same-filed-date facts resolve deterministically (acceptance_datetime → labelled accession fallback); results invariant under input shuffling and re-ingestion; fallback-labelled results distinguishable from true chronological ordering.
+- **AC7.** Production impact scan: affected `(ticker, metric_name, fy)` count + ranking-input impact reported.
+- **AC8.** `period_end` = reporting-period end via complete-fact-identity repair; ambiguous matches unrepaired + reported; production validation on full table.
+- **AC9.** Full `pipeline` run deletes no historical `ranking_results`/`fundamental_metrics`/`historical_scores` or reproduction-required facts; row-level preservation test; non-deletion root cause documented.
+- **AC10.** Every intentional deletion requires explicit operator action with affected-runs display, confirmation record, reproducibility check and deletion log — covering fact deletion too.
+- **AC11.** Runs have lifecycle {running, completed, failed, superseded}; publication only after validation; two same-date runs coexist and are comparable; legacy rows carry `legacy_unverified`; run → facts/universe/config/methodology/reference manifest traceable.
+- **AC12.** TTM and derived metrics expose complete component accession + filed-date provenance.
+- **AC13.** Repeated identical-payload ingestion → 0 rows; identical-identity/different-content → conflict record; interrupted+retried converges; dedupe migration staged, validated, restartable, quantified before/after.
+- **AC14.** Shuffled input order → identical metric values AND all provenance fields.
+- **AC15.** PIT queries use membership valid+known ≤ T; later additions don't change earlier universes; add/remove/re-entry covered; unverified membership labelled `reconstructed`.
+- **AC16.** Strict-PIT invariance proven independently for: future facts, future companies, current-SIC change, governance-map change, future reference observations.
+- **AC17.** Fact-status model implemented: partial amendment preserves unaffected facts+provenance; full restatement follows documented tested rules; `withdrawn` distinct from never-reported and excluded from selection; ambiguous amendment link causes no destructive replacement.
+- **AC18.** Amendment links carry confidence + rationale; multiple candidates preserved; ambiguous links documented.
+- **AC19.** Current SIC/metadata changes do not alter strict-PIT historical results under effective-time AND knowledge-time resolution; governance-map version recorded per run.
+- **AC20.** Replacing the raw SEC cache does not remove historical shares facts; shares normalization reads `sec_shares_facts`.
+- **AC21.** Full baseline executed chunked A/B/C — `sum(chunks) == collected == all PASS`, executed (not collected) counts reported; new task tests green.
+- **AC22.** Evidence pack incl. unresolved exceptions/limitations delivered; issue #1 ready to close.
 
-## Open decisions for reviewer
+## Review-1 resolutions (changelog)
 
-1. **R16 semantics** — refuse-on-rerun + explicit `--recompute` flag, vs multi-run coexistence keyed by `run_id`? Recommendation: fail-fast + `--recompute` writes a *new* run row and marks the prior run `superseded` (kept, not deleted).
-2. **R23 fact identity key** — include `value` in the key? (Including it stores corrections as new rows; excluding it requires first-write-wins to decide correctness.)
-3. **R28 membership backfill `valid_from`** — earliest fact `filed` as proxy vs earliest filings-registry date vs config-change timestamps; all are approximations.
-4. **R32 amendment linkage** — heuristic-only is proposed; SEC has no explicit `amends` field in submissions. Acceptable?
-5. **R15 retention floor** — keep *all* history by default (storage cost: `raw_facts` already 83.5M rows) or a configurable retention window applied only via explicit command?
-6. **Raw artifact versioning** — R2 object versioning vs per-run hash-keyed writes for companyfacts/submissions JSON (issue §4.4/§5 auditability).
-7. **`filings.files` backfill depth** — full history (AAPL back to 1994) vs bounded window; bounded window leaves registry-vs-fact accession gaps for old facts.
+| Finding/ruling | Change |
+|---|---|
+| C1 (BLOCKING) annual/period-end matching | R9–R13 rewritten: separate duration/instant classes, duration+fiscal-alignment eligibility, explicit period-window grouping, labelled accession fallback; R16 replaces ambiguous repair join with complete fact identity |
+| C2 (BLOCKING) immutable-run + migration safety | R22–R30: run lifecycle states, validated publication, legacy_unverified, staging/rollback/restartable migration, backup restore-verification, operational freeze (R21) |
+| C3 (BLOCKING) strict-PIT universe | R36–R40: bitemporal membership, confidence labels, preference-order backfill, reconstructed-not-PIT labelling, 5-condition pit_strict definition |
+| C4 (BLOCKING) amendment scope | R41–R44: fact-status model, link confidence/rationale/multi-candidates, descriptive-only scope, defined withdrawn semantics |
+| C5 (HIGH) identity/retention policy | R31–R35: value-excluded identity + content hash + conflict quarantine; R18 retain-by-default delete contract; R29/R30 preservation |
+| D1 rerun semantics | R20 MULTI-RUN encoded |
+| D2 fact identity | R31 VALUE EXCLUDED + specified key |
+| D3 membership backfill | R37 preference order + confidence |
+| D4 amendment linkage | R42 limits encoded |
+| D5 retention | R17–R18 retain-by-default + operator delete contract |
+| D6 raw artifacts | R49 immutable content-addressed versions |
+| D7 filings depth | R2/R5 full available history + explicit incomplete-coverage reporting |
+| T1 additive control | R7–R8 (registry snapshot + own backup/rollback) |
+| R15-protect-facts | R17 covers fact history needed for reproduction |
+| AC tightening table | ACs renumbered + clarified per review table (24 ACs) |
+| Added test groups A–E | Folded into R50 + ACs |
+| Open decisions | All 7 resolved by ruling; Open-decisions section removed |
 
 ## Implementation notes / Expected output
 
-- Single implementation report chain `docs/Devin_YYYYMMDD_P5_<task>_implementation.md` per task + a final gate report; every AC reproduced verbatim with concrete evidence.
-- DB file backup (`data/fundamentals.duckdb.bak-<ts>`) before the first mutating task; checksum recorded.
-- Chunked test convention (A/B/C) with executed counts; DB is single-writer — no DB queries during `rank` runs.
-- Commit per logical unit; no push; state files synced at milestone acceptance only (per-task progress recorded in EVENTS.log).
+- Per-task report chain `docs/Devin_YYYYMMDD_P5_<task>_implementation.md` + final gate report; every AC reproduced verbatim with evidence.
+- DB file backup (`data/fundamentals.duckdb.bak-<ts>`) + **restore verification** before the first mutating task; checksum recorded in report.
+- Chunked test convention (A/B/C) with executed counts; DuckDB single-writer — no DB queries during `rank` runs.
+- Commit per logical unit; no push; state files synced at acceptance; per-task progress in EVENTS.log.
