@@ -117,6 +117,26 @@ class DuckDBManager:
             )
             """
         )
+        # P5-T5 R32: same-identity/different-content fact quarantine — never
+        # silent overwrite or discard.
+        self._con.execute(
+            "CREATE SEQUENCE IF NOT EXISTS fact_conflicts_seq START 1"
+        )
+        self._con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS fact_conflicts (
+                id INTEGER DEFAULT nextval('fact_conflicts_seq'),
+                table_name TEXT,
+                cik TEXT,
+                identity_hash TEXT,
+                field TEXT,
+                existing_value TEXT,
+                incoming_value TEXT,
+                recorded_at TIMESTAMP
+            )
+            """
+        )
+
         # P5-T4a R18: operator-initiated deletions are logged here; the log
         # itself is never subject to retention.
         self._con.execute(
@@ -177,6 +197,14 @@ class DuckDBManager:
                 accn TEXT
             )
             """
+        )
+        # P5-T5 R31/R34: cik indexes so per-company identity checks don't
+        # full-scan the fact tables on every ingest batch.
+        self._con.execute(
+            "CREATE INDEX IF NOT EXISTS idx_normalized_facts_cik ON normalized_facts(cik)"
+        )
+        self._con.execute(
+            "CREATE INDEX IF NOT EXISTS idx_raw_facts_cik ON raw_facts(cik)"
         )
 
         self._con.execute(
@@ -1310,41 +1338,161 @@ class DuckDBManager:
         )
         self._con.unregister("log_df")
 
-    def insert_normalized_facts(self, rows: list[dict[str, Any]]) -> None:
-        if not rows:
-            return
-        df = pd.DataFrame(rows)
-        for col in ["start_date", "end_date", "instant_date", "filed"]:
-            if col in df.columns:
-                df[col] = pd.to_datetime(df[col], errors="coerce").dt.date
-        self._con.register("norm_df", df)
-        self._con.execute(
-            """
-            INSERT INTO normalized_facts
-            SELECT cik, ticker, metric_name, concept, unit, value,
-                   start_date, end_date, instant_date, fy, fp, form, filed, frame, accn
-            FROM norm_df
-            """
-        )
-        self._con.unregister("norm_df")
+    # ---- P5-T5 fact identity (R31) ------------------------------------
+    # Identity excludes `value` (D2). The taxonomy_or_concept slot for
+    # normalized_facts is `concept|metric_name` (concept first — the us-gaap
+    # tag — with metric_name retained so two canonical metrics sharing a
+    # concept never collide); for raw_facts it is `taxonomy|concept`.
+    # Content = the value payload (repr); scale/decimals are not modelled in
+    # this schema (R33: values are already unit-normalized upstream).
 
-    def insert_raw_facts(self, rows: list[dict[str, Any]]) -> None:
+    _FACT_DATE_COLS = ("start_date", "end_date", "instant_date", "filed")
+
+    @staticmethod
+    def _fact_idents(df: pd.DataFrame, slot: pd.Series) -> pd.Series:
+        parts = [df["cik"].astype(str), slot]
+        for c in ("unit", "accn", "fy", "fp", "form", "filed", "frame",
+                  "start_date", "end_date", "instant_date"):
+            parts.append(df[c].astype(str) if c in df.columns
+                       else pd.Series("", index=df.index))
+        return parts[0].str.cat(parts[1:], sep="", na_rep="")
+
+    def _insert_facts_dedup(
+        self,
+        table: str,
+        rows: list[dict[str, Any]],
+        concept_slot: str,
+        insert_cols: str,
+    ) -> dict[str, int]:
+        """Insert-if-absent on the R31 fact identity.
+
+        Same identity + same content -> skipped. Same identity + different
+        content -> fact_conflicts quarantine row, no insert, no overwrite.
+        Incoming rows are sorted by identity first (R34: deterministic
+        load order). Returns insertion stats.
+        """
+        stats = {"inserted": 0, "skipped_identical": 0, "conflicts": 0}
         if not rows:
-            return
+            return stats
+        try:
+            self._con.execute("BEGIN TRANSACTION")
+            stats = self._insert_facts_dedup_inner(
+                table, rows, concept_slot, insert_cols, stats
+            )
+            self._con.execute("COMMIT")
+        except Exception:
+            self._con.execute("ROLLBACK")
+            raise
+        return stats
+
+    def _insert_facts_dedup_inner(
+        self,
+        table: str,
+        rows: list[dict[str, Any]],
+        concept_slot: str,
+        insert_cols: str,
+        stats: dict[str, int],
+    ) -> dict[str, int]:
         df = pd.DataFrame(rows)
-        for col in ["start_date", "end_date", "instant_date", "filed"]:
+        for col in self._FACT_DATE_COLS:
             if col in df.columns:
                 df[col] = pd.to_datetime(df[col], errors="coerce").dt.date
-        self._con.register("facts_df", df)
-        self._con.execute(
-            """
-            INSERT INTO raw_facts
-            SELECT cik, ticker, taxonomy, concept, unit, value,
-                   start_date, end_date, instant_date, fy, fp, form, filed, frame, accn
-            FROM facts_df
-            """
+
+        def _col(name: str) -> pd.Series:
+            return df[name] if name in df.columns else pd.Series("", index=df.index)
+        if concept_slot == "normalized":
+            slot = _col("concept").fillna("").astype(str) + "|" + _col("metric_name").fillna("").astype(str)
+        else:
+            slot = _col("taxonomy").fillna("").astype(str) + "|" + _col("concept").fillna("").astype(str)
+        df["_ident"] = self._fact_idents(df, slot)
+        df["_content"] = df["value"].map(
+            lambda v: None if pd.isna(v) else repr(float(v))
         )
-        self._con.unregister("facts_df")
+        df = df.sort_values("_ident", kind="stable")
+
+        ciks = df["cik"].dropna().unique().tolist()
+        placeholders = ", ".join(["?"] * len(ciks))
+        existing = self._con.execute(
+            f"SELECT cik, {self._existing_slot_cols(concept_slot)}, unit, accn, fy, fp, form, "
+            "filed, frame, start_date, end_date, instant_date, value "
+            f"FROM {table} WHERE cik IN ({placeholders})",
+            ciks,
+        ).fetchdf()
+
+        known: dict[str, str] = {}
+        if not existing.empty:
+            for c in self._FACT_DATE_COLS:
+                existing[c] = pd.to_datetime(existing[c], errors="coerce").dt.date
+            e_slot = (
+                existing["concept"].fillna("").astype(str) + "|" + existing["metric_name"].fillna("").astype(str)
+                if concept_slot == "normalized"
+                else existing["taxonomy"].fillna("").astype(str) + "|" + existing["concept"].fillna("").astype(str)
+            )
+            e_ident = self._fact_idents(existing, e_slot)
+            e_content = existing["value"].map(
+                lambda v: None if pd.isna(v) else repr(float(v))
+            )
+            for ident, content in zip(e_ident, e_content):
+                known.setdefault(ident, content)
+
+        keep_idx, conflicts = [], []
+        for idx, ident, content, cik in zip(
+            df.index, df["_ident"], df["_content"], df["cik"]
+        ):
+            if ident not in known:
+                keep_idx.append(idx)
+                known[ident] = content
+            elif known[ident] == content:
+                stats["skipped_identical"] += 1
+            else:
+                conflicts.append((cik, ident, known[ident], content))
+                stats["conflicts"] += 1
+
+        if conflicts:
+            cdf = pd.DataFrame(conflicts, columns=["cik", "ident", "existing", "incoming"])
+            cdf["table_name"] = table
+            cdf["recorded_at"] = pd.Timestamp.now()
+            self._con.register("conflict_df", cdf)
+            self._con.execute(
+                """
+                INSERT INTO fact_conflicts
+                    (table_name, cik, identity_hash, field, existing_value,
+                     incoming_value, recorded_at)
+                SELECT table_name, cik, md5(CAST(ident AS VARCHAR)), 'value',
+                       CAST(existing AS VARCHAR), CAST(incoming AS VARCHAR),
+                       recorded_at
+                FROM conflict_df
+                """
+            )
+            self._con.unregister("conflict_df")
+
+        if keep_idx:
+            ins = df.loc[keep_idx]
+            self._con.register("facts_in_df", ins)
+            self._con.execute(
+                f"INSERT INTO {table} SELECT {insert_cols} FROM facts_in_df"
+            )
+            self._con.unregister("facts_in_df")
+            stats["inserted"] = len(keep_idx)
+        return stats
+
+    @staticmethod
+    def _existing_slot_cols(concept_slot: str) -> str:
+        return "concept, metric_name" if concept_slot == "normalized" else "taxonomy, concept"
+
+    def insert_normalized_facts(self, rows: list[dict[str, Any]]) -> dict[str, int]:
+        return self._insert_facts_dedup(
+            "normalized_facts", rows, "normalized",
+            "cik, ticker, metric_name, concept, unit, value, "
+            "start_date, end_date, instant_date, fy, fp, form, filed, frame, accn",
+        )
+
+    def insert_raw_facts(self, rows: list[dict[str, Any]]) -> dict[str, int]:
+        return self._insert_facts_dedup(
+            "raw_facts", rows, "raw",
+            "cik, ticker, taxonomy, concept, unit, value, "
+            "start_date, end_date, instant_date, fy, fp, form, filed, frame, accn",
+        )
 
     def execute(self, sql: str, params: list[Any] | None = None) -> Any:
         return self._con.execute(sql, params or [])

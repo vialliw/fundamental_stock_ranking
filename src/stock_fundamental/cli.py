@@ -206,10 +206,10 @@ def _cmd_normalize(args: argparse.Namespace) -> int:
         companyfacts = store.read("companyfacts", cik)
         raw_rows = normalize_company_facts(cik, ticker, companyfacts)
         norm_rows = normalize_mapped_facts(cik, ticker, companyfacts, xbrl)
-        db.insert_raw_facts(raw_rows)
-        db.insert_normalized_facts(norm_rows)
-        total_raw += len(raw_rows)
-        total_norm += len(norm_rows)
+        raw_stats = db.insert_raw_facts(raw_rows)
+        norm_stats = db.insert_normalized_facts(norm_rows)
+        total_raw += raw_stats["inserted"]
+        total_norm += norm_stats["inserted"]
     total_norm += _run_dedicated_normalizers(db, store, companies, xbrl)
     db.close()
     print(f"Normalized {len(companies)} companies, {total_raw} raw facts, {total_norm} mapped facts")

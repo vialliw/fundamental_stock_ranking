@@ -115,6 +115,22 @@ class MetricsEngine:
         )
         if df.empty:
             return df
+        # P5-T5: fact identity is per-CIK (ticker excluded, R31) — the ticker
+        # fan-out for share classes comes from the companies registry, not
+        # duplicated fact rows. Facts whose cik has no company row keep their
+        # stored ticker label.
+        try:
+            tickers_df = self.db.query_df(
+                "SELECT DISTINCT cik, ticker FROM companies"
+            )
+            if not tickers_df.empty:
+                df = df.merge(
+                    tickers_df, on="cik", how="left", suffixes=("", "_co")
+                )
+                df["ticker"] = df["ticker_co"].fillna(df["ticker"])
+                df = df.drop(columns=["ticker_co"])
+        except Exception:
+            pass
         for c in ["start_date", "end_date", "instant_date", "filed"]:
             if c in df.columns:
                 df[c] = pd.to_datetime(df[c], errors="coerce")

@@ -12,11 +12,17 @@ Rows matching !=1 DISTINCT identity stay unrepaired and are individually
 reported. TTM rows (source_accn IS NULL) cannot be identity-repaired and are
 reported as a separate class.
 """
+import argparse
 import sys
 
 import duckdb
 
-DB = sys.argv[1] if len(sys.argv) > 1 else "data/fundamentals.duckdb"
+ap = argparse.ArgumentParser()
+ap.add_argument("db", nargs="?", default="data/fundamentals.duckdb")
+ap.add_argument("--all", action="store_true",
+                help="repair every snapshot, not just the latest analysis_date")
+args = ap.parse_args()
+DB = args.db
 
 # Output metric -> primary raw input metric (mirrors metric_input_map in
 # fundamentals/metrics.py; derived metrics only — raw names join directly).
@@ -40,8 +46,7 @@ con = duckdb.connect(DB)
 con.execute("PRAGMA memory_limit='4GB'")
 
 # Latest analysis_date only by default; pass --all to repair every snapshot.
-repair_all = "--all" in sys.argv[1:]
-date_filter = "" if repair_all else (
+date_filter = "" if args.all else (
     "AND m.analysis_date = (SELECT MAX(analysis_date) FROM fundamental_metrics)"
 )
 
