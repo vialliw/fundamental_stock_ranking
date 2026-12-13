@@ -115,7 +115,7 @@ class LLMPackBuilder:
     def _query_ranking(self, analysis_date: str) -> pd.DataFrame:
         sql = """
             SELECT *
-            FROM ranking_results
+            FROM ranking_results_default
             WHERE analysis_date = ?
             ORDER BY rank
         """

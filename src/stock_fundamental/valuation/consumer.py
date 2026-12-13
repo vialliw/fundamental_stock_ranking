@@ -521,13 +521,13 @@ class InvalidationConsumer:
         window (NOT merely analysis_date)."""
         if price_start is None and price_end is None:
             df = self.db.query_df(
-                "SELECT DISTINCT analysis_date FROM ranking_results "
+                "SELECT DISTINCT analysis_date FROM ranking_results_default "
                 "WHERE ticker = ? AND valuation_evaluated = TRUE",
                 [ticker],
             )
         else:
             df = self.db.query_df(
-                "SELECT DISTINCT analysis_date FROM ranking_results "
+                "SELECT DISTINCT analysis_date FROM ranking_results_default "
                 "WHERE ticker = ? AND valuation_evaluated = TRUE "
                 "AND price_asof_date >= ? AND price_asof_date <= ?",
                 [ticker, price_start, price_end],
@@ -609,7 +609,7 @@ class InvalidationConsumer:
         if len(rows_pre) == len(rows_full):
             return None  # covered ids don't resolve — widen
         persisted = self.db.query_df(
-            "SELECT DISTINCT price_asof_date FROM ranking_results "
+            "SELECT DISTINCT price_asof_date FROM ranking_results_default "
             "WHERE ticker = ? AND valuation_evaluated = TRUE "
             "AND price_asof_date IS NOT NULL",
             [adr_ticker],

@@ -126,7 +126,7 @@ def validate_provenance(
     # Resolve the analysis date to the latest ranking run if not provided.
     if analysis_date is None:
         latest = db.query_df(
-            "SELECT MAX(analysis_date) AS d FROM ranking_results"
+            "SELECT MAX(analysis_date) AS d FROM ranking_results_default"
         ).iloc[0]["d"]
         if latest is None or (hasattr(latest, "isna") and pd.isna(latest)):
             analysis_date = date.today()
@@ -143,7 +143,7 @@ def validate_provenance(
     report.analysis_date = analysis_date_str
 
     metrics = db.query_df(
-        "SELECT * FROM fundamental_metrics WHERE analysis_date = ? AND metric_value IS NOT NULL",
+        "SELECT * FROM fundamental_metrics_default WHERE analysis_date = ? AND metric_value IS NOT NULL",
         [analysis_date_str],
     )
     if metrics.empty:
@@ -178,7 +178,7 @@ def validate_provenance(
         amendment_df = db.query_df(
             """
             SELECT COUNT(*) AS n
-            FROM fundamental_metrics
+            FROM fundamental_metrics_default
             WHERE analysis_date = ?
               AND metric_value IS NOT NULL
               AND source_form LIKE '%/A'
@@ -194,7 +194,7 @@ def validate_provenance(
             join_df = db.query_df(
                 """
                 SELECT COUNT(*) AS n
-                FROM fundamental_metrics fm
+                FROM fundamental_metrics_default fm
                 JOIN filings f
                   ON fm.source_accn = f.accession_number
                 WHERE fm.analysis_date = ?
@@ -236,7 +236,7 @@ def validate_provenance(
                 """
                 SELECT ticker, metric_name, source_form, source_accn,
                        source_filing_date, period_type
-                FROM fundamental_metrics
+                FROM fundamental_metrics_default
                 WHERE analysis_date = ?
                   AND metric_value IS NOT NULL
                   AND source_form LIKE '%/A'
@@ -257,9 +257,9 @@ def validate_provenance(
                     }
                 )
 
-    # Per-ticker primary-source coverage from ranking_results.
+    # Per-ticker primary-source coverage from ranking_results_default.
     ranking = db.query_df(
-        "SELECT ticker, primary_source_form FROM ranking_results WHERE analysis_date = ?",
+        "SELECT ticker, primary_source_form FROM ranking_results_default WHERE analysis_date = ?",
         [analysis_date_str],
     )
     report.total_ranking_rows = len(ranking)

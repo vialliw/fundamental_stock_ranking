@@ -236,6 +236,50 @@ class DuckDBManager:
         # P5-T3 R14: mixed-period flag for derived ratios whose component ends differ.
         self._con.execute("ALTER TABLE fundamental_metrics ADD COLUMN IF NOT EXISTS period_end_flag TEXT")
 
+        # P5-T4b R22/R24/R25/R26: run lifecycle + versioning.
+        self._con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS runs (
+                run_id TEXT,
+                analysis_date DATE,
+                methodology_version TEXT,
+                status TEXT,
+                started_at TIMESTAMP,
+                completed_at TIMESTAMP,
+                supersedes_run_id TEXT,
+                error_summary TEXT,
+                git_commit TEXT,
+                config_hash TEXT,
+                xbrl_mapping_hash TEXT,
+                universe_hash TEXT,
+                reference_distribution_hash TEXT,
+                fact_manifest_hash TEXT,
+                source TEXT
+            )
+            """
+        )
+        self._con.execute(
+            "CREATE TABLE IF NOT EXISTS run_universe (run_id TEXT, ticker TEXT)"
+        )
+        self._con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS run_reference (
+                run_id TEXT, factor TEXT, lower DOUBLE, upper DOUBLE,
+                reference_blob TEXT
+            )
+            """
+        )
+        self._con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS run_manifest (
+                run_id TEXT, manifest_json TEXT, digest TEXT,
+                fact_keys_blob BLOB, computed_at TIMESTAMP
+            )
+            """
+        )
+        # run_id ALTERs + default views run after all three output tables
+        # exist — see the deferred block near the end of _init.
+
         self._con.execute(
             """
             CREATE TABLE IF NOT EXISTS factor_scores (
@@ -1037,6 +1081,40 @@ class DuckDBManager:
             """
         )
 
+        # P5-T4b R24: run_id on all output tables — deferred until the
+        # tables themselves exist (fundamental_metrics/ranking_results/
+        # historical_scores are created above).
+        for t in ("fundamental_metrics", "ranking_results", "historical_scores"):
+            self._con.execute(
+                f"ALTER TABLE {t} ADD COLUMN IF NOT EXISTS run_id TEXT"
+            )
+
+        # P5-T4b R23: default read views — per analysis_date, prefer the
+        # completed run; fall back to legacy_unverified where no completed
+        # run covers that date (transitional). superseded/failed/running
+        # never surface through the default views.
+        for base in ("fundamental_metrics", "ranking_results"):
+            self._con.execute(
+                f"""
+                CREATE OR REPLACE VIEW {base}_default AS
+                SELECT t.* FROM {base} t LEFT JOIN runs r ON r.run_id = t.run_id
+                WHERE r.status = 'completed'
+                   OR ((r.status = 'legacy_unverified' OR t.run_id IS NULL)
+                       AND NOT EXISTS (
+                           SELECT 1 FROM runs r2
+                           JOIN {base} t2 ON t2.run_id = r2.run_id
+                           WHERE r2.status = 'completed'
+                             AND r2.analysis_date = t.analysis_date))
+                """
+            )
+        self._con.execute(
+            """
+            CREATE OR REPLACE VIEW historical_scores_default AS
+            SELECT t.* FROM historical_scores t LEFT JOIN runs r ON r.run_id = t.run_id
+            WHERE t.run_id IS NULL OR r.status IN ('completed', 'legacy_unverified')
+            """
+        )
+
     def insert_sec_shares_facts(self, rows: list[dict[str, Any]]) -> int:
         """Append filing-level share facts; idempotent on fact_id.
 
@@ -1074,18 +1152,18 @@ class DuckDBManager:
         self._con.register("sec_shares_df", df)
         before = self._con.execute(
             "SELECT COUNT(*) FROM sec_shares_facts"
-        ).fetchone()[0]
+        ).fetchall()[0][0]
         col_list = ", ".join(cols)
         self._con.execute(
             f"INSERT INTO sec_shares_facts ({col_list}) "
             f"SELECT {col_list} FROM sec_shares_df s "
             f"WHERE NOT EXISTS (SELECT 1 FROM sec_shares_facts t "
             f"WHERE t.fact_id = s.fact_id)"
-        )
+        ).fetchall()
         self._con.unregister("sec_shares_df")
         after = self._con.execute(
             "SELECT COUNT(*) FROM sec_shares_facts"
-        ).fetchone()[0]
+        ).fetchall()[0][0]
         return int(after - before)
 
     def upsert_sec_shares_runs(self, rows: list[dict[str, Any]]) -> int:
@@ -1500,30 +1578,33 @@ class DuckDBManager:
     def query_df(self, sql: str, params: list[Any] | None = None) -> pd.DataFrame:
         return self._con.execute(sql, params or []).fetchdf()
 
-    def store_historical_scores(self, historical: pd.DataFrame) -> None:
+    def store_historical_scores(
+        self, historical: pd.DataFrame, run_id: str | None = None
+    ) -> None:
         """Persist historical reconstruction results into historical_scores.
 
         Uses an explicit column list (NOT SELECT *) to prevent silent column
         mismatches if DataFrame ordering changes. Clears existing rows for the
-        snapshot dates being inserted to keep (ticker, snapshot_date,
-        methodology_version) unique.
+        snapshot dates being inserted — scoped to the producing run so
+        superseded runs keep their rows (P5-T4b R20/R23).
         """
         if historical.empty:
             return
         df = historical.copy()
+        df["run_id"] = run_id
         if "snapshot_date" in df.columns:
             df["snapshot_date"] = pd.to_datetime(df["snapshot_date"], errors="coerce").dt.date
 
         # Clear existing rows for the snapshot dates being inserted —
-        # P3.7: version-scoped so P2.0 writes never delete P1.0 rows
-        # (and vice versa) on the same snapshot_date.
+        # P3.7: version-scoped; P5-T4b: also run-scoped (multi-run coexistence).
         dates = df["snapshot_date"].unique().tolist()
         placeholders = ", ".join(["?"] * len(dates))
         versions = df["methodology_version"].unique().tolist()
         self._con.execute(
             f"DELETE FROM historical_scores WHERE snapshot_date IN "
-            f"({placeholders}) AND methodology_version = ?",
-            [*map(str, dates), str(versions[0])],
+            f"({placeholders}) AND methodology_version = ? "
+            f"AND run_id IS NOT DISTINCT FROM ?",
+            [*map(str, dates), str(versions[0]), run_id],
         )
         self._con.register("historical_df", df)
         self._con.execute(
@@ -1533,14 +1614,14 @@ class DuckDBManager:
                 composite_score, growth_score, profitability_score,
                 cash_generation_score, balance_sheet_score,
                 shareholder_quality_score, stability_score,
-                data_quality_score, snapshot_observation_count
+                data_quality_score, snapshot_observation_count, run_id
             )
             SELECT
                 ticker, snapshot_date, methodology_version,
                 composite_score, growth_score, profitability_score,
                 cash_generation_score, balance_sheet_score,
                 shareholder_quality_score, stability_score,
-                data_quality_score, snapshot_observation_count
+                data_quality_score, snapshot_observation_count, run_id
             FROM historical_df
             """
         )

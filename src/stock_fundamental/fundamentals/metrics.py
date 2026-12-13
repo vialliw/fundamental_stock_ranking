@@ -1001,7 +1001,12 @@ class MetricsEngine:
         metrics.attrs["_metric_sources"] = sources_rows
         return metrics
 
-    def store(self, metrics: pd.DataFrame, analysis_date: date | None = None) -> None:
+    def store(
+        self,
+        metrics: pd.DataFrame,
+        analysis_date: date | None = None,
+        run_id: str | None = None,
+    ) -> None:
         if metrics.empty:
             return
         today = analysis_date or date.today()
@@ -1053,6 +1058,7 @@ class MetricsEngine:
         long["fp"] = None
         # P5-T2 R12: winner ordering rule label (overridden by provenance merge).
         long["ordering_fallback"] = None
+        long["run_id"] = run_id
 
         # Merge per-metric provenance (R2) carried via attrs from calculate().
         metric_sources = metrics.attrs.get("_metric_sources")
@@ -1083,18 +1089,41 @@ class MetricsEngine:
                 long.loc[pe.notna(), "period_end"] = pe[pe.notna()].dt.date
                 long = long.drop(columns=["period_end_src"])
 
-        self.db._con.execute("DELETE FROM fundamental_metrics WHERE analysis_date = ?", [today])
+        # P5-T4b R20/R23: run-scoped delete — a rerun coexisting under a new
+        # run_id never removes a superseded run's rows.
+        self.db._con.execute(
+            "DELETE FROM fundamental_metrics WHERE analysis_date = ? "
+            "AND run_id IS NOT DISTINCT FROM ?",
+            [today, run_id],
+        )
         self.db._con.register("metrics_df", long)
         self.db._con.execute(
             """
             INSERT INTO fundamental_metrics
-                (cik, ticker, analysis_date, available_date, period_end, period_end_flag, period_type, metric_name, metric_value, source_accn, source_form, source_filing_date, fy, fp, ordering_fallback)
-            SELECT cik, ticker, analysis_date, available_date, period_end, period_end_flag, period_type, metric_name, metric_value, source_accn, source_form, source_filing_date, fy, fp, ordering_fallback
+                (cik, ticker, analysis_date, available_date, period_end, period_end_flag, period_type, metric_name, metric_value, source_accn, source_form, source_filing_date, fy, fp, ordering_fallback, run_id)
+            SELECT cik, ticker, analysis_date, available_date, period_end, period_end_flag, period_type, metric_name, metric_value, source_accn, source_form, source_filing_date, fy, fp, ordering_fallback, run_id
             FROM metrics_df
             """
         )
         self.db._con.unregister("metrics_df")
         self._persist_selection_evidence(today)
+
+    def selected_fact_keys(self) -> list[str]:
+        """P5-T4b R26: canonical identity keys of the winning facts the run
+        selected (annual duration + instant classes) — manifest material."""
+        from ..storage.runs import fact_identity_key
+        winners = getattr(self, "_annual_winners", None)
+        if winners is None or winners.empty:
+            return []
+        cols = ["cik", "concept", "metric_name", "unit", "accn", "start_date",
+                "end_date", "instant_date", "fy", "fp", "form", "filed",
+                "frame", "value"]
+        return [
+            fact_identity_key(row)
+            for _, row in winners[
+                [c for c in cols if c in winners.columns]
+            ].iterrows()
+        ]
 
     def _persist_selection_evidence(self, analysis_date: date) -> None:
         """P5-T2 R11/R10: persist FY-end resolutions and annual exclusions.

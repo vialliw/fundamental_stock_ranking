@@ -149,10 +149,10 @@ def build_audit(
     """
     if analysis_date is None:
         analysis_date = db.query_df(
-            "SELECT MAX(analysis_date) AS d FROM ranking_results"
+            "SELECT MAX(analysis_date) AS d FROM ranking_results_default"
         ).iloc[0]["d"]
     ev = db.query_df(
-        "SELECT ticker FROM ranking_results WHERE analysis_date = ?",
+        "SELECT ticker FROM ranking_results_default WHERE analysis_date = ?",
         [str(analysis_date)])
     cos = db.query_df(
         "SELECT ticker, sic, sector, industry, peer_group FROM companies")
@@ -305,21 +305,21 @@ def measure_valuation_gate(db, analysis_date: str | None = None,
     mv = load_ranking_config().methodology_version
     if analysis_date is None:
         analysis_date = db.query_df(
-            "SELECT MAX(analysis_date) AS d FROM ranking_results "
+            "SELECT MAX(analysis_date) AS d FROM ranking_results_default "
             "WHERE methodology_version = ?", [mv]).iloc[0]["d"]
     analysis_date = str(analysis_date)[:10]
     r = db.query_df(
-        "SELECT COUNT(*) n FROM ranking_results WHERE analysis_date = ? "
+        "SELECT COUNT(*) n FROM ranking_results_default WHERE analysis_date = ? "
         "AND methodology_version = ? AND valuation_evaluated",
         [str(analysis_date), mv]).iloc[0]
     evaluated = int(r["n"])
     scored = int(db.query_df(
-        "SELECT COUNT(*) n FROM ranking_results WHERE analysis_date = ? "
+        "SELECT COUNT(*) n FROM ranking_results_default WHERE analysis_date = ? "
         "AND methodology_version = ? AND valuation_evaluated AND "
         "valuation_score IS NOT NULL",
         [str(analysis_date), mv]).iloc[0]["n"])
     nogroup = int(db.query_df(
-        "SELECT COUNT(*) n FROM ranking_results WHERE analysis_date = ? "
+        "SELECT COUNT(*) n FROM ranking_results_default WHERE analysis_date = ? "
         "AND methodology_version = ? AND valuation_evaluated AND "
         "(peer_group IS NULL OR peer_group = 'Unknown')",
         [str(analysis_date), mv]).iloc[0]["n"])
@@ -329,7 +329,7 @@ def measure_valuation_gate(db, analysis_date: str | None = None,
     secs = db.query_df(
         "SELECT COALESCE(sector,'Unknown') AS sector, COUNT(*) n, "
         "SUM(CASE WHEN valuation_score IS NOT NULL THEN 1 ELSE 0 END) s "
-        "FROM ranking_results WHERE analysis_date = ? AND "
+        "FROM ranking_results_default WHERE analysis_date = ? AND "
         "methodology_version = ? AND "
         "valuation_evaluated GROUP BY sector HAVING COUNT(*) >= 20 "
         "ORDER BY n DESC", [str(analysis_date), mv])
@@ -340,7 +340,7 @@ def measure_valuation_gate(db, analysis_date: str | None = None,
     sector_fails = [s for s in sector_rows if not s["pass"]]
 
     dates = [str(d[0])[:10] for d in db.query_df(
-        "SELECT DISTINCT analysis_date FROM ranking_results "
+        "SELECT DISTINCT analysis_date FROM ranking_results_default "
         "WHERE methodology_version = ? ORDER BY analysis_date",
         [mv]).itertuples()]
     consecutive = len(dates) >= 2 and dates[-1] == str(analysis_date)

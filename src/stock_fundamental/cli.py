@@ -99,6 +99,70 @@ def _run_dedicated_normalizers(db: Any, store: Any, companies: pd.DataFrame, xbr
     return total
 
 
+# ---- P5-T4b run-versioning helpers ---------------------------------------
+
+def _git_commit() -> str | None:
+    import subprocess
+    try:
+        out = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            capture_output=True, text=True, timeout=10,
+            cwd=Path(__file__).resolve().parents[2],
+        )
+        return out.stdout.strip() or None
+    except Exception:
+        return None
+
+
+def _hash_files(paths: list[Path]) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    for p in sorted(paths):
+        if p.exists():
+            h.update(p.name.encode())
+            h.update(p.read_bytes())
+    return h.hexdigest()
+
+
+def _config_dir() -> Path:
+    return Path(__file__).resolve().parents[2] / "config"
+
+
+def _config_hash() -> str:
+    return _hash_files([
+        _config_dir() / n
+        for n in ("config.yaml", "ranking.yaml", "universe.yaml",
+                  "issuer_classes.yaml", "sic_sectors.yaml")
+    ])
+
+
+def _xbrl_hash() -> str:
+    return _hash_files([_config_dir() / "xbrl_mapping.yaml"])
+
+
+def _reference_rows(metrics: pd.DataFrame, ranking_cfg: Any) -> list[dict[str, Any]]:
+    """R25: per-factor winsorization bounds + a compact decile summary of the
+    reference distribution actually used for scoring."""
+    from .ranking.scorer import compute_frozen_reference
+    if metrics.empty:
+        return []
+    ref = compute_frozen_reference(metrics, ranking_cfg)
+    rows = []
+    for factor, r in ref.items():
+        arr = r["reference"]
+        deciles = (
+            [float(arr[int(i * (len(arr) - 1) / 10)]) for i in range(11)]
+            if len(arr) else []
+        )
+        rows.append({
+            "factor": factor,
+            "lower": r["lower"],
+            "upper": r["upper"],
+            "reference_blob": json.dumps({"deciles": deciles, "n": int(len(arr))}),
+        })
+    return rows
+
+
 def _valuation_merge(db: Any, results: pd.DataFrame, analysis_date: Any, app: Any, skip_valuation: bool, ranking_cfg: Any = None) -> pd.DataFrame:
     """R5: valuation payload merged immediately before store_ranking.
     Skip mode performs no market_prices check and no fact/price queries;
@@ -219,15 +283,25 @@ def _cmd_normalize(args: argparse.Namespace) -> int:
 def _cmd_metrics(args: argparse.Namespace) -> int:
     app = load_app_config()
     db = DuckDBManager(app.storage.database)
+    from .storage.runs import RunManager
+    run_mgr = RunManager(db)
+    run_id = run_mgr.begin(
+        date.today(), "manual", source="metrics",
+        git_commit=_git_commit(), config_hash=_config_hash(),
+        xbrl_mapping_hash=_xbrl_hash())
     engine = MetricsEngine(db, app_config=app)
     metrics = engine.calculate()
     if metrics.empty:
         print("metrics: no metrics calculated")
+        run_mgr.fail(run_id, "no metrics calculated")
         db.close()
         return 1
-    engine.store(metrics)
+    engine.store(metrics, run_id=run_id)
+    run_mgr.complete(run_id, fact_keys=engine.selected_fact_keys(),
+                     require={"metrics"})
     db.close()
-    print(f"metrics: {len(metrics)} companies, {len(metrics.columns)} metrics")
+    print(f"metrics: {len(metrics)} companies, {len(metrics.columns)} metrics "
+          f"(run {run_id})")
     return 0
 
 
@@ -258,7 +332,7 @@ def _cmd_rank(args: argparse.Namespace) -> int:
     historical_df = db.query_df(
         f"SELECT ticker, snapshot_date, composite_score, data_quality_score, "
         f"methodology_version, snapshot_observation_count "
-        f"FROM historical_scores "
+        f"FROM historical_scores_default "
         f"WHERE methodology_version = ? AND snapshot_date IN ({placeholders})",
         [ranking_cfg.methodology_version, *[str(d) for d in expected_dates]],
     )
@@ -268,7 +342,13 @@ def _cmd_rank(args: argparse.Namespace) -> int:
         db, results, analysis_date, app,
         getattr(args, "skip_valuation", False), ranking_cfg,
     )
-    store_ranking(db, results, analysis_date)
+    from .storage.runs import RunManager
+    run_mgr = RunManager(db)
+    run_id = getattr(args, "_run_id", None) or run_mgr.begin(
+        analysis_date, ranking_cfg.methodology_version, source="rank",
+        git_commit=_git_commit(), config_hash=_config_hash(),
+        xbrl_mapping_hash=_xbrl_hash())
+    store_ranking(db, results, analysis_date, run_id=run_id)
 
     # 5. validate: duplicate securities and benchmarks must be resolved
     sec_report = validate_securities(db, analysis_date)
@@ -283,11 +363,17 @@ def _cmd_rank(args: argparse.Namespace) -> int:
     print(prov_report.to_text())
     print(dq_report.to_text())
     if not (sec_report.is_valid and class_report.is_valid and bench_report.is_valid and prov_report.is_valid and dq_report.is_valid):
+        run_mgr.fail(run_id, "validation failed")
         db.close()
         return 1
 
+    run_mgr.complete(
+        run_id,
+        universe=sorted(results["ticker"].dropna().unique().tolist()),
+        require={"ranking"})
     db.close()
-    print(f"rank: {len(results)} companies ranked as of {analysis_date}")
+    print(f"rank: {len(results)} companies ranked as of {analysis_date} "
+          f"(run {run_id})")
     return 0
 
 
@@ -299,7 +385,7 @@ def _cmd_export(args: argparse.Namespace) -> int:
         export_date = datetime.strptime(args.date, "%Y-%m-%d").date()
     else:
         # Default to the most recent ranking run
-        latest = db.query_df("SELECT MAX(analysis_date) as latest FROM ranking_results").iloc[0]["latest"]
+        latest = db.query_df("SELECT MAX(analysis_date) as latest FROM ranking_results_default").iloc[0]["latest"]
         if not latest or (hasattr(latest, "isna") and pd.isna(latest)):
             print("export: no ranking results; run rank first")
             db.close()
@@ -327,7 +413,7 @@ def _cmd_screen(args: argparse.Namespace) -> int:
         analysis_date = datetime.strptime(args.date, "%Y-%m-%d").date()
     else:
         latest = db.query_df(
-            "SELECT MAX(analysis_date) AS latest FROM ranking_results"
+            "SELECT MAX(analysis_date) AS latest FROM ranking_results_default"
         ).iloc[0]["latest"]
         if not latest or (hasattr(latest, "isna") and pd.isna(latest)):
             print("screen: no ranking results; run rank first")
@@ -337,7 +423,7 @@ def _cmd_screen(args: argparse.Namespace) -> int:
     date_str = analysis_date.strftime("%Y-%m-%d")
 
     df = db.query_df(
-        "SELECT * FROM ranking_results WHERE analysis_date = ?", [date_str]
+        "SELECT * FROM ranking_results_default WHERE analysis_date = ?", [date_str]
     )
     if df.empty:
         print(f"screen: no ranking_results rows for {date_str}")
@@ -410,7 +496,7 @@ def _cmd_stock_profile(args: argparse.Namespace) -> int:
         analysis_date = datetime.strptime(args.date, "%Y-%m-%d").date()
     else:
         latest = db.query_df(
-            "SELECT MAX(analysis_date) AS latest FROM ranking_results"
+            "SELECT MAX(analysis_date) AS latest FROM ranking_results_default"
         ).iloc[0]["latest"]
         if not latest or (hasattr(latest, "isna") and pd.isna(latest)):
             print("stock-profile: no ranking results; run rank first")
@@ -420,7 +506,7 @@ def _cmd_stock_profile(args: argparse.Namespace) -> int:
     date_str = analysis_date.strftime("%Y-%m-%d")
 
     df = db.query_df(
-        "SELECT * FROM ranking_results WHERE analysis_date = ? AND ticker = ?",
+        "SELECT * FROM ranking_results_default WHERE analysis_date = ? AND ticker = ?",
         [date_str, ticker],
     )
     if df.empty:
@@ -550,12 +636,24 @@ def _cmd_pipeline(args: argparse.Namespace) -> int:
         db.close()
         return 1
 
+    # P5-T4b: run lifecycle wraps the metrics+rank publication path.
+    from .storage.runs import RunManager
+
+    run_mgr = RunManager(db)
+    ranking_cfg = load_ranking_config()
+    run_id = run_mgr.begin(
+        analysis_date,
+        ranking_cfg.methodology_version,
+        source="pipeline",
+        git_commit=_git_commit(),
+        config_hash=_config_hash(),
+        xbrl_mapping_hash=_xbrl_hash(),
+    )
     engine = MetricsEngine(db, app_config=app, analysis_date=analysis_date)
     metrics = engine.calculate()
-    engine.store(metrics, analysis_date)
+    engine.store(metrics, analysis_date, run_id=run_id)
 
     # 4. rank
-    ranking_cfg = load_ranking_config()
     results = score_universe(metrics, ranking_cfg, analysis_date)
 
     # P1.2: read historical_scores for momentum
@@ -568,7 +666,7 @@ def _cmd_pipeline(args: argparse.Namespace) -> int:
     historical_df = db.query_df(
         f"SELECT ticker, snapshot_date, composite_score, data_quality_score, "
         f"methodology_version, snapshot_observation_count "
-        f"FROM historical_scores "
+        f"FROM historical_scores_default "
         f"WHERE methodology_version = ? AND snapshot_date IN ({placeholders})",
         [ranking_cfg.methodology_version, *[str(d) for d in expected_dates]],
     )
@@ -578,7 +676,7 @@ def _cmd_pipeline(args: argparse.Namespace) -> int:
         db, results, analysis_date, app,
         getattr(args, "skip_valuation", False), ranking_cfg,
     )
-    store_ranking(db, results, analysis_date)
+    store_ranking(db, results, analysis_date, run_id=run_id)
 
     # 4.5 validate: duplicate securities and classification must be resolved
     sec_report = validate_securities(db, analysis_date)
@@ -602,8 +700,29 @@ def _cmd_pipeline(args: argparse.Namespace) -> int:
     print(prov_report.to_text())
     print(dq_report.to_text())
     if not unified.is_valid:
+        run_mgr.fail(run_id, "unified validation failed: " + unified.summary_line())
         db.close()
         return 1
+
+    # P5-T4b R23/R25/R26: publication validation passed -> persist manifest,
+    # universe, reference distribution; complete + atomically supersede.
+    run_mgr.complete(
+        run_id,
+        manifest={
+            "analysis_date": str(analysis_date),
+            "fact_scope": "normalized_facts filed<=T fy>=min_fy (canonical winners)",
+            "recoverable_inputs": {
+                "facts": "normalized_facts + run_manifest.fact_keys_blob",
+                "universe": "run_universe",
+                "reference": "run_reference",
+                "filings": "filings",
+            },
+        },
+        fact_keys=engine.selected_fact_keys(),
+        universe=sorted(metrics["ticker"].dropna().unique().tolist())
+        if not metrics.empty else [],
+        reference=_reference_rows(metrics, ranking_cfg),
+    )
 
     # 5. export
     exporter = RankingExporter(db, app.storage.output_directory)
@@ -773,8 +892,20 @@ def _cmd_daily(args: argparse.Namespace) -> int:
         _step("reclassify", _cmd_reclassify)
     # 3+4. metrics computed ONCE at the snapshot date — the frame is
     # persisted to fundamental_metrics AND reused by rank (previously
-    # rank rebuilt the engine a second time).
+    # rank rebuilt the engine a second time). P5-T4b: one shared run_id
+    # spans both stores so the snapshot is a single coherent run.
     shared_metrics: dict[str, pd.DataFrame] = {}
+    _shared: dict[str, Any] = {}
+    _db_run = DuckDBManager(load_app_config().storage.database)
+    from .storage.runs import RunManager
+    _rm = RunManager(_db_run)
+    _shared["run_id"] = _rm.begin(
+        (datetime.strptime(args.date, "%Y-%m-%d").date()
+         if getattr(args, "date", None) else date.today()),
+        version, source="daily",
+        git_commit=_git_commit(), config_hash=_config_hash(),
+        xbrl_mapping_hash=_xbrl_hash())
+    _db_run.close()
 
     def _metrics_step(ns) -> int:
         app2 = load_app_config()
@@ -787,7 +918,7 @@ def _cmd_daily(args: argparse.Namespace) -> int:
             print("metrics: no metrics calculated")
             db2.close()
             return 1
-        engine.store(m, ad)
+        engine.store(m, ad, run_id=_shared["run_id"])
         db2.close()
         shared_metrics["df"] = m
         print(f"metrics: {len(m)} companies, {len(m.columns)} metrics")
@@ -795,6 +926,7 @@ def _cmd_daily(args: argparse.Namespace) -> int:
 
     def _rank_step(ns) -> int:
         ns._precomputed_metrics = shared_metrics.get("df")
+        ns._run_id = _shared["run_id"]
         return _cmd_rank(ns)
 
     _step("metrics", _metrics_step, date=args.date)
@@ -806,7 +938,7 @@ def _cmd_daily(args: argparse.Namespace) -> int:
     app = load_app_config()
     db = DuckDBManager(app.storage.database)
     snap = db.query_df(
-        "SELECT MAX(analysis_date) d, COUNT(*) n FROM ranking_results "
+        "SELECT MAX(analysis_date) d, COUNT(*) n FROM ranking_results_default "
         "WHERE analysis_date = (SELECT MAX(analysis_date) FROM "
         "ranking_results WHERE methodology_version = ?)",
         [version])
@@ -816,7 +948,7 @@ def _cmd_daily(args: argparse.Namespace) -> int:
         "SELECT observed_at d, batch_id b FROM classification_observations "
         "QUALIFY row_number() OVER (ORDER BY observed_at DESC) = 1").iloc[0]
     metrics_rows = db.query_df(
-        "SELECT COUNT(*) n FROM fundamental_metrics").iloc[0]["n"]
+        "SELECT COUNT(*) n FROM fundamental_metrics_default").iloc[0]["n"]
     db.close()
     rows = int(snap.iloc[0]["n"]) if snap.iloc[0]["n"] else 0
     degraded = [n for n, rc in steps if rc not in (0, None)]
@@ -1101,13 +1233,20 @@ def _cmd_historical(args: argparse.Namespace) -> int:
         db.close()
         return 1
 
-    db.store_historical_scores(historical)
+    from .storage.runs import RunManager
+    run_mgr = RunManager(db)
+    run_id = run_mgr.begin(
+        analysis_date, ranking_cfg.methodology_version, source="historical",
+        git_commit=_git_commit(), config_hash=_config_hash(),
+        xbrl_mapping_hash=_xbrl_hash())
+    db.store_historical_scores(historical, run_id=run_id)
     print(
         f"historical: {len(historical)} rows across "
         f"{historical['snapshot_date'].nunique()} snapshots stored for {analysis_date}"
     )
 
     # P1.2: optionally run momentum + quadrant + store ranking_results
+    required = {"historical"}
     if getattr(args, "with_momentum", False):
         results = score_universe(metrics, ranking_cfg, analysis_date)
         results = add_momentum(results, historical, ranking_cfg, analysis_date)
@@ -1116,11 +1255,84 @@ def _cmd_historical(args: argparse.Namespace) -> int:
             db, results, analysis_date, app,
             getattr(args, "skip_valuation", False), ranking_cfg,
         )
-        store_ranking(db, results, analysis_date)
+        store_ranking(db, results, analysis_date, run_id=run_id)
+        required.add("ranking")
         print(
             f"historical: momentum computed for {len(results)} tickers; "
             f"ranking_results updated for {analysis_date}"
         )
+
+    run_mgr.complete(run_id, require=required)
+    db.close()
+    return 0
+
+
+def _cmd_run_diff(args: argparse.Namespace) -> int:
+    """P5-T4b R27: diff report between two runs of the same analysis_date."""
+    app = load_app_config()
+    db = DuckDBManager(app.storage.database)
+    a, b = args.run_a, args.run_b
+
+    rows = db.query_df(
+        "SELECT run_id, analysis_date, methodology_version, status, "
+        "started_at, completed_at, git_commit, config_hash, "
+        "fact_manifest_hash FROM runs WHERE run_id IN (?, ?)", [a, b])
+    if len(rows) != 2:
+        print("ERROR: one or both run_ids not found", file=sys.stderr)
+        db.close(); return 1
+    ra = rows[rows["run_id"] == a].iloc[0]
+    rb = rows[rows["run_id"] == b].iloc[0]
+    print(f"run A: {a}  status={ra['status']}  date={ra['analysis_date']}  "
+          f"method={ra['methodology_version']}  manifest={ra['fact_manifest_hash']}")
+    print(f"run B: {b}  status={rb['status']}  date={rb['analysis_date']}  "
+          f"method={rb['methodology_version']}  manifest={rb['fact_manifest_hash']}")
+    if ra["analysis_date"] != rb["analysis_date"]:
+        print("WARNING: analysis_dates differ — diff is informational only")
+
+    # Universe membership delta
+    ua = set(db.query_df("SELECT ticker FROM run_universe WHERE run_id=?", [a])["ticker"])
+    ub = set(db.query_df("SELECT ticker FROM run_universe WHERE run_id=?", [b])["ticker"])
+    print(f"\nuniverse: A={len(ua)} B={len(ub)}  +{len(ub - ua)} -{len(ua - ub)}")
+    if ua - ub:
+        print(f"  removed: {sorted(ua - ub)[:30]}")
+    if ub - ua:
+        print(f"  added:   {sorted(ub - ua)[:30]}")
+
+    # Ranking deltas
+    qa = db.query_df(
+        "SELECT ticker, composite_score, rank FROM ranking_results "
+        "WHERE run_id = ?", [a]).set_index("ticker")
+    qb = db.query_df(
+        "SELECT ticker, composite_score, rank FROM ranking_results "
+        "WHERE run_id = ?", [b]).set_index("ticker")
+    common = qa.index.intersection(qb.index)
+    if len(common):
+        merged = qa.loc[common].join(
+            qb.loc[common], lsuffix="_a", rsuffix="_b")
+        merged["d_score"] = merged["composite_score_b"] - merged["composite_score_a"]
+        merged["d_rank"] = merged["rank_b"] - merged["rank_a"]
+        changed = merged[(merged["d_score"].abs() > 1e-9) | (merged["d_rank"] != 0)]
+        print(f"\nscores: {len(common)} common tickers, {len(changed)} changed")
+        if len(changed):
+            print(changed.sort_values("d_score", key=abs, ascending=False)
+                  .head(30).to_string())
+    else:
+        print("\nscores: no common tickers")
+
+    # Metric value deltas (materials for diagnosis)
+    ma = db.query_df(
+        "SELECT ticker, metric_name, metric_value FROM fundamental_metrics "
+        "WHERE run_id = ?", [a])
+    mb = db.query_df(
+        "SELECT ticker, metric_name, metric_value FROM fundamental_metrics "
+        "WHERE run_id = ?", [b])
+    keys = ["ticker", "metric_name"]
+    mm = ma.merge(mb, on=keys, suffixes=("_a", "_b"), how="outer", indicator=True)
+    diff = mm[(mm["_merge"] != "both") |
+              ((mm["metric_value_a"] - mm["metric_value_b"]).abs() > 1e-9)]
+    print(f"\nmetrics: {len(mm)} row-pairs, {len(diff)} differing")
+    if len(diff):
+        print(diff.head(30).to_string())
 
     db.close()
     return 0
@@ -1231,6 +1443,11 @@ def build_parser() -> argparse.ArgumentParser:
     sa.add_argument("--steps", type=str, default=None,
                     help="p41: comma-separated subset of pipeline steps")
 
+    rd = sub.add_parser("run-diff",
+                        help="P5-T4b R27: compare two runs of the same analysis_date")
+    rd.add_argument("run_a")
+    rd.add_argument("run_b")
+
     return parser
 
 
@@ -1266,6 +1483,7 @@ def main(argv: list[str] | None = None) -> int:
         "daily": _cmd_daily,
         "valuation-gate": _cmd_valuation_gate,
         "statarb": _cmd_statarb,
+        "run-diff": _cmd_run_diff,
     }
     try:
         return handlers[args.command](args)

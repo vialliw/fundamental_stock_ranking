@@ -111,14 +111,14 @@ def validate_securities(db: DuckDBManager, analysis_date: date | None = None) ->
 
     # Ranking output identity
     if analysis_date is None:
-        latest = db.query_df("SELECT MAX(analysis_date) AS d FROM ranking_results").iloc[0]["d"]
+        latest = db.query_df("SELECT MAX(analysis_date) AS d FROM ranking_results_default").iloc[0]["d"]
         analysis_date = latest if latest and not (hasattr(latest, "isna") and latest.isna()) else date.today()
 
     ranking = db.query_df("""
         SELECT COUNT(*) AS total,
                COUNT(DISTINCT cik) AS unique_cik,
                COUNT(DISTINCT ticker) AS unique_ticker
-        FROM ranking_results
+        FROM ranking_results_default
         WHERE analysis_date = ?
     """, [str(analysis_date)]).iloc[0]
     report.ranking_rows = int(ranking["total"])
@@ -127,7 +127,7 @@ def validate_securities(db: DuckDBManager, analysis_date: date | None = None) ->
 
     rank_dups = db.query_df("""
         SELECT cik, ticker, COUNT(*) AS n
-        FROM ranking_results
+        FROM ranking_results_default
         WHERE analysis_date = ?
         GROUP BY cik, ticker
         HAVING COUNT(*) > 1

@@ -124,7 +124,7 @@ class RankingExporter:
     def _ranking_df(self, analysis_date: str) -> pd.DataFrame | None:
         sql = """
             SELECT *
-            FROM ranking_results
+            FROM ranking_results_default
             WHERE analysis_date = ?
             ORDER BY rank
         """
@@ -136,7 +136,7 @@ class RankingExporter:
 
     def _max_analysis_date(self) -> str | None:
         row = self.db.query_df(
-            "SELECT MAX(analysis_date) AS latest FROM ranking_results"
+            "SELECT MAX(analysis_date) AS latest FROM ranking_results_default"
         ).iloc[0]
         latest = row["latest"]
         if latest is None or (hasattr(latest, "isna") and pd.isna(latest)):
@@ -290,7 +290,7 @@ class RankingExporter:
         # cadence) — export the rows matching the ranking snapshot
         # date rather than requiring a single global snapshot.
         df = self.db.query_df(
-            "SELECT * FROM fundamental_metrics WHERE analysis_date = ?",
+            "SELECT * FROM fundamental_metrics_default WHERE analysis_date = ?",
             [analysis_date],
         )
         if df.empty:
@@ -301,7 +301,7 @@ class RankingExporter:
         return df
 
     def _historical_df(self) -> pd.DataFrame:
-        return self.db.query_df("SELECT * FROM historical_scores")
+        return self.db.query_df("SELECT * FROM historical_scores_default")
 
     def _publish_latest(self, staged: dict[Path, bytes | pd.DataFrame]) -> dict[str, Path]:
         """Stage-then-publish: every temp write must succeed before any

@@ -119,12 +119,12 @@ def validate_benchmarks(db: DuckDBManager, analysis_date: date | None = None) ->
     report = BenchmarkValidationReport()
 
     if analysis_date is None:
-        latest = db.query_df("SELECT MAX(analysis_date) AS d FROM ranking_results").iloc[0]["d"]
+        latest = db.query_df("SELECT MAX(analysis_date) AS d FROM ranking_results_default").iloc[0]["d"]
         analysis_date = latest if latest and not (hasattr(latest, "isna") and pd.isna(latest)) else date.today()
 
     report.analysis_date = str(analysis_date)
     df = db.query_df(
-        "SELECT * FROM ranking_results WHERE analysis_date = ?",
+        "SELECT * FROM ranking_results_default WHERE analysis_date = ?",
         [str(analysis_date)],
     )
     report.total_rows = len(df)

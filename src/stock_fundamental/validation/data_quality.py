@@ -39,7 +39,7 @@ def _resolve_analysis_date(db: DuckDBManager, analysis_date: date | None) -> str
     not provided), matching the pattern used by the other validation modules."""
     if analysis_date is None:
         latest = db.query_df(
-            "SELECT MAX(analysis_date) AS d FROM ranking_results"
+            "SELECT MAX(analysis_date) AS d FROM ranking_results_default"
         ).iloc[0]["d"]
         if latest is None or (hasattr(latest, "isna") and pd.isna(latest)):
             analysis_date = date.today()
@@ -302,7 +302,7 @@ def validate_data_quality(
     per_ticker = db.query_df(
         """
         SELECT ticker, COUNT(*) AS n
-        FROM fundamental_metrics
+        FROM fundamental_metrics_default
         WHERE analysis_date = ? AND metric_value IS NOT NULL
         GROUP BY ticker
         """,
@@ -323,7 +323,7 @@ def validate_data_quality(
 
     # Ranking tickers
     ranking = db.query_df(
-        "SELECT DISTINCT ticker FROM ranking_results WHERE analysis_date = ?",
+        "SELECT DISTINCT ticker FROM ranking_results_default WHERE analysis_date = ?",
         [ad],
     )
     report.ranking_ticker_count = len(ranking)
@@ -339,7 +339,7 @@ def validate_data_quality(
         per_metric = db.query_df(
             """
             SELECT metric_name, COUNT(*) AS n
-            FROM fundamental_metrics
+            FROM fundamental_metrics_default
             WHERE analysis_date = ? AND metric_value IS NOT NULL
             GROUP BY metric_name
             ORDER BY metric_name
@@ -361,7 +361,7 @@ def validate_data_quality(
         filing = db.query_df(
             """
             SELECT ticker, MAX(source_filing_date) AS latest
-            FROM fundamental_metrics
+            FROM fundamental_metrics_default
             WHERE analysis_date = ? AND metric_value IS NOT NULL
             GROUP BY ticker
             """,
@@ -405,7 +405,7 @@ def validate_data_quality(
         inf_df = db.query_df(
             """
             SELECT COUNT(*) AS n
-            FROM fundamental_metrics
+            FROM fundamental_metrics_default
             WHERE analysis_date = ? AND metric_value IS NOT NULL
               AND (isinf(metric_value) OR isnan(metric_value))
             """,
@@ -416,7 +416,7 @@ def validate_data_quality(
         # Negative revenue
         neg_rev = db.query_df(
             """
-            SELECT DISTINCT ticker FROM fundamental_metrics
+            SELECT DISTINCT ticker FROM fundamental_metrics_default
             WHERE analysis_date = ? AND metric_name = 'revenue'
               AND metric_value IS NOT NULL AND metric_value < 0
             ORDER BY ticker
@@ -429,7 +429,7 @@ def validate_data_quality(
         # gross_margin outside [-1, 1]
         gm = db.query_df(
             """
-            SELECT DISTINCT ticker FROM fundamental_metrics
+            SELECT DISTINCT ticker FROM fundamental_metrics_default
             WHERE analysis_date = ? AND metric_name = 'gross_margin'
               AND metric_value IS NOT NULL
               AND (metric_value < -1 OR metric_value > 1)
@@ -443,7 +443,7 @@ def validate_data_quality(
         # roe / roa / roic outside [-5, 5]
         roe = db.query_df(
             """
-            SELECT DISTINCT ticker FROM fundamental_metrics
+            SELECT DISTINCT ticker FROM fundamental_metrics_default
             WHERE analysis_date = ? AND metric_name IN ('roe', 'roa', 'roic')
               AND metric_value IS NOT NULL
               AND (metric_value < -5 OR metric_value > 5)
@@ -457,7 +457,7 @@ def validate_data_quality(
         # negative debt_to_equity
         nde = db.query_df(
             """
-            SELECT DISTINCT ticker FROM fundamental_metrics
+            SELECT DISTINCT ticker FROM fundamental_metrics_default
             WHERE analysis_date = ? AND metric_name = 'debt_to_equity'
               AND metric_value IS NOT NULL AND metric_value < 0
             ORDER BY ticker
@@ -470,7 +470,7 @@ def validate_data_quality(
         # negative current_ratio
         ncr = db.query_df(
             """
-            SELECT DISTINCT ticker FROM fundamental_metrics
+            SELECT DISTINCT ticker FROM fundamental_metrics_default
             WHERE analysis_date = ? AND metric_name = 'current_ratio'
               AND metric_value IS NOT NULL AND metric_value < 0
             ORDER BY ticker

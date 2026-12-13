@@ -412,12 +412,15 @@ def store_ranking(
     db: DuckDBManager,
     results: pd.DataFrame,
     analysis_date: date,
+    run_id: str | None = None,
 ) -> None:
     if results.empty:
         return
 
     # Keep all result columns (including dynamically generated peer metrics)
     df = results.copy()
+    # P5-T4b R24: rows are tagged with their producing run.
+    df["run_id"] = run_id
     for c in ["analysis_date", "latest_filing_date"]:
         if c in df.columns:
             df[c] = pd.to_datetime(df[c], errors="coerce").dt.date
@@ -429,12 +432,12 @@ def store_ranking(
             f'ALTER TABLE ranking_results ADD COLUMN IF NOT EXISTS "{col}" {sql_type}'
         )
 
-    # P3.7: version-scoped delete — a rerun removes only rows of its own
-    # methodology_version; coexisting same-date versions stay intact.
+    # P5-T4b R20/R23: run-scoped delete — reruns create a new run and never
+    # remove a superseded run's rows; same-run residue stays idempotent.
     db._con.execute(
         "DELETE FROM ranking_results WHERE analysis_date = ? "
-        "AND methodology_version = ?",
-        [str(analysis_date), str(df["methodology_version"].iloc[0])])
+        "AND methodology_version = ? AND run_id IS NOT DISTINCT FROM ?",
+        [str(analysis_date), str(df["methodology_version"].iloc[0]), run_id])
     db._con.register("ranking_df", df)
 
     cols = [f'"{c}"' for c in df.columns]

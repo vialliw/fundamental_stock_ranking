@@ -104,12 +104,12 @@ def validate_classification(db: DuckDBManager, analysis_date: date | None = None
 
     # Peer-group fake-unknown check in the latest ranking output
     if analysis_date is None:
-        latest = db.query_df("SELECT MAX(analysis_date) AS d FROM ranking_results").iloc[0]["d"]
+        latest = db.query_df("SELECT MAX(analysis_date) AS d FROM ranking_results_default").iloc[0]["d"]
         analysis_date = latest if latest and not (hasattr(latest, "isna") and pd.isna(latest)) else date.today()
 
     rank = db.query_df("""
         SELECT peer_group, peer_group_count
-        FROM ranking_results
+        FROM ranking_results_default
         WHERE analysis_date = ?
     """, [str(analysis_date)])
     if not rank.empty:
