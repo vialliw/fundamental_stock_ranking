@@ -216,4 +216,10 @@ def build_ttm(
         "source_accn": None,
         "source_form": "TTM",
         "period_type": "ttm",
+        # P5-T7 R47: the four component quarters (component-level provenance
+        # for metric_components persistence).
+        "components": qdf[
+            [c for c in ("accn", "filed", "end_date", "value", "fy")
+             if c in qdf.columns]
+        ].to_dict("records"),
     }

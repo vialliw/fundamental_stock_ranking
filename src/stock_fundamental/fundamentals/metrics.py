@@ -134,6 +134,20 @@ class MetricsEngine:
         for c in ["start_date", "end_date", "instant_date", "filed"]:
             if c in df.columns:
                 df[c] = pd.to_datetime(df[c], errors="coerce")
+        # P5-T7 R42/R45: facts with a recorded 'withdrawn' status (explicit
+        # evidence + reason required at record time) are preserved in the
+        # table but excluded from winner selection.
+        withdrawn = self.db.withdrawn_identities("normalized_facts")
+        if withdrawn:
+            slot = (df["concept"].fillna("").astype(str) + "|"
+                    + df["metric_name"].fillna("").astype(str))
+            idents = DuckDBManager._fact_idents(df, slot)
+            n_wd = int(idents.isin(withdrawn).sum())
+            if n_wd:
+                logger.info("excluding %d withdrawn fact rows from selection", n_wd)
+                df = df[~idents.isin(withdrawn)]
+        if df.empty:
+            return df
         df["period_end"] = df["end_date"].fillna(df["instant_date"])
         df["available_date"] = df["filed"]
         # Point-in-time: only facts available as of the analysis date
@@ -423,6 +437,7 @@ class MetricsEngine:
 
         rows: list[dict[str, Any]] = []
         sources_rows: list[dict[str, Any]] = []
+        component_rows: list[dict[str, Any]] = []
         for (cik, ticker), grp in pivot.groupby(["cik", "ticker"]):
             ticker = str(ticker)
             max_fy = int(grp["fy"].max())
@@ -699,17 +714,16 @@ class MetricsEngine:
 
             # TTM overrides: these metrics were replaced by TTM values above.
             ttm_metrics = set()
+            ttm_by_input: dict[str, Any] = {}
             if use_ttm:
-                if ttm_revenue is not None:
-                    ttm_metrics.add("revenue")
-                if ttm_oi is not None:
-                    ttm_metrics.add("operating_income")
-                if ttm_ni is not None:
-                    ttm_metrics.add("net_income")
-                if ttm_ocf is not None:
-                    ttm_metrics.add("operating_cash_flow")
-                if ttm_capex is not None:
-                    ttm_metrics.add("capital_expenditure")
+                for inp, res in (
+                    ("revenue", ttm_revenue), ("operating_income", ttm_oi),
+                    ("net_income", ttm_ni), ("operating_cash_flow", ttm_ocf),
+                    ("capital_expenditure", ttm_capex),
+                ):
+                    if res is not None:
+                        ttm_metrics.add(inp)
+                        ttm_by_input[inp] = res
 
             # Output metric -> primary input metric for source attribution.
             # Ratios derive from the numerator/denominator on the same FY row,
@@ -777,6 +791,17 @@ class MetricsEngine:
                         return s
                 return empty
 
+            # P5-T7 R47: per-component provenance for TTM + derived ratios —
+            # accumulated alongside sources_rows and persisted by store().
+            def _emit_component(out_m: str, comp_m: str, accn: Any,
+                                filed: Any, end: Any, val: Any, fy: Any) -> None:
+                component_rows.append({
+                    "cik": cik, "ticker": ticker, "metric_name": out_m,
+                    "fy": fy, "component_metric": comp_m,
+                    "component_accn": accn, "component_filed": filed,
+                    "component_end": end, "component_value": val,
+                })
+
             sources: dict[str, dict[str, Any]] = {}
             for out_metric, inp_metric in metric_input_map.items():
                 # If the output metric OR its primary input was TTM-overridden,
@@ -788,6 +813,13 @@ class MetricsEngine:
                     sources[out_metric] = latest_annual_source(inp_metric)
                 elif out_metric in ttm_metrics or inp_metric in ttm_metrics:
                     sources[out_metric] = ttm_source
+                    tr = ttm_by_input.get(inp_metric) or ttm_by_input.get(out_metric)
+                    if tr is not None:
+                        for comp in tr.get("components") or []:
+                            _emit_component(
+                                out_metric, inp_metric, comp.get("accn"),
+                                comp.get("filed"), comp.get("end_date"),
+                                comp.get("value"), comp.get("fy"))
                 else:
                     sources[out_metric] = src_for(inp_metric)
 
@@ -823,6 +855,14 @@ class MetricsEngine:
                     s["period_end"] = max(ends)
                     if len(set(ends)) > 1:
                         s["period_end_flag"] = "mixed_period"
+                # R47: persist each component's winning-fact provenance.
+                for c in comps:
+                    cs = get_source(cur, c)
+                    _emit_component(
+                        out_metric, c, cs.get("accn"), cs.get("filing_date"),
+                        cs.get("period_end"),
+                        cur[c] if c in cur.index else None,
+                        s.get("fy"))
 
             # Per-ticker primary source (R4): the filing that sourced the most
             # non-null metrics for this ticker; ties broken by latest filing_date.
@@ -999,6 +1039,7 @@ class MetricsEngine:
         # DataFrame.attrs as a list of dicts (not a DataFrame, to avoid ambiguous
         # truth-value errors when pandas compares attrs during concat/merge).
         metrics.attrs["_metric_sources"] = sources_rows
+        metrics.attrs["_metric_components"] = component_rows
         return metrics
 
     def store(
@@ -1107,6 +1148,37 @@ class MetricsEngine:
         )
         self.db._con.unregister("metrics_df")
         self._persist_selection_evidence(today)
+        self._persist_metric_components(metrics, today, run_id)
+
+    def _persist_metric_components(
+        self, metrics: pd.DataFrame, analysis_date: date, run_id: str | None
+    ) -> None:
+        """P5-T7 R47: persist per-component provenance (TTM quarters +
+        derived-ratio inputs) collected during calculate()."""
+        rows = metrics.attrs.get("_metric_components")
+        if not rows:
+            return
+        con = self.db._con
+        df = pd.DataFrame(rows)
+        df["run_id"] = run_id
+        df["analysis_date"] = analysis_date
+        con.execute(
+            "DELETE FROM metric_components WHERE analysis_date = ? "
+            "AND run_id IS NOT DISTINCT FROM ?", [analysis_date, run_id])
+        con.register("mcomp_df", df)
+        con.execute(
+            """
+            INSERT INTO metric_components
+                (run_id, cik, ticker, analysis_date, metric_name, fy,
+                 component_metric, component_accn, component_filed,
+                 component_end, component_value)
+            SELECT run_id, cik, ticker, analysis_date, metric_name, fy,
+                   component_metric, component_accn,
+                   component_filed::TIMESTAMP, component_end, component_value
+            FROM mcomp_df
+            """
+        )
+        con.unregister("mcomp_df")
 
     def selected_fact_keys(self) -> list[str]:
         """P5-T4b R26: canonical identity keys of the winning facts the run

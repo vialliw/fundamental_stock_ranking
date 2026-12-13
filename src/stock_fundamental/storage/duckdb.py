@@ -406,6 +406,85 @@ class DuckDBManager:
             )
             """
         )
+        # P5-T7 R42/R45: fact status records — keyed by the R31 identity
+        # string; latest recorded_at per identity wins. 'withdrawn' rows are
+        # excluded from winner selection; other statuses are informational.
+        self._con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS fact_status (
+                table_name TEXT,
+                cik TEXT,
+                identity_key TEXT,
+                fact_status TEXT,
+                evidence TEXT,
+                reason TEXT,
+                recorded_at TIMESTAMP
+            )
+            """
+        )
+        # P5-T7 R43/R44: amendment link candidates — evidence, not proof.
+        self._con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS amendment_links (
+                cik TEXT,
+                amended_accn TEXT,
+                amendment_accn TEXT,
+                base_form TEXT,
+                report_date DATE,
+                confidence TEXT,
+                rationale TEXT,
+                amendment_scope TEXT,
+                recorded_at TIMESTAMP
+            )
+            """
+        )
+        # P5-T7 R46: company metadata history (sic minimum).
+        self._con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS company_metadata_history (
+                ticker TEXT,
+                field TEXT,
+                value TEXT,
+                valid_from DATE,
+                recorded_at TIMESTAMP,
+                confidence TEXT,
+                source TEXT
+            )
+            """
+        )
+        # P5-T7 R47: per-component provenance for TTM + derived ratios.
+        self._con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS metric_components (
+                run_id TEXT,
+                cik TEXT,
+                ticker TEXT,
+                analysis_date DATE,
+                metric_name TEXT,
+                fy INTEGER,
+                component_metric TEXT,
+                component_accn TEXT,
+                component_filed TIMESTAMP,
+                component_end DATE,
+                component_value DOUBLE
+            )
+            """
+        )
+        # P5-T7 R49: write-once raw artifact registry.
+        self._con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS raw_artifacts (
+                artifact_id TEXT,
+                cik TEXT,
+                endpoint TEXT,
+                retrieved_at TIMESTAMP,
+                sec_context TEXT,
+                sha256 TEXT,
+                storage_key TEXT UNIQUE,
+                parser_version TEXT
+            )
+            """
+        )
         # P5-T6 R41: score-type separation — pit_strict and comparability
         # coexist, so uniqueness gains score_type (migrate the old index).
         self._con.execute(
@@ -1422,6 +1501,78 @@ class DuckDBManager:
             finally:
                 self._con.unregister("filings_conflicts_df")
         return {"inserted": inserted, "conflicts": conflicts}
+
+    def record_fact_status(
+        self,
+        table_name: str,
+        cik: str,
+        identity_key: str,
+        status: str,
+        *,
+        evidence: str | None = None,
+        reason: str | None = None,
+        recorded_at: Any = None,
+    ) -> None:
+        """P5-T7 R42/R45: append a fact-status record (insert-only; latest
+        recorded_at wins at read time).
+
+        R45: 'withdrawn' requires recorded explicit evidence + reason —
+        omission alone never means withdrawal.
+        """
+        if status == "withdrawn" and not (evidence and reason):
+            raise ValueError(
+                "withdrawn status requires explicit evidence + reason (R45)")
+        self._con.execute(
+            "INSERT INTO fact_status (table_name, cik, identity_key, "
+            "fact_status, evidence, reason, recorded_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [table_name, cik, identity_key, status, evidence, reason,
+             recorded_at or pd.Timestamp.now()],
+        )
+
+    def withdrawn_identities(self, table_name: str) -> set[str]:
+        """Latest-recorded status per identity; return the withdrawn set."""
+        rows = self._con.execute(
+            """
+            SELECT identity_key, fact_status FROM (
+                SELECT identity_key, fact_status,
+                       row_number() OVER (PARTITION BY identity_key
+                                          ORDER BY recorded_at DESC) rn
+                FROM fact_status WHERE table_name = ?
+            ) WHERE rn = 1 AND fact_status = 'withdrawn'
+            """,
+            [table_name],
+        ).fetchall()
+        return {r[0] for r in rows}
+
+    def register_artifact(
+        self,
+        artifact_id: str,
+        cik: str | None,
+        endpoint: str,
+        storage_key: str,
+        sha256: str,
+        *,
+        retrieved_at: Any = None,
+        sec_context: str | None = None,
+        parser_version: str | None = None,
+    ) -> bool:
+        """P5-T7 R49: write-once artifact registration. Returns False when the
+        storage_key already exists (no overwrite — original intact)."""
+        exists = self._con.execute(
+            "SELECT 1 FROM raw_artifacts WHERE storage_key = ?",
+            [storage_key],
+        ).fetchone()
+        if exists:
+            return False
+        self._con.execute(
+            "INSERT INTO raw_artifacts (artifact_id, cik, endpoint, "
+            "retrieved_at, sec_context, sha256, storage_key, parser_version) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [artifact_id, cik, endpoint, retrieved_at or pd.Timestamp.now(),
+             sec_context, sha256, storage_key, parser_version],
+        )
+        return True
 
     def filing_count(self, cik: str) -> int:
         return int(
