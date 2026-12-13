@@ -2022,5 +2022,5 @@ momentum baseline accrual.
 
 - Artifact: `docs/tasks/P5_sec_pit_integrity_remediation.md` v2 (commit pending below); review thread: "Draft GitHub Reply" (chatgpt `c/6b1d85f0-66a8-83eb-9196-01b2ec641175`).
 - Round 1: v1 submitted 2026-12-13 → verdict `STATUS: NEEDS_REVISION` (`docs/tasks/P5_sec_pit_integrity_remediation_review1.md`, relay artifact `rev/P5_sec_pit_integrity_remediation_v1_advices.md`).
-- v1 findings C1–C5 (4 BLOCKING + 1 HIGH) and all 7 open-decision rulings applied in v2 (see spec changelog); v2 resubmitted 2026-12-13 — pending reviewer verdict.
+- v1 findings C1–C5 (4 BLOCKING + 1 HIGH) and all 7 open-decision rulings applied in v2 (see spec changelog); v2 verdict `STATUS: NEEDS_REVISION` (review2: C1 additive-T1, C2 repair/dedupe ordering, C3 annual-window resolution, C4 lifecycle enum, C5 pit_strict definition + cleanups) — all applied in v3 (`docs/tasks/P5_sec_pit_integrity_remediation_review2.md`); v3 resubmitted 2026-12-13 — pending verdict.
 - Governance deviation (one-off, disclosed): file-upload control unavailable in relay this session → spec submitted inline; review conducted in user-directed thread instead of `expert-cathy`.
