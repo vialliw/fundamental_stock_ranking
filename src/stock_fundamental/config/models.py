@@ -61,6 +61,12 @@ class AnalysisConfig(BaseModel):
     annual_periods: int = 5
     quarterly_periods: int = 12
     min_historical_years: int = 5
+    # P5-T2 R10: annual-duration eligibility window in days (53-week years
+    # covered by the upper bound). A duration fact is annual-eligible only if
+    # end_date - start_date is within [annual_min_days, annual_max_days] AND
+    # its end_date equals the issuer's authoritative FY end (R11).
+    annual_min_days: int = 300
+    annual_max_days: int = 380
 
 
 class RankingBaseConfig(BaseModel):

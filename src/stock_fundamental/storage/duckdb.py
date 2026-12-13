@@ -81,6 +81,42 @@ class DuckDBManager:
             """
         )
 
+        # P5-T2 R11: per-(cik,fy) authoritative FY-end resolution evidence —
+        # persisted so the canonical annual window is auditable/reproducible.
+        self._con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS fy_end_resolution (
+                cik TEXT,
+                fy INTEGER,
+                population_count INTEGER,
+                modal_end DATE,
+                report_date DATE,
+                rule_applied TEXT,
+                fy_end_tie BOOLEAN,
+                fact_identity_sample TEXT,
+                analysis_date DATE,
+                computed_at TIMESTAMP
+            )
+            """
+        )
+        # P5-T2: facts excluded from canonical annual selection, with reason
+        # (duration_out_of_window, transition_or_stub, ambiguous_period...).
+        self._con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS annual_selection_audit (
+                cik TEXT,
+                ticker TEXT,
+                metric_name TEXT,
+                fy INTEGER,
+                accn TEXT,
+                start_date DATE,
+                end_date DATE,
+                filed DATE,
+                reason TEXT,
+                analysis_date DATE
+            )
+            """
+        )
         # P5-T4a R18: operator-initiated deletions are logged here; the log
         # itself is never subject to retention.
         self._con.execute(
@@ -166,6 +202,9 @@ class DuckDBManager:
         # without joining to normalized_facts.
         self._con.execute("ALTER TABLE fundamental_metrics ADD COLUMN IF NOT EXISTS fy INTEGER")
         self._con.execute("ALTER TABLE fundamental_metrics ADD COLUMN IF NOT EXISTS fp TEXT")
+        # P5-T2 R12: which ordering rule decided the winning fact
+        # (filed / acceptance_datetime / accession fallback label).
+        self._con.execute("ALTER TABLE fundamental_metrics ADD COLUMN IF NOT EXISTS ordering_fallback TEXT")
 
         self._con.execute(
             """

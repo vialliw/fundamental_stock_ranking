@@ -68,12 +68,34 @@ class MetricsEngine:
         self.app = app_config
         self.analysis_date = analysis_date or date.today()
         self.facts = self._load_facts()
+        # P5-T2: filings registry for acceptance_datetime ordering (R12) and
+        # report_date FY-end cross-checks (R11).
+        try:
+            self.filings = self.db.query_df(
+                "SELECT cik, accession_number, form, filing_date, report_date, "
+                "acceptance_datetime FROM filings"
+            )
+        except Exception:
+            self.filings = pd.DataFrame(
+                columns=["cik", "accession_number", "form", "filing_date",
+                         "report_date", "acceptance_datetime"]
+            )
+        for c in ("filing_date", "report_date", "acceptance_datetime"):
+            if c in self.filings.columns:
+                self.filings[c] = pd.to_datetime(self.filings[c], errors="coerce")
+        self.filings["base_form"] = (
+            self.filings["form"].astype(str).str.split("/").str[0]
+            if "form" in self.filings.columns else ""
+        )
         # Per-company slices precomputed once — the per-company loop below
         # otherwise re-scans the whole facts frame several times per ticker
         # (staleness check, TTM builds, provenance lookup). Views, not copies.
         self._facts_by_cik = (
             dict(tuple(self.facts.groupby("cik"))) if not self.facts.empty else {}
         )
+        # P5-T2 evidence collected during _pivot_yearly, persisted by store().
+        self._fy_end_resolutions: list[dict[str, Any]] = []
+        self._annual_exclusions: list[dict[str, Any]] = []
 
     def _load_facts(self) -> pd.DataFrame:
         # Push point-in-time and lookback filters into SQL so we only load the
@@ -108,17 +130,208 @@ class MetricsEngine:
         )
         return df
 
+    _ANNUAL_BASE_FORMS = frozenset({"10-K", "20-F", "40-F"})
+    _REPORT_DATE_TOLERANCE_DAYS = 62
+
+    def _resolve_fy_ends(self, duration: pd.DataFrame, in_window: pd.Series) -> dict[tuple, dict]:
+        """P5-T2 R11: authoritative FY end per (cik, fy).
+
+        Modal end_date over the issuer's fp="FY" facts satisfying the R10(a)
+        duration window (deduplicated on fact identity, pooled across
+        metrics/concepts). Tie → report_date match → latest end + tie flag.
+        Modal-vs-report_date disagreement → report_date wins, logged.
+        Unresolvable → rule 'ambiguous_period'. Evidence rows accumulate in
+        self._fy_end_resolutions for persistence.
+        """
+        resolutions: dict[tuple, dict] = {}
+        pop = duration[(duration["fp"] == "FY") & in_window].drop_duplicates(
+            subset=["cik", "metric_name", "concept", "unit", "accn",
+                    "start_date", "end_date", "instant_date", "fy", "fp",
+                    "form", "filed", "frame", "value"]
+        )
+        # Comparative periods contaminate the mode: an FY2024 filing also emits
+        # in-window facts for FY2023/FY2022 ends. The authoritative end must
+        # belong to the fiscal year the `fy` label describes — end.year == fy,
+        # or fy+1 for early-calendar FYEs (e.g. FY2024 ending Jan 2025).
+        end_year = pop["end_date"].dt.year
+        pop = pop[(end_year == pop["fy"]) | (end_year == pop["fy"] + 1)]
+        base = self.filings[self.filings["base_form"].isin(self._ANNUAL_BASE_FORMS)]
+        filings_by_cik = dict(tuple(base.groupby("cik"))) if not base.empty else {}
+        tol = pd.Timedelta(days=self._REPORT_DATE_TOLERANCE_DAYS)
+
+        for (cik, fy), g in pop.groupby(["cik", "fy"]):
+            ends = g["end_date"].value_counts()
+            tied = len(ends) > 1 and ends.iloc[0] == ends.iloc[1]
+            modal_end = ends.index[0]
+
+            # Nearest base-form annual report_date within tolerance of the mode.
+            report_date = None
+            cik_f = filings_by_cik.get(cik)
+            if cik_f is not None and not cik_f.empty:
+                near = cik_f[cik_f["report_date"].notna()].copy()
+                if not near.empty:
+                    near["_d"] = (near["report_date"] - modal_end).abs()
+                    near = near[near["_d"] <= tol]
+                    if not near.empty:
+                        report_date = near.sort_values("_d")["report_date"].iloc[0]
+
+            rule = "modal_end"
+            fy_end_tie = False
+            end = modal_end
+            if tied:
+                fy_end_tie = True
+                if report_date is not None and (ends.index == report_date).any():
+                    end = report_date
+                    rule = "modal_tie_report_date"
+                else:
+                    end = ends.index.max()
+                    rule = "modal_tie_latest"
+            if report_date is not None and report_date != end:
+                # Issuer-declared period end outranks the fact-derived mode.
+                end = report_date
+                rule = "report_date_override"
+
+            res = {
+                "end": end,
+                "rule": rule,
+                "tie": fy_end_tie,
+                "report_date": report_date,
+                "population_count": int(len(g)),
+                "sample": str(g.iloc[0][["metric_name", "concept", "accn"]].to_dict()),
+            }
+            resolutions[(cik, int(fy))] = res
+            self._fy_end_resolutions.append(
+                {"cik": cik, "fy": int(fy), **res}
+            )
+
+        # (cik,fy) groups with facts but no eligible R11 population are
+        # ambiguous — resolved downstream when facts fail end-matching.
+        return resolutions
+
+    @staticmethod
+    def _ordering_label(g: pd.DataFrame) -> str:
+        """R12: which ordering rule decided the winner of a sorted group."""
+        if len(g) < 2:
+            return "filed"
+        top = g.head(2)
+        i0, i1 = top.iloc[0].get("instant_date"), top.iloc[1].get("instant_date")
+        if pd.notna(i0) and pd.notna(i1) and i0 != i1:
+            return "instant_date"
+        s0, s1 = top.iloc[0].get("start_date"), top.iloc[1].get("start_date")
+        if pd.notna(s0) and pd.notna(s1) and s0 != s1:
+            # Winner decided by canonical-window selection (longer duration).
+            return "duration_window"
+        if top.iloc[0]["filed"] != top.iloc[1]["filed"]:
+            return "filed"
+        a0, a1 = top.iloc[0].get("acceptance_datetime"), top.iloc[1].get("acceptance_datetime")
+        if pd.notna(a0) and a0 != a1:
+            return "acceptance_datetime"
+        # Labelled ordering fallback — deterministic, NOT claimed chronology.
+        return "accession"
+
     def _pivot_yearly(self) -> pd.DataFrame:
         df = self.facts.copy()
         annual = df[(df["form"] == "10-K") | (df["fp"] == "FY")].copy()
         if annual.empty:
             return pd.DataFrame()
-        annual = annual.sort_values(["cik", "ticker", "metric_name", "fy", "filed"])
-        # "last by filed" selection: the winning fact per (cik, ticker, metric, fy)
-        # is the last row after sorting by filed. Carry value AND its provenance
-        # (accn/form/filed) from the SAME winning row so source matches value
-        # exactly (R1). Do NOT introduce a different selection rule.
-        last = annual.groupby(["cik", "ticker", "metric_name", "fy"], as_index=False).last()
+
+        # R9: instant and duration facts are separate selection classes.
+        is_instant = annual["instant_date"].notna() & annual["start_date"].isna()
+        instant = annual[is_instant].copy()
+        duration = annual[~is_instant & annual["end_date"].notna()].copy()
+        incomplete = annual[~is_instant & annual["end_date"].isna()]
+        for _, r in incomplete.iterrows():
+            self._annual_exclusions.append(
+                {"cik": r["cik"], "ticker": r["ticker"], "metric_name": r["metric_name"],
+                 "fy": int(r["fy"]) if pd.notna(r["fy"]) else None, "accn": r["accn"],
+                 "start_date": r["start_date"], "end_date": r["end_date"],
+                 "filed": r["filed"], "reason": "missing_end"})
+
+        if not duration.empty:
+            dur_days = (duration["end_date"] - duration["start_date"]).dt.days
+            min_d = self.app.analysis.annual_min_days
+            max_d = self.app.analysis.annual_max_days
+            in_window = dur_days.between(min_d, max_d)
+
+            resolutions = self._resolve_fy_ends(duration, in_window)
+            auth_end = pd.Series(
+                [resolutions.get((c, f) if pd.notna(f) else None, {}).get("end")
+                 for c, f in zip(duration["cik"], duration["fy"])],
+                index=duration.index,
+            )
+            eligible = in_window & (duration["end_date"] == auth_end)
+
+            # Audit exclusions (R10).
+            excluded = duration[~eligible]
+            for _, r in excluded.iterrows():
+                if pd.isna(r["fy"]) or (r["cik"], int(r["fy"])) not in resolutions:
+                    reason = "ambiguous_period"
+                elif not in_window.get(r.name, False):
+                    reason = "duration_out_of_window"
+                else:
+                    reason = "transition_or_stub"
+                self._annual_exclusions.append(
+                    {"cik": r["cik"], "ticker": r["ticker"], "metric_name": r["metric_name"],
+                     "fy": int(r["fy"]) if pd.notna(r["fy"]) else None, "accn": r["accn"],
+                     "start_date": r["start_date"], "end_date": r["end_date"],
+                     "filed": r["filed"], "reason": reason})
+
+            elig = duration[eligible].copy()
+        else:
+            elig = duration
+
+        # R12: acceptance_datetime from the filings registry (join on cik+accn).
+        accn_map = self.filings[
+            ["cik", "accession_number", "acceptance_datetime"]
+        ].drop_duplicates(["cik", "accession_number"])
+        if not elig.empty:
+            elig = elig.merge(
+                accn_map, how="left",
+                left_on=["cik", "accn"], right_on=["cik", "accession_number"],
+            ).drop(columns=["accession_number"])
+            # Canonical window per (cik,ticker,metric,fy): end == authoritative
+            # FY end already enforced; same-end different-start → longer
+            # duration wins (earliest start_date), then R12 ordering.
+            elig = elig.sort_values(
+                ["cik", "ticker", "metric_name", "fy", "start_date",
+                 "filed", "acceptance_datetime", "accn"],
+                ascending=[True, True, True, True, True, False, False, False],
+            )
+            _keys = ["cik", "ticker", "metric_name", "fy"]
+            labels = elig.groupby(_keys, sort=False).apply(
+                self._ordering_label, include_groups=False
+            ).rename("ordering_fallback").reset_index()
+            # head(1) keeps the full winning ROW (first() would pick the
+            # first non-null value per column across different rows).
+            winners = elig.groupby(_keys, sort=False).head(1).reset_index(
+                drop=True
+            ).merge(labels, on=_keys, how="left")
+        else:
+            winners = elig
+
+        # R13: instant class — grouped by (cik,ticker,metric,fy,instant_date),
+        # same ordering rules, provenance from the same winning row. The
+        # canonical instant for the fy is the latest instant_date.
+        if not instant.empty:
+            instant = instant.merge(
+                accn_map, how="left",
+                left_on=["cik", "accn"], right_on=["cik", "accession_number"],
+            ).drop(columns=["accession_number"])
+            instant = instant.sort_values(
+                ["cik", "ticker", "metric_name", "fy", "instant_date",
+                 "filed", "acceptance_datetime", "accn"],
+                ascending=[True, True, True, True, False, False, False, False],
+            )
+            _keys = ["cik", "ticker", "metric_name", "fy"]
+            ilabels = instant.groupby(_keys, sort=False).apply(
+                self._ordering_label, include_groups=False
+            ).rename("ordering_fallback").reset_index()
+            iwinners = instant.groupby(_keys, sort=False).head(1).reset_index(
+                drop=True
+            ).merge(ilabels, on=_keys, how="left")
+            winners = pd.concat([winners, iwinners], ignore_index=True)
+
+        last = winners
         pivot = last.pivot_table(
             index=["cik", "ticker", "fy"],
             columns="metric_name",
@@ -129,12 +342,18 @@ class MetricsEngine:
         # P0.4-fix D2: carry fp from the same winning row (DEC-009/AC7). fy is
         # already the pivot index, so it does not need a separate source pivot
         # (using fy as both index and values causes a duplicate-column error).
+        # P5-T2: retain the winning-row frame for staleness checks and
+        # downstream canonical-provenance consumers.
+        self._annual_winners = last
         for src_col, out_col in [
             ("accn", "source_accn"),
             ("form", "source_form"),
             ("filed", "source_filing_date"),
             ("fp", "source_fp"),
+            ("ordering_fallback", "ordering_fallback"),
         ]:
+            if src_col not in last.columns:
+                continue
             src_pivot = last.pivot_table(
                 index=["cik", "ticker", "fy"],
                 columns="metric_name",
@@ -149,17 +368,22 @@ class MetricsEngine:
         return pivot
 
     def _latest_annual_filed(self, cik: str, max_fy: int) -> pd.Timestamp | None:
-        facts = self._facts_by_cik.get(cik)
-        if facts is None:
+        """Latest canonical-annual filing date for staleness checks (P5-T2).
+
+        Uses the winning canonical fact — a same-filed sub-annual fact (e.g.
+        an amendment's Q4-only row) must not refresh the staleness stamp.
+        """
+        winners = getattr(self, "_annual_winners", None)
+        if winners is None or winners.empty:
             return None
-        annual = facts[
-            (facts["fy"] == max_fy)
-            & (facts["metric_name"] == "revenue")
-            & ((facts["form"] == "10-K") | (facts["fp"] == "FY"))
+        m = winners[
+            (winners["cik"] == cik)
+            & (winners["metric_name"] == "revenue")
+            & (winners["fy"] == max_fy)
         ]
-        if annual.empty:
+        if m.empty:
             return None
-        return pd.to_datetime(annual["filed"].max())
+        return pd.to_datetime(m["filed"].max())
 
     def _build_ttm(self, cik: str, metric_name: str) -> dict[str, Any] | None:
         facts = self._facts_by_cik.get(cik)
@@ -204,13 +428,14 @@ class MetricsEngine:
                 columns produced by _pivot_yearly from the same winning row as
                 the value (R1). fy comes from the pivot index (the winning fact's
                 fiscal year). Returns all-None if unavailable."""
-                empty = {"accn": None, "form": None, "filing_date": None, "fy": None, "fp": None}
+                empty = {"accn": None, "form": None, "filing_date": None, "fy": None, "fp": None, "ordering_fallback": None}
                 if row is None:
                     return empty
                 accn = row.get(f"{metric}_source_accn", None)
                 form = row.get(f"{metric}_source_form", None)
                 filed = row.get(f"{metric}_source_filing_date", None)
                 fp = row.get(f"{metric}_source_fp", None)
+                ofb = row.get(f"{metric}_ordering_fallback", None)
                 # fy is the pivot index fy = the winning fact's fiscal year.
                 fy = row.get("fy", None)
                 return {
@@ -219,6 +444,7 @@ class MetricsEngine:
                     "filing_date": filed if pd.notna(filed) else None,
                     "fy": int(fy) if pd.notna(fy) else None,
                     "fp": fp if pd.notna(fp) else None,
+                    "ordering_fallback": ofb if pd.notna(ofb) else None,
                 }
 
             # Per-output-metric provenance map: metric_name -> source dict.
@@ -418,7 +644,7 @@ class MetricsEngine:
             # --- Build per-output-metric provenance (R2) ---
             # TTM composite source marker (DEC-010): no fabricated accn.
             # P0.4-fix D2: fp='TTM'; fy = latest quarter's fy (convention per D2).
-            ttm_source = {"accn": None, "form": "TTM", "filing_date": None, "fy": None, "fp": "TTM"}
+            ttm_source = {"accn": None, "form": "TTM", "filing_date": None, "fy": None, "fp": "TTM", "ordering_fallback": None}
             if use_ttm:
                 # source_filing_date for TTM = latest-filed quarter's filed date.
                 # All TTM metrics share the latest-filed quarter among those built.
@@ -443,7 +669,7 @@ class MetricsEngine:
             # TTM marker. Derived ratios inherit the source of their primary
             # income-statement / balance-sheet input (same FY 10-K filing).
             def src_for(metric: str) -> dict[str, Any]:
-                return annual_sources.get(metric, {"accn": None, "form": None, "filing_date": None, "fy": None, "fp": None})
+                return annual_sources.get(metric, {"accn": None, "form": None, "filing_date": None, "fy": None, "fp": None, "ordering_fallback": None})
 
             # TTM overrides: these metrics were replaced by TTM values above.
             ttm_metrics = set()
@@ -518,7 +744,7 @@ class MetricsEngine:
                 has a non-null value, and return that fact's provenance. Used for
                 multi-year consistency metrics whose source is not tied to a
                 single fiscal year."""
-                empty = {"accn": None, "form": None, "filing_date": None, "fy": None, "fp": None}
+                empty = {"accn": None, "form": None, "filing_date": None, "fy": None, "fp": None, "ordering_fallback": None}
                 for fy_val in sorted(grp["fy"].unique(), reverse=True):
                     s = get_source(grp[grp["fy"] == fy_val].iloc[0], metric)
                     if s.get("accn") is not None or s.get("form") is not None:
@@ -637,6 +863,7 @@ class MetricsEngine:
                         "period_type": "ttm" if s.get("form") == "TTM" else "annual",
                         "fy": s.get("fy"),
                         "fp": s.get("fp"),
+                        "ordering_fallback": s.get("ordering_fallback"),
                     }
                 )
 
@@ -760,6 +987,8 @@ class MetricsEngine:
         # P0.4-fix D2: fy/fp defaults (overridden by per-metric provenance merge).
         long["fy"] = None
         long["fp"] = None
+        # P5-T2 R12: winner ordering rule label (overridden by provenance merge).
+        long["ordering_fallback"] = None
 
         # Merge per-metric provenance (R2) carried via attrs from calculate().
         metric_sources = metrics.attrs.get("_metric_sources")
@@ -769,7 +998,8 @@ class MetricsEngine:
                 ms["source_filing_date"] = pd.to_datetime(ms["source_filing_date"], errors="coerce")
             # P0.4-fix D2: include fy/fp in the provenance merge.
             merge_cols = ["ticker", "metric_name", "source_accn", "source_form",
-                          "source_filing_date", "period_type", "fy", "fp"]
+                          "source_filing_date", "period_type", "fy", "fp",
+                          "ordering_fallback"]
             long = long.merge(
                 ms[merge_cols],
                 on=["ticker", "metric_name"],
@@ -777,7 +1007,7 @@ class MetricsEngine:
                 suffixes=("", "_src"),
             )
             # Apply the source values (override the defaults set above).
-            for col in ("source_accn", "source_form", "source_filing_date", "period_type", "fy", "fp"):
+            for col in ("source_accn", "source_form", "source_filing_date", "period_type", "fy", "fp", "ordering_fallback"):
                 src_col = f"{col}_src"
                 if src_col in long.columns:
                     long[col] = long[src_col]
@@ -788,9 +1018,56 @@ class MetricsEngine:
         self.db._con.execute(
             """
             INSERT INTO fundamental_metrics
-                (cik, ticker, analysis_date, available_date, period_end, period_type, metric_name, metric_value, source_accn, source_form, source_filing_date, fy, fp)
-            SELECT cik, ticker, analysis_date, available_date, period_end, period_type, metric_name, metric_value, source_accn, source_form, source_filing_date, fy, fp
+                (cik, ticker, analysis_date, available_date, period_end, period_type, metric_name, metric_value, source_accn, source_form, source_filing_date, fy, fp, ordering_fallback)
+            SELECT cik, ticker, analysis_date, available_date, period_end, period_type, metric_name, metric_value, source_accn, source_form, source_filing_date, fy, fp, ordering_fallback
             FROM metrics_df
             """
         )
         self.db._con.unregister("metrics_df")
+        self._persist_selection_evidence(today)
+
+    def _persist_selection_evidence(self, analysis_date: date) -> None:
+        """P5-T2 R11/R10: persist FY-end resolutions and annual exclusions.
+
+        Derived evidence — delete-before-insert so a same-day rerun stays
+        idempotent. Written from state collected during _pivot_yearly.
+        """
+        con = self.db._con
+        if self._fy_end_resolutions:
+            res_df = pd.DataFrame(self._fy_end_resolutions).rename(
+                columns={"end": "modal_end", "rule": "rule_applied",
+                         "tie": "fy_end_tie", "sample": "fact_identity_sample"}
+            )
+            res_df["analysis_date"] = analysis_date
+            res_df["computed_at"] = pd.Timestamp.now()
+            con.execute("DELETE FROM fy_end_resolution WHERE analysis_date = ?", [analysis_date])
+            con.register("fy_end_df", res_df)
+            con.execute(
+                """
+                INSERT INTO fy_end_resolution
+                    (cik, fy, population_count, modal_end, report_date,
+                     rule_applied, fy_end_tie, fact_identity_sample,
+                     analysis_date, computed_at)
+                SELECT cik, fy, population_count, modal_end, report_date,
+                       rule_applied, fy_end_tie, fact_identity_sample,
+                       analysis_date, computed_at
+                FROM fy_end_df
+                """
+            )
+            con.unregister("fy_end_df")
+        if self._annual_exclusions:
+            ex_df = pd.DataFrame(self._annual_exclusions)
+            ex_df["analysis_date"] = analysis_date
+            con.execute("DELETE FROM annual_selection_audit WHERE analysis_date = ?", [analysis_date])
+            con.register("annual_excl_df", ex_df)
+            con.execute(
+                """
+                INSERT INTO annual_selection_audit
+                    (cik, ticker, metric_name, fy, accn,
+                     start_date, end_date, filed, reason, analysis_date)
+                SELECT cik, ticker, metric_name, fy, accn,
+                       start_date, end_date, filed, reason, analysis_date
+                FROM annual_excl_df
+                """
+            )
+            con.unregister("annual_excl_df")
