@@ -611,8 +611,10 @@ def _cmd_pipeline(args: argparse.Namespace) -> int:
     if not paths:
         logger.warning("No outputs were generated for %s", analysis_date)
 
-    # 6. housekeeping: prune old data and compact the database
-    db.housekeep(min_fy)
+    # 6. housekeeping: compact only — P5-T4a R17 removed all age-based
+    # deletion of historical outputs from the normal pipeline path; intentional
+    # deletion requires the explicit retention operator path (R18).
+    db.housekeep()
 
     # 7. raw cache management
     # Remove stale CIKs not in the active universe

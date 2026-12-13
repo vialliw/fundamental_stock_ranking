@@ -81,6 +81,24 @@ class DuckDBManager:
             """
         )
 
+        # P5-T4a R18: operator-initiated deletions are logged here; the log
+        # itself is never subject to retention.
+        self._con.execute(
+            "CREATE SEQUENCE IF NOT EXISTS deletion_log_seq START 1"
+        )
+        self._con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS deletion_log (
+                id INTEGER PRIMARY KEY DEFAULT nextval('deletion_log_seq'),
+                deleted_at TIMESTAMP DEFAULT now(),
+                table_name TEXT,
+                predicate TEXT,
+                rows_affected BIGINT,
+                operator_note TEXT
+            )
+            """
+        )
+
         self._con.execute(
             """
             CREATE TABLE IF NOT EXISTS raw_facts (
@@ -1339,29 +1357,101 @@ class DuckDBManager:
         )
         self._con.unregister("historical_df")
 
-    def prune_old_data(self, min_fy: int, keep_analysis_dates: int = 7) -> None:
-        """Delete facts, metrics, rankings, and logs older than the configured lookback."""
-        if not self._con:
-            return
-        logger.info("Pruning data older than fy=%s and %s analysis dates", min_fy, keep_analysis_dates)
-        self._con.execute("DELETE FROM raw_facts WHERE fy < ?", [min_fy])
-        self._con.execute("DELETE FROM normalized_facts WHERE fy < ?", [min_fy])
+    # P5-T4a R18: tables whose deletion requires an explicit operator command.
+    _RETENTION_ALLOWED_TABLES = {
+        "fundamental_metrics",
+        "ranking_results",
+        "historical_scores",
+        "ingestion_log",
+        "filings_conflicts",
+    }
+    # R18: fact deletion is prohibited until run manifests / dependency
+    # records exist (T4b) — retained runs must keep the fact history needed
+    # to reproduce them.
+    _RETENTION_PROHIBITED_TABLES = {"raw_facts", "normalized_facts"}
 
-        # Keep the last N analysis dates for metrics/rankings
-        for table in ["fundamental_metrics", "ranking_results"]:
-            sql = f"""
-                DELETE FROM {table}
-                WHERE analysis_date < (
-                    SELECT COALESCE(MAX(analysis_date), CURRENT_DATE)
-                    FROM {table}
-                ) - INTERVAL '{keep_analysis_dates} days'
-            """
-            self._con.execute(sql)
+    def preview_retention(self, table: str, where_sql: str) -> pd.DataFrame:
+        """Operator preview: rows an intentional retention deletion would hit."""
+        if table not in self._RETENTION_ALLOWED_TABLES | self._RETENTION_PROHIBITED_TABLES:
+            raise ValueError(f"retention not supported for table {table!r}")
+        return self._con.execute(
+            f"SELECT * FROM {table} WHERE {where_sql}"
+        ).fetchdf()
 
-        # Keep the last 30 days of ingestion logs
+    def execute_retention(
+        self,
+        table: str,
+        where_sql: str,
+        *,
+        confirm: str = "",
+        note: str = "",
+    ) -> int:
+        """Explicit, logged, operator-only deletion (P5-T4a R18).
+
+        - Refuses fact tables outright while run manifests are absent.
+        - Requires confirm="DELETE" — an operator acknowledgement, never a
+          silent pipeline action.
+        - Writes every deletion to deletion_log (rows affected + predicate +
+          note), which itself is never auto-deleted.
+        """
+        if table in self._RETENTION_PROHIBITED_TABLES:
+            raise RuntimeError(
+                f"deletion from {table} is prohibited until run manifests exist "
+                "(P5-T4a R18: facts needed by legacy outputs must be retained)"
+            )
+        if table not in self._RETENTION_ALLOWED_TABLES:
+            raise ValueError(f"retention not supported for table {table!r}")
+        if confirm != "DELETE":
+            raise PermissionError(
+                "intentional deletion requires confirm='DELETE' "
+                "(P5-T4a R18: deletions are explicit operator actions)"
+            )
+        affected = self._con.execute(
+            f"SELECT COUNT(*) FROM {table} WHERE {where_sql}"
+        ).fetchone()[0]
         self._con.execute(
-            "DELETE FROM ingestion_log WHERE retrieved_at < CURRENT_TIMESTAMP - INTERVAL '30 days'"
+            "INSERT INTO deletion_log (table_name, predicate, rows_affected, operator_note) "
+            "VALUES (?, ?, ?, ?)",
+            [table, where_sql, int(affected), note],
         )
+        if affected:
+            self._con.execute(f"DELETE FROM {table} WHERE {where_sql}")
+        return int(affected)
+
+    def migration_lock(self):
+        """Exclusive single-writer guard for migration windows (P5-T4a R21).
+
+        No concurrent pipeline/ranking/housekeeping mutations may run while a
+        migration holds this lock. Implemented as an O_EXCL lock file beside
+        the database; raises if already held.
+        """
+        import contextlib
+        import os
+
+        lock_path = self.database_path.with_suffix(".migration.lock")
+        fd = None
+
+        @contextlib.contextmanager
+        def _hold():
+            nonlocal fd
+            try:
+                fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.write(fd, str(os.getpid()).encode())
+            except FileExistsError as exc:
+                raise RuntimeError(
+                    f"migration lock already held: {lock_path}"
+                ) from exc
+            try:
+                yield
+            finally:
+                if fd is not None:
+                    os.close(fd)
+                try:
+                    lock_path.unlink()
+                except FileNotFoundError:
+                    pass
+
+        return _hold()
 
     def compact(self) -> None:
         """Checkpoint and rewrite the database file to reclaim freed space."""
@@ -1396,9 +1486,13 @@ class DuckDBManager:
             pass
         temp_path.rename(self.database_path)
 
-    def housekeep(self, min_fy: int, keep_analysis_dates: int = 7) -> None:
-        """Prune old data and compact the database file."""
-        self.prune_old_data(min_fy, keep_analysis_dates)
+    def housekeep(self) -> None:
+        """Compact the database file only.
+
+        P5-T4a R17: housekeeping never deletes historical outputs
+        (facts/metrics/rankings/scores). All deletions go through
+        execute_retention() as explicit, logged operator actions.
+        """
         self.compact()
 
     def close(self) -> None:
