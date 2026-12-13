@@ -205,6 +205,8 @@ class DuckDBManager:
         # P5-T2 R12: which ordering rule decided the winning fact
         # (filed / acceptance_datetime / accession fallback label).
         self._con.execute("ALTER TABLE fundamental_metrics ADD COLUMN IF NOT EXISTS ordering_fallback TEXT")
+        # P5-T3 R14: mixed-period flag for derived ratios whose component ends differ.
+        self._con.execute("ALTER TABLE fundamental_metrics ADD COLUMN IF NOT EXISTS period_end_flag TEXT")
 
         self._con.execute(
             """

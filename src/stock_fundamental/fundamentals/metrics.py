@@ -351,6 +351,7 @@ class MetricsEngine:
             ("filed", "source_filing_date"),
             ("fp", "source_fp"),
             ("ordering_fallback", "ordering_fallback"),
+            ("period_end", "period_end"),
         ]:
             if src_col not in last.columns:
                 continue
@@ -428,7 +429,7 @@ class MetricsEngine:
                 columns produced by _pivot_yearly from the same winning row as
                 the value (R1). fy comes from the pivot index (the winning fact's
                 fiscal year). Returns all-None if unavailable."""
-                empty = {"accn": None, "form": None, "filing_date": None, "fy": None, "fp": None, "ordering_fallback": None}
+                empty = {"accn": None, "form": None, "filing_date": None, "fy": None, "fp": None, "ordering_fallback": None, "period_end": None}
                 if row is None:
                     return empty
                 accn = row.get(f"{metric}_source_accn", None)
@@ -436,6 +437,7 @@ class MetricsEngine:
                 filed = row.get(f"{metric}_source_filing_date", None)
                 fp = row.get(f"{metric}_source_fp", None)
                 ofb = row.get(f"{metric}_ordering_fallback", None)
+                pend = row.get(f"{metric}_period_end", None)
                 # fy is the pivot index fy = the winning fact's fiscal year.
                 fy = row.get("fy", None)
                 return {
@@ -445,6 +447,8 @@ class MetricsEngine:
                     "fy": int(fy) if pd.notna(fy) else None,
                     "fp": fp if pd.notna(fp) else None,
                     "ordering_fallback": ofb if pd.notna(ofb) else None,
+                    # R14: the winning fact's own reporting-period end.
+                    "period_end": pend if pd.notna(pend) else None,
                 }
 
             # Per-output-metric provenance map: metric_name -> source dict.
@@ -644,16 +648,19 @@ class MetricsEngine:
             # --- Build per-output-metric provenance (R2) ---
             # TTM composite source marker (DEC-010): no fabricated accn.
             # P0.4-fix D2: fp='TTM'; fy = latest quarter's fy (convention per D2).
-            ttm_source = {"accn": None, "form": "TTM", "filing_date": None, "fy": None, "fp": "TTM", "ordering_fallback": None}
+            ttm_source = {"accn": None, "form": "TTM", "filing_date": None, "fy": None, "fp": "TTM", "ordering_fallback": None, "period_end": None}
             if use_ttm:
                 # source_filing_date for TTM = latest-filed quarter's filed date.
                 # All TTM metrics share the latest-filed quarter among those built.
                 ttm_filed_candidates = []
                 ttm_fy_candidates = []
+                ttm_end_candidates = []
                 for ttm_res in (ttm_revenue, ttm_oi, ttm_ni, ttm_ocf, ttm_capex):
                     if ttm_res is not None and pd.notna(ttm_res.get("filed")):
                         ttm_filed_candidates.append(pd.to_datetime(ttm_res["filed"]))
                         ttm_fy_candidates.append(ttm_res.get("fy"))
+                    if ttm_res is not None and pd.notna(ttm_res.get("period_end")):
+                        ttm_end_candidates.append(pd.to_datetime(ttm_res["period_end"]))
                 if ttm_filed_candidates:
                     max_filed = max(ttm_filed_candidates)
                     ttm_source["filing_date"] = max_filed
@@ -663,13 +670,16 @@ class MetricsEngine:
                     # date for consistency with source_filing_date (D2/DEC-010).
                     max_idx = ttm_filed_candidates.index(max_filed)
                     ttm_source["fy"] = ttm_fy_candidates[max_idx]
+                if ttm_end_candidates:
+                    # R15: TTM period_end = max component quarter end.
+                    ttm_source["period_end"] = max(ttm_end_candidates)
 
             # Map each output metric to its source. Raw metrics inherit the
             # annual source of their input fact; TTM-overridden metrics get the
             # TTM marker. Derived ratios inherit the source of their primary
             # income-statement / balance-sheet input (same FY 10-K filing).
             def src_for(metric: str) -> dict[str, Any]:
-                return annual_sources.get(metric, {"accn": None, "form": None, "filing_date": None, "fy": None, "fp": None, "ordering_fallback": None})
+                return annual_sources.get(metric, {"accn": None, "form": None, "filing_date": None, "fy": None, "fp": None, "ordering_fallback": None, "period_end": None})
 
             # TTM overrides: these metrics were replaced by TTM values above.
             ttm_metrics = set()
@@ -744,7 +754,7 @@ class MetricsEngine:
                 has a non-null value, and return that fact's provenance. Used for
                 multi-year consistency metrics whose source is not tied to a
                 single fiscal year."""
-                empty = {"accn": None, "form": None, "filing_date": None, "fy": None, "fp": None, "ordering_fallback": None}
+                empty = {"accn": None, "form": None, "filing_date": None, "fy": None, "fp": None, "ordering_fallback": None, "period_end": None}
                 for fy_val in sorted(grp["fy"].unique(), reverse=True):
                     s = get_source(grp[grp["fy"] == fy_val].iloc[0], metric)
                     if s.get("accn") is not None or s.get("form") is not None:
@@ -764,6 +774,39 @@ class MetricsEngine:
                     sources[out_metric] = ttm_source
                 else:
                     sources[out_metric] = src_for(inp_metric)
+
+            # P5-T3 R14: derived-ratio period_end = common reporting-period end
+            # of the material inputs (concretely max component end_date);
+            # mixed-period inputs get the latest component end + a flag.
+            ratio_components = {
+                "gross_margin": ("gross_profit", "revenue"),
+                "operating_margin": ("operating_income", "revenue"),
+                "net_margin": ("net_income", "revenue"),
+                "roa": ("net_income", "total_assets"),
+                "roe": ("net_income", "equity"),
+                "roic": ("operating_income", "total_debt", "equity"),
+                "fcf": ("operating_cash_flow", "capital_expenditure"),
+                "fcf_margin": ("operating_cash_flow", "capital_expenditure", "revenue"),
+                "ocf_to_net_income": ("operating_cash_flow", "net_income"),
+                "net_debt": ("total_debt", "cash"),
+                "debt_to_equity": ("total_debt", "equity"),
+                "current_ratio": ("current_assets", "current_liabilities"),
+                "net_debt_to_ebitda": ("total_debt", "ebitda"),
+            }
+            for out_metric, comps in ratio_components.items():
+                s = sources.get(out_metric)
+                if s is None or s.get("form") == "TTM" or cur is None:
+                    continue
+                ends = [
+                    pd.to_datetime(cur[c_end])
+                    for c in comps
+                    if (c_end := f"{c}_period_end") in cur.index
+                    and pd.notna(cur[c_end])
+                ]
+                if ends:
+                    s["period_end"] = max(ends)
+                    if len(set(ends)) > 1:
+                        s["period_end_flag"] = "mixed_period"
 
             # Per-ticker primary source (R4): the filing that sourced the most
             # non-null metrics for this ticker; ties broken by latest filing_date.
@@ -864,6 +907,8 @@ class MetricsEngine:
                         "fy": s.get("fy"),
                         "fp": s.get("fp"),
                         "ordering_fallback": s.get("ordering_fallback"),
+                        "period_end": s.get("period_end"),
+                        "period_end_flag": s.get("period_end_flag"),
                     }
                 )
 
@@ -979,7 +1024,10 @@ class MetricsEngine:
         long["metric_value"] = long["metric_value"].apply(_to_float)
         long = long[long["metric_value"].notna()]
         long["analysis_date"] = today
+        # P5-T3 R14: fallback only — overridden per-row by the winning fact's
+        # end_date/instant_date via the provenance merge below.
         long["period_end"] = long["available_date"]
+        long["period_end_flag"] = None
         long["period_type"] = "annual"
         long["source_accn"] = None
         long["source_form"] = None
@@ -999,7 +1047,7 @@ class MetricsEngine:
             # P0.4-fix D2: include fy/fp in the provenance merge.
             merge_cols = ["ticker", "metric_name", "source_accn", "source_form",
                           "source_filing_date", "period_type", "fy", "fp",
-                          "ordering_fallback"]
+                          "ordering_fallback", "period_end", "period_end_flag"]
             long = long.merge(
                 ms[merge_cols],
                 on=["ticker", "metric_name"],
@@ -1007,19 +1055,25 @@ class MetricsEngine:
                 suffixes=("", "_src"),
             )
             # Apply the source values (override the defaults set above).
-            for col in ("source_accn", "source_form", "source_filing_date", "period_type", "fy", "fp", "ordering_fallback"):
+            for col in ("source_accn", "source_form", "source_filing_date", "period_type", "fy", "fp", "ordering_fallback", "period_end_flag"):
                 src_col = f"{col}_src"
                 if src_col in long.columns:
                     long[col] = long[src_col]
                     long = long.drop(columns=[src_col])
+            # R14: winning-fact period_end overrides the available_date default;
+            # metrics with no provenance keep the fallback.
+            if "period_end_src" in long.columns:
+                pe = pd.to_datetime(long["period_end_src"], errors="coerce")
+                long.loc[pe.notna(), "period_end"] = pe[pe.notna()].dt.date
+                long = long.drop(columns=["period_end_src"])
 
         self.db._con.execute("DELETE FROM fundamental_metrics WHERE analysis_date = ?", [today])
         self.db._con.register("metrics_df", long)
         self.db._con.execute(
             """
             INSERT INTO fundamental_metrics
-                (cik, ticker, analysis_date, available_date, period_end, period_type, metric_name, metric_value, source_accn, source_form, source_filing_date, fy, fp, ordering_fallback)
-            SELECT cik, ticker, analysis_date, available_date, period_end, period_type, metric_name, metric_value, source_accn, source_form, source_filing_date, fy, fp, ordering_fallback
+                (cik, ticker, analysis_date, available_date, period_end, period_end_flag, period_type, metric_name, metric_value, source_accn, source_form, source_filing_date, fy, fp, ordering_fallback)
+            SELECT cik, ticker, analysis_date, available_date, period_end, period_end_flag, period_type, metric_name, metric_value, source_accn, source_form, source_filing_date, fy, fp, ordering_fallback
             FROM metrics_df
             """
         )
