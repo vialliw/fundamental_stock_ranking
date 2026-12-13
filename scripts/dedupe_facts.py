@@ -78,6 +78,9 @@ def run(con, table, cols):
     """).fetchone()[0]
     assert bad == 0, f"postcondition failed: {bad} staged rows absent from source"
 
+    # DuckDB blocks ALTER TABLE RENAME while an index depends on the table —
+    # drop the cik index before the swap and recreate it afterwards.
+    con.execute(f"DROP INDEX IF EXISTS idx_{table}_cik")
     con.execute("BEGIN TRANSACTION")
     try:
         con.execute(f"ALTER TABLE {table} RENAME TO {table}_prededup")
