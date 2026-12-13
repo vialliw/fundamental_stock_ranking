@@ -10,22 +10,33 @@ from ..config.loader import load_app_config
 from ..sec.client import SECClient
 from ..sec.mappings import TickerResolver
 from ..storage.duckdb import DuckDBManager
-from .filings import parse_recent_filings
+from .filings import (
+    aux_filing_files,
+    base_form,
+    expected_filing_count,
+    parse_all_filings,
+    parse_recent_filings,
+    recent_filings_section,
+)
 from .raw_store import RawStore
 from .validation import validate_companyfacts, validate_submissions
 
 logger = logging.getLogger(__name__)
 
+# P5-T1 R3: forms whose base (amendment suffix stripped) triggers a
+# companyfacts refresh. 10-K/A and 10-Q/A map to their base forms.
+_REFRESH_WATCH_FORMS = frozenset({"10-K", "10-Q"})
 
-def _latest_filing_date(submissions: dict[str, Any]) -> str | None:
-    """Return the latest 10-K or 10-Q filing date from a SEC submissions object."""
-    recent = submissions.get("recent", {})
-    forms = recent.get("form", [])
-    dates = recent.get("filingDate", [])
-    if not forms or not dates:
-        return None
-    target_forms = {"10-K", "10-Q"}
-    targets = [d for f, d in zip(forms, dates) if f in target_forms]
+
+def _latest_filing_date(
+    submissions: dict[str, Any],
+    watch_forms: frozenset[str] = _REFRESH_WATCH_FORMS,
+) -> str | None:
+    """Latest filingDate among watched base forms (amendments included)."""
+    recent = recent_filings_section(submissions)
+    forms = recent.get("form") or []
+    dates = recent.get("filingDate") or []
+    targets = [d for f, d in zip(forms, dates) if base_form(f) in watch_forms and d]
     return max(targets) if targets else None
 
 
@@ -137,8 +148,28 @@ def _ingest_ticker(
             company.peer_group,
             sic_description=company.sic_description,
         )
+        # P5-T1 R4: registry row = union of recent + aux filing files. Aux
+        # payloads are fetched only while the registry is behind the expected
+        # count — insert-if-absent makes a completed registry fetch-free.
         filings = parse_recent_filings(cik, submissions)
-        db.insert_filings(cik, filings)
+        expected = expected_filing_count(submissions)
+        if db.filing_count(cik) < expected:
+            aux_payloads = []
+            for aux_file in aux_filing_files(submissions):
+                try:
+                    aux_payloads.append(client.get_submissions_aux(cik, aux_file["name"]))
+                except Exception as exc:
+                    logger.warning(
+                        "Aux filings fetch failed for %s %s: %s",
+                        cik, aux_file.get("name"), exc,
+                    )
+            filings = parse_all_filings(cik, submissions, aux_payloads)
+        insert_stats = db.insert_filings(cik, filings)
+        if insert_stats.get("conflicts"):
+            logger.warning(
+                "filings_conflicts recorded for %s: %d field disagreements",
+                cik, insert_stats["conflicts"],
+            )
 
         duration = round(time.monotonic() - start, 2)
         logger.info("Ingested %s", ticker, extra={"ticker": ticker, "cik": cik})

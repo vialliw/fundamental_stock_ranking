@@ -575,14 +575,14 @@ def test_amendment_count_source_form_fallback(temp_duckdb):
     assert int(filings_count.iloc[0]["n"]) == 0, "filings table must be empty for this test"
 
     report = validate_provenance(temp_duckdb, date(2026, 8, 22))
-    # The fallback method must be used.
-    assert report.amendment_count_method == "source_form-fallback", (
-        f"expected source_form-fallback, got {report.amendment_count_method}"
+    # P5-T1 R6: fact-level source_form counting is always authoritative.
+    assert report.amendment_count_method == "source_form", (
+        f"expected source_form, got {report.amendment_count_method}"
     )
     # The hand-built fixture has a 10-K/A (AMEND-2024) that wins for FY2024, so
     # amendment_sourced_count must be > 0 (all FY2024 metrics are 10-K/A-sourced).
     assert report.amendment_sourced_count > 0, (
-        "expected amendment-sourced metrics via source_form fallback"
+        "expected amendment-sourced metrics via source_form counting"
     )
     # The report must still pass (amendments are auditable, not rejected).
     assert report.is_valid, "amendments must not cause validation failure"

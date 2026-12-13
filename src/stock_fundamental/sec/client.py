@@ -132,6 +132,12 @@ class SECClient:
         logger.info("Downloading submissions", extra={"cik": cik, "url": url})
         return self.get_json(url)
 
+    def get_submissions_aux(self, cik: str, filename: str) -> dict:
+        """Fetch an auxiliary submissions file listed under filings.files."""
+        url = f"{self.base}/submissions/{filename}"
+        logger.info("Downloading aux submissions", extra={"cik": cik, "url": url})
+        return self.get_json(url)
+
     def get_companyfacts(self, cik: str) -> dict:
         url = self._cik_url(cik, "companyfacts")
         logger.info("Downloading companyfacts", extra={"cik": cik, "url": url})

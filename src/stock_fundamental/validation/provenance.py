@@ -31,9 +31,11 @@ class ProvenanceValidationReport:
     ttm_period_type_inconsistency: int = 0
     ttm_count: int = 0
     amendment_sourced_count: int = 0
-    # P0.4-fix D3: method used for amendment counting ('filings-join' when the
-    # filings table is populated, 'source_form-fallback' when it is empty).
+    # P5-T1 R6: amendment counting is authoritative at fact level
+    # ('source_form'); the filings-join count is retained as a reconciliation
+    # diagnostic only — a partially populated registry must not undercount.
     amendment_count_method: str = ""
+    amendment_filings_join_count: int | None = None
     # P0.4-fix D2: fy/fp coverage (reported, not a hard gate — injected test rows
     # and legacy rows may legitimately lack fy/fp).
     missing_fy: int = 0
@@ -77,6 +79,8 @@ class ProvenanceValidationReport:
         lines.append(f"- TTM metric rows (source_form=TTM): {self.ttm_count}")
         lines.append(f"- amendment-sourced metric rows: {self.amendment_sourced_count}")
         lines.append(f"- amendment count method: {self.amendment_count_method or 'n/a'}")
+        if self.amendment_filings_join_count is not None:
+            lines.append(f"- amendment rows via filings-join (reconciliation): {self.amendment_filings_join_count}")
         lines.append("")
         lines.append("### Per-ticker primary source coverage (ranking_results)")
         lines.append(f"- total ranking rows: {self.total_ranking_rows}")
@@ -113,9 +117,9 @@ def validate_provenance(
     - source_form='TTM' implies period_type='ttm' (D1 consistency guard);
     - ``ranking_results`` has ``primary_source_*`` populated for every ticker.
     Also reports the count of TTM rows, fy/fp coverage (D2), and
-    amendment-sourced metrics. Amendment counting prefers a join to
-    ``filings.is_amendment`` when the filings table is populated; when it is
-    empty, it falls back to counting by ``source_form LIKE '%/A'`` (D3).
+    amendment-sourced metrics. Amendment counting is authoritative at fact
+    level (``source_form LIKE '%/A'``, P5-T1 R6); the filings-join count is
+    reported alongside as a reconciliation diagnostic.
     """
     report = ProvenanceValidationReport()
 
@@ -166,14 +170,28 @@ def validate_provenance(
         if "fp" in metrics.columns:
             report.missing_fp = int(metrics["fp"].isna().sum())
 
-        # Amendment-sourced metrics (P0.4-fix D3): prefer the filings-join (more
-        # authoritative when filings is populated); fall back to counting by
-        # source_form LIKE '%/A' (10-K/A, 20-F/A, 40-F/A, 10-Q/A) when the
-        # filings table is empty. Do NOT remove the filings-join path.
+        # Amendment-sourced metrics (P5-T1 R6): the authoritative count is the
+        # fact-level `source_form LIKE '%/A'` (10-K/A, 20-F/A, 40-F/A, 10-Q/A).
+        # A partially populated filings registry must never undercount
+        # amendments; the filings-join count is retained as a reconciliation
+        # diagnostic in `amendment_filings_join_count`.
+        amendment_df = db.query_df(
+            """
+            SELECT COUNT(*) AS n
+            FROM fundamental_metrics
+            WHERE analysis_date = ?
+              AND metric_value IS NOT NULL
+              AND source_form LIKE '%/A'
+            """,
+            [analysis_date_str],
+        )
+        report.amendment_sourced_count = int(amendment_df.iloc[0]["n"]) if not amendment_df.empty else 0
+        report.amendment_count_method = "source_form"
+
         filings_count_df = db.query_df("SELECT COUNT(*) AS n FROM filings")
         filings_count = int(filings_count_df.iloc[0]["n"]) if not filings_count_df.empty else 0
         if filings_count > 0:
-            amendment_df = db.query_df(
+            join_df = db.query_df(
                 """
                 SELECT COUNT(*) AS n
                 FROM fundamental_metrics fm
@@ -186,24 +204,7 @@ def validate_provenance(
                 """,
                 [analysis_date_str],
             )
-            report.amendment_sourced_count = int(amendment_df.iloc[0]["n"]) if not amendment_df.empty else 0
-            report.amendment_count_method = "filings-join"
-        else:
-            # Fallback: count by source_form LIKE '%/A' (D3). This is a
-            # lower-bound audit; the filings-join is more authoritative when
-            # filings is populated (tracked in docs/DESIGN_DEBT.md).
-            amendment_df = db.query_df(
-                """
-                SELECT COUNT(*) AS n
-                FROM fundamental_metrics
-                WHERE analysis_date = ?
-                  AND metric_value IS NOT NULL
-                  AND source_form LIKE '%/A'
-                """,
-                [analysis_date_str],
-            )
-            report.amendment_sourced_count = int(amendment_df.iloc[0]["n"]) if not amendment_df.empty else 0
-            report.amendment_count_method = "source_form-fallback"
+            report.amendment_filings_join_count = int(join_df.iloc[0]["n"]) if not join_df.empty else 0
 
         # Representative examples: one 10-K, one 10-Q, one TTM, one amendment.
         example_queries = [
@@ -229,38 +230,20 @@ def validate_provenance(
             )
             seen_forms.add(form_val)
         # Amendment example (if any amendment-sourced metrics exist).
-        # P0.4-fix D3: use the same method as the count (filings-join or
-        # source_form-fallback) so the example is consistent with the count.
+        # P5-T1 R6: same method as the count — fact-level source_form.
         if report.amendment_sourced_count > 0:
-            if filings_count > 0:
-                amend_example = db.query_df(
-                    """
-                    SELECT fm.ticker, fm.metric_name, fm.source_form, fm.source_accn,
-                           fm.source_filing_date, fm.period_type
-                    FROM fundamental_metrics fm
-                    JOIN filings f
-                      ON fm.source_accn = f.accession_number
-                    WHERE fm.analysis_date = ?
-                      AND fm.metric_value IS NOT NULL
-                      AND fm.source_form != 'TTM'
-                      AND f.is_amendment = TRUE
-                    LIMIT 1
-                    """,
-                    [analysis_date_str],
-                )
-            else:
-                amend_example = db.query_df(
-                    """
-                    SELECT ticker, metric_name, source_form, source_accn,
-                           source_filing_date, period_type
-                    FROM fundamental_metrics
-                    WHERE analysis_date = ?
-                      AND metric_value IS NOT NULL
-                      AND source_form LIKE '%/A'
-                    LIMIT 1
-                    """,
-                    [analysis_date_str],
-                )
+            amend_example = db.query_df(
+                """
+                SELECT ticker, metric_name, source_form, source_accn,
+                       source_filing_date, period_type
+                FROM fundamental_metrics
+                WHERE analysis_date = ?
+                  AND metric_value IS NOT NULL
+                  AND source_form LIKE '%/A'
+                LIMIT 1
+                """,
+                [analysis_date_str],
+            )
             if not amend_example.empty:
                 row = amend_example.iloc[0]
                 report.examples.append(

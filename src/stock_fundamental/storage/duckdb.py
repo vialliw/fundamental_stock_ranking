@@ -63,6 +63,23 @@ class DuckDBManager:
             )
             """
         )
+        # P5-T1 R1: additive column for SEC fileNumber.
+        self._con.execute("ALTER TABLE filings ADD COLUMN IF NOT EXISTS filing_number TEXT")
+        # P5-T1 R7: audit table — content discrepancies for accessions already
+        # present in the registry. Existing rows are never overwritten during
+        # T1; every disagreement is preserved here.
+        self._con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS filings_conflicts (
+                cik TEXT,
+                accession_number TEXT,
+                field TEXT,
+                existing_value TEXT,
+                new_value TEXT,
+                detected_at TIMESTAMP
+            )
+            """
+        )
 
         self._con.execute(
             """
@@ -1082,21 +1099,142 @@ class DuckDBManager:
             [ticker, cik, name, exchange, sic, sector, industry, peer_group, sic_description],
         )
 
-    def insert_filings(self, cik: str, filings: list[dict[str, Any]]) -> None:
+    _FILINGS_COLS = [
+        "cik",
+        "accession_number",
+        "form",
+        "filing_date",
+        "report_date",
+        "acceptance_datetime",
+        "primary_document",
+        "is_amendment",
+        "filing_number",
+    ]
+    _FILINGS_CONFLICT_FIELDS = [
+        "form",
+        "filing_date",
+        "report_date",
+        "acceptance_datetime",
+        "primary_document",
+        "is_amendment",
+        "filing_number",
+    ]
+
+    @staticmethod
+    def _filings_norm(field: str, value: Any) -> Any:
+        """Normalize a filings field for conflict comparison."""
+        if value is None or (not isinstance(value, (list, tuple)) and pd.isna(value)):
+            return None
+        if field in ("filing_date", "report_date"):
+            return str(value)[:10]
+        if field == "acceptance_datetime":
+            try:
+                ts = pd.Timestamp(value)
+                if ts.tzinfo is not None:
+                    ts = ts.tz_convert("UTC").tz_localize(None)
+                return ts.isoformat()
+            except Exception:
+                return str(value)
+        if field == "is_amendment":
+            return bool(value)
+        return str(value)
+
+    def insert_filings(self, cik: str, filings: list[dict[str, Any]]) -> dict[str, int]:
+        """P5-T1 R7: strictly insert-if-absent.
+
+        Rows whose (cik, accession_number) already exist are never overwritten;
+        per-field disagreements are recorded in filings_conflicts. The split is
+        computed in pandas space: filing registries are ~1-2K rows per company,
+        so a Python-side diff is cheap, deterministic and avoids DuckDB
+        INSERT..SELECT binder quirks.
+        """
         if not filings:
-            return
+            return {"inserted": 0, "conflicts": 0}
         df = pd.DataFrame(filings)
         df["cik"] = cik
-        self._con.register("filings_df", df)
-        self._con.execute(
-            """
-            INSERT OR REPLACE INTO filings
-            SELECT cik, accession_number, form, filing_date::DATE, report_date::DATE,
-                   acceptance_datetime::TIMESTAMP, primary_document, is_amendment
-            FROM filings_df
-            """
+        for col in self._FILINGS_COLS:
+            if col not in df.columns:
+                df[col] = None
+        df = (
+            df.sort_values("accession_number")
+            .drop_duplicates(subset=["cik", "accession_number"], keep="first")
+            .reset_index(drop=True)
         )
-        self._con.unregister("filings_df")
+
+        accns = df["accession_number"].tolist()
+        placeholders = ",".join("?" for _ in accns)
+        existing = self._con.execute(
+            f"SELECT {', '.join(self._FILINGS_COLS)} FROM filings "
+            f"WHERE cik = ? AND accession_number IN ({placeholders})",
+            [cik, *accns],
+        ).fetchdf()
+        existing_map = {r["accession_number"]: r for _, r in existing.iterrows()}
+
+        new_df = df[~df["accession_number"].isin(existing_map)][self._FILINGS_COLS]
+        conflict_rows: list[dict[str, Any]] = []
+        for _, row in df.iterrows():
+            old = existing_map.get(row["accession_number"])
+            if old is None:
+                continue
+            for field in self._FILINGS_CONFLICT_FIELDS:
+                old_v = self._filings_norm(field, old.get(field))
+                new_v = self._filings_norm(field, row.get(field))
+                if old_v != new_v:
+                    conflict_rows.append(
+                        {
+                            "cik": cik,
+                            "accession_number": row["accession_number"],
+                            "field": field,
+                            "existing_value": None if old_v is None else str(old_v),
+                            "new_value": None if new_v is None else str(new_v),
+                        }
+                    )
+
+        inserted = 0
+        if not new_df.empty:
+            self._con.register("filings_new_df", new_df)
+            try:
+                self._con.execute(
+                    """
+                    INSERT INTO filings
+                    SELECT cik, accession_number, form, filing_date::DATE,
+                           report_date::DATE, acceptance_datetime::TIMESTAMP,
+                           primary_document, is_amendment, filing_number
+                    FROM filings_new_df
+                    """
+                )
+                inserted = len(new_df)
+            finally:
+                self._con.unregister("filings_new_df")
+
+        conflicts = 0
+        if conflict_rows:
+            cdf = (
+                pd.DataFrame(conflict_rows)
+                .drop_duplicates(subset=["cik", "accession_number", "field", "existing_value", "new_value"])
+                .reset_index(drop=True)
+            )
+            self._con.register("filings_conflicts_df", cdf)
+            try:
+                self._con.execute(
+                    """
+                    INSERT INTO filings_conflicts
+                    SELECT cik, accession_number, field, existing_value,
+                           new_value, now()::TIMESTAMP
+                    FROM filings_conflicts_df
+                    """
+                )
+                conflicts = len(cdf)
+            finally:
+                self._con.unregister("filings_conflicts_df")
+        return {"inserted": inserted, "conflicts": conflicts}
+
+    def filing_count(self, cik: str) -> int:
+        return int(
+            self._con.execute(
+                "SELECT COUNT(*) FROM filings WHERE cik = ?", [cik]
+            ).fetchone()[0]
+        )
 
     def insert_ingestion_log(self, rows: list[dict[str, Any]]) -> None:
         if not rows:
