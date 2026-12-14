@@ -172,3 +172,23 @@ def test_artifact_write_once(db):
     assert not db.register_artifact("id2", "c1", "companyfacts", "cf/c1", "h2")
     row = db.query_df("SELECT artifact_id, sha256 FROM raw_artifacts").iloc[0]
     assert row["artifact_id"] == "id1" and row["sha256"] == "h1"
+
+
+def test_artifact_write_once_db_enforced(db):
+    """R49/AC21: storage_key carries a UNIQUE constraint — a concurrent
+    registration that races past the existence check is rejected at the
+    database level (and register_artifact maps it to False), leaving the
+    original artifact row intact."""
+    import duckdb as _duckdb
+    assert db.register_artifact("id1", "c1", "companyfacts", "cf/c1", "h1")
+    # Bypass register_artifact's existence check, as a racing writer would.
+    with pytest.raises(_duckdb.ConstraintException):
+        db._con.execute(
+            "INSERT INTO raw_artifacts (artifact_id, cik, endpoint, "
+            "retrieved_at, sha256, storage_key) "
+            "VALUES ('id9', 'c1', 'companyfacts', now(), 'h9', 'cf/c1')")
+    # Through the API, a losing race returns False (original intact).
+    assert not db.register_artifact("id9", "c1", "companyfacts", "cf/c1", "h9")
+    rows = db.query_df("SELECT artifact_id, sha256 FROM raw_artifacts")
+    assert len(rows) == 1
+    assert rows.iloc[0]["artifact_id"] == "id1" and rows.iloc[0]["sha256"] == "h1"

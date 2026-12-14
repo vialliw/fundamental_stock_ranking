@@ -1558,20 +1558,28 @@ class DuckDBManager:
         parser_version: str | None = None,
     ) -> bool:
         """P5-T7 R49: write-once artifact registration. Returns False when the
-        storage_key already exists (no overwrite — original intact)."""
+        storage_key already exists (no overwrite — original intact).
+
+        Enforcement is DB-level: ``raw_artifacts.storage_key`` carries a
+        UNIQUE constraint, so a concurrent registration racing past the
+        existence check raises ConstraintException — translated to False.
+        """
         exists = self._con.execute(
             "SELECT 1 FROM raw_artifacts WHERE storage_key = ?",
             [storage_key],
         ).fetchone()
         if exists:
             return False
-        self._con.execute(
-            "INSERT INTO raw_artifacts (artifact_id, cik, endpoint, "
-            "retrieved_at, sec_context, sha256, storage_key, parser_version) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            [artifact_id, cik, endpoint, retrieved_at or pd.Timestamp.now(),
-             sec_context, sha256, storage_key, parser_version],
-        )
+        try:
+            self._con.execute(
+                "INSERT INTO raw_artifacts (artifact_id, cik, endpoint, "
+                "retrieved_at, sec_context, sha256, storage_key, parser_version) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                [artifact_id, cik, endpoint, retrieved_at or pd.Timestamp.now(),
+                 sec_context, sha256, storage_key, parser_version],
+            )
+        except duckdb.ConstraintException:
+            return False
         return True
 
     def filing_count(self, cik: str) -> int:
