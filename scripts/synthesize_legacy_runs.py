@@ -13,26 +13,20 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-import duckdb
-
+from stock_fundamental.storage.duckdb import DuckDBManager
 from stock_fundamental.storage.runs import RunManager, LEGACY
 
 DB = sys.argv[1] if len(sys.argv) > 1 else "data/fundamentals.duckdb"
 
-
-class _Shim:
-    """RunManager only needs ._con."""
-
-    def __init__(self, con):
-        self._con = con
-
-
-con = duckdb.connect(DB)
-rm = RunManager(_Shim(con))
+_db = DuckDBManager(DB)  # _init applies the run-schema DDL first
+con = _db._con
+rm = RunManager(_db)
 
 dates = [r[0] for r in con.execute(
-    "SELECT DISTINCT analysis_date FROM fundamental_metrics "
-    "WHERE run_id IS NULL ORDER BY 1").fetchall()]
+    "SELECT DISTINCT analysis_date FROM ("
+    "  SELECT analysis_date FROM fundamental_metrics WHERE run_id IS NULL "
+    "  UNION SELECT analysis_date FROM ranking_results WHERE run_id IS NULL"
+    ") ORDER BY 1").fetchall()]
 print(f"legacy metric snapshots: {len(dates)}")
 for d in dates:
     ver = con.execute(

@@ -38,9 +38,12 @@ def build_amendment_links(db: Any, full_threshold: float = 0.8) -> dict[str, int
     filings["base_form"] = filings["form"].map(base_form)
     filings["filed_d"] = pd.to_datetime(
         filings["filing_date"], errors="coerce").dt.date
+    filings["filed_ts"] = pd.to_datetime(
+        filings["filing_date"], errors="coerce")
     filings["rep_d"] = pd.to_datetime(
         filings["report_date"], errors="coerce").dt.date
     amd = filings[filings["form"].astype(str).str.endswith("/A")]
+    orig = filings[~filings.index.isin(amd.index)].copy()
 
     # fact-set sizes per accession for the scope heuristic (R44) —
     # (concept, metric_name) pairs: a metric is the restated unit.
@@ -50,47 +53,72 @@ def build_amendment_links(db: Any, full_threshold: float = 0.8) -> dict[str, int
     )
     n_facts = dict(zip(fact_counts["accn"], fact_counts["n"]))
 
-    rows: list[dict[str, Any]] = []
-    for _, a in amd.iterrows():
-        cands = filings[
-            (filings["cik"] == a["cik"])
-            & (filings["form"] == a["base_form"])
-            & (filings["rep_d"] == a["rep_d"])
-            & (filings["filed_d"] < a["filed_d"])
-        ]
-        if cands.empty:
-            # fallback: same base form, earlier filing, nearest report_date
-            cands = filings[
-                (filings["cik"] == a["cik"])
-                & (filings["form"] == a["base_form"])
-                & (filings["filed_d"] < a["filed_d"])
-            ]
-            rationale = "no report_date match; nearest earlier same-form filing"
-            confidence = "low"
-        else:
-            rationale = "same cik + report_date + base form + later filing"
-            confidence = "high" if len(cands) == 1 else "ambiguous"
+    # exact candidates: same cik + report_date + base form + earlier filing.
+    # pandas merge matches NaN keys — drop undated amendments so they fall
+    # through to the fallback path instead of a NaN-key cartesian product.
+    amd_dated = amd.dropna(subset=["rep_d"])
+    exact = amd_dated.merge(
+        orig.dropna(subset=["rep_d"]),
+        left_on=["cik", "base_form", "rep_d"],
+        right_on=["cik", "form", "rep_d"], suffixes=("_a", "_o"),
+    )
+    exact = exact[exact["filed_d_o"] < exact["filed_d_a"]]
+    matched_amd = set(exact["accession_number_a"])
 
-        n_amd = n_facts.get(a["accession_number"], 0) or 0
-        for _, c in cands.iterrows():
-            n_orig = n_facts.get(c["accession_number"], 0) or 0
-            if not n_orig or not n_amd:
-                scope = "unknown"
-            elif n_amd / n_orig >= full_threshold:
-                scope = "full_restatement"
-            else:
-                scope = "partial"
-            rows.append({
-                "cik": a["cik"],
-                "amended_accn": c["accession_number"],
-                "amendment_accn": a["accession_number"],
-                "base_form": a["base_form"],
-                "report_date": a["report_date"],
-                "confidence": confidence,
-                "rationale": rationale,
-                "amendment_scope": scope,
-                "recorded_at": datetime.now(),
-            })
+    # fallback for unmatched amendments: nearest earlier same-base-form filing
+    missing = amd[~amd["accession_number"].isin(matched_amd)].copy()
+    fallback = pd.DataFrame()
+    if not missing.empty:
+        o = orig[["cik", "base_form", "filed_ts", "accession_number",
+                  "report_date"]].sort_values("filed_ts")
+        mm = missing[["cik", "base_form", "filed_ts", "accession_number",
+                      "report_date"]].sort_values("filed_ts")
+        fallback = pd.merge_asof(
+            mm, o, on="filed_ts", by=["cik", "base_form"],
+            direction="backward", suffixes=("_a", "_o"),
+        ).dropna(subset=["accession_number_o"])
+
+    def _scope(amd_accn: str, orig_accn: str) -> str:
+        n_amd = n_facts.get(amd_accn, 0) or 0
+        n_orig = n_facts.get(orig_accn, 0) or 0
+        if not n_orig or not n_amd:
+            return "unknown"
+        return ("full_restatement"
+                if n_amd / n_orig >= full_threshold else "partial")
+
+    rows: list[dict[str, Any]] = []
+    if not exact.empty:
+        for amd_accn, grp in exact.groupby("accession_number_a"):
+            a = grp.iloc[0]
+            confidence = "high" if len(grp) == 1 else "ambiguous"
+            rationale = ("same cik + report_date + base form + later filing")
+            for _, c in grp.iterrows():
+                rows.append({
+                    "cik": a["cik"],
+                    "amended_accn": c["accession_number_o"],
+                    "amendment_accn": amd_accn,
+                    "base_form": a["base_form_a"],
+                    "report_date": a["report_date_a"],
+                    "confidence": confidence,
+                    "rationale": rationale,
+                    "amendment_scope": _scope(
+                        amd_accn, c["accession_number_o"]),
+                    "recorded_at": datetime.now(),
+                })
+    for _, r in fallback.iterrows():
+        rows.append({
+            "cik": r["cik"],
+            "amended_accn": r["accession_number_o"],
+            "amendment_accn": r["accession_number_a"],
+            "base_form": r["base_form"],
+            "report_date": r["report_date_a"],
+            "confidence": "low",
+            "rationale": ("no report_date match; nearest earlier "
+                          "same-form filing"),
+            "amendment_scope": _scope(
+                r["accession_number_a"], r["accession_number_o"]),
+            "recorded_at": datetime.now(),
+        })
 
     # idempotent: skip links already recorded
     existing = db.query_df(
