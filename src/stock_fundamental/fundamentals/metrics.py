@@ -67,6 +67,12 @@ class MetricsEngine:
             app_config = load_app_config()
         self.app = app_config
         self.analysis_date = analysis_date or date.today()
+        # Per-calculate() provenance for store(). Kept on the engine — NOT in
+        # DataFrame.attrs, because pandas deep-copies attrs on every op
+        # (__finalize__), which made scoring/reconstruction quadratic in
+        # provenance size.
+        self._metric_sources: list | None = None
+        self._metric_components: list | None = None
         self.facts = self._load_facts()
         # P5-T2: filings registry for acceptance_datetime ordering (R12) and
         # report_date FY-end cross-checks (R11).
@@ -239,25 +245,43 @@ class MetricsEngine:
         return resolutions
 
     @staticmethod
-    def _ordering_label(g: pd.DataFrame) -> str:
-        """R12: which ordering rule decided the winner of a sorted group."""
-        if len(g) < 2:
-            return "filed"
-        top = g.head(2)
-        i0, i1 = top.iloc[0].get("instant_date"), top.iloc[1].get("instant_date")
-        if pd.notna(i0) and pd.notna(i1) and i0 != i1:
-            return "instant_date"
-        s0, s1 = top.iloc[0].get("start_date"), top.iloc[1].get("start_date")
-        if pd.notna(s0) and pd.notna(s1) and s0 != s1:
-            # Winner decided by canonical-window selection (longer duration).
-            return "duration_window"
-        if top.iloc[0]["filed"] != top.iloc[1]["filed"]:
-            return "filed"
-        a0, a1 = top.iloc[0].get("acceptance_datetime"), top.iloc[1].get("acceptance_datetime")
-        if pd.notna(a0) and a0 != a1:
-            return "acceptance_datetime"
-        # Labelled ordering fallback — deterministic, NOT claimed chronology.
-        return "accession"
+    def _ordering_labels(df: pd.DataFrame, keys: list[str]) -> pd.DataFrame:
+        """R12: which ordering rule decided each sorted group's winner.
+
+        Vectorized equivalent of the per-group label apply: only the top two
+        rows of each sorted group matter, so extract them once and compare
+        column-wise. (The groupby-apply form built a sub-frame per group and
+        did scalar ``.iloc`` extraction on Arrow-backed columns — the dominant
+        calculate() cost on the full universe.)
+
+        Per group: len<2 -> "filed"; then first non-null pairwise difference
+        in instant_date -> "instant_date", start_date -> "duration_window",
+        filed -> "filed", acceptance_datetime -> "acceptance_datetime";
+        otherwise deterministic "accession" (labelled fallback, NOT claimed
+        chronology).
+        """
+        order = df.groupby(keys, sort=False).cumcount()
+        top2 = df.loc[order < 2]
+        top2_order = order[order < 2]
+        first = top2.loc[top2_order == 0].set_index(keys)
+        second = top2.loc[top2_order == 1].set_index(keys)
+        j = first.join(second, how="left", rsuffix="_1")
+        v = lambda c: j[c].to_numpy()  # noqa: E731 - terse column accessor
+        labels = np.select(
+            [
+                pd.notna(v("instant_date")) & pd.notna(v("instant_date_1"))
+                    & (v("instant_date") != v("instant_date_1")),
+                pd.notna(v("start_date")) & pd.notna(v("start_date_1"))
+                    & (v("start_date") != v("start_date_1")),
+                v("filed") != v("filed_1"),
+                pd.notna(v("acceptance_datetime"))
+                    & (v("acceptance_datetime") != v("acceptance_datetime_1")),
+            ],
+            ["instant_date", "duration_window", "filed", "acceptance_datetime"],
+            default="accession",
+        )
+        return (pd.Series(labels, index=j.index, name="ordering_fallback")
+                .reset_index())
 
     def _pivot_yearly(self) -> pd.DataFrame:
         df = self.facts.copy()
@@ -328,9 +352,7 @@ class MetricsEngine:
                 ascending=[True, True, True, True, True, False, False, False],
             )
             _keys = ["cik", "ticker", "metric_name", "fy"]
-            labels = elig.groupby(_keys, sort=False).apply(
-                self._ordering_label, include_groups=False
-            ).rename("ordering_fallback").reset_index()
+            labels = self._ordering_labels(elig, _keys)
             # head(1) keeps the full winning ROW (first() would pick the
             # first non-null value per column across different rows).
             winners = elig.groupby(_keys, sort=False).head(1).reset_index(
@@ -353,9 +375,7 @@ class MetricsEngine:
                 ascending=[True, True, True, True, False, False, False, False],
             )
             _keys = ["cik", "ticker", "metric_name", "fy"]
-            ilabels = instant.groupby(_keys, sort=False).apply(
-                self._ordering_label, include_groups=False
-            ).rename("ordering_fallback").reset_index()
+            ilabels = self._ordering_labels(instant, _keys)
             iwinners = instant.groupby(_keys, sort=False).head(1).reset_index(
                 drop=True
             ).merge(ilabels, on=_keys, how="left")
@@ -1035,11 +1055,11 @@ class MetricsEngine:
             )
             metrics["data_quality_score"] = metrics["data_quality_score"] * history_factor
 
-        # Attach per-metric provenance for store() to persist (R2). Carried via
-        # DataFrame.attrs as a list of dicts (not a DataFrame, to avoid ambiguous
-        # truth-value errors when pandas compares attrs during concat/merge).
-        metrics.attrs["_metric_sources"] = sources_rows
-        metrics.attrs["_metric_components"] = component_rows
+        # Per-metric provenance for store() to persist (R2). Carried on the
+        # engine instance — not via DataFrame.attrs, which pandas deep-copies
+        # through __finalize__ on every op (~400K dicts per frame op here).
+        self._metric_sources = sources_rows
+        self._metric_components = component_rows
         return metrics
 
     def store(
@@ -1101,8 +1121,13 @@ class MetricsEngine:
         long["ordering_fallback"] = None
         long["run_id"] = run_id
 
-        # Merge per-metric provenance (R2) carried via attrs from calculate().
-        metric_sources = metrics.attrs.get("_metric_sources")
+        # Merge per-metric provenance (R2) from calculate() — engine channel,
+        # with DataFrame.attrs still honored for externally-assembled frames.
+        metric_sources = (
+            metrics.attrs["_metric_sources"]
+            if "_metric_sources" in metrics.attrs
+            else self._metric_sources
+        )
         if metric_sources:
             ms = pd.DataFrame(metric_sources)
             if "source_filing_date" in ms.columns:
@@ -1155,7 +1180,11 @@ class MetricsEngine:
     ) -> None:
         """P5-T7 R47: persist per-component provenance (TTM quarters +
         derived-ratio inputs) collected during calculate()."""
-        rows = metrics.attrs.get("_metric_components")
+        rows = (
+            metrics.attrs["_metric_components"]
+            if "_metric_components" in metrics.attrs
+            else self._metric_components
+        )
         if not rows:
             return
         con = self.db._con

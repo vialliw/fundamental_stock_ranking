@@ -145,11 +145,7 @@ def reconstruct_historical_scores(
     # snapshot_observation_count: per-ticker count of non-null composite_score
     # observations across ALL generated snapshots (0-8). Computed AFTER all
     # snapshots are generated.
-    obs_count = (
-        historical.groupby("ticker")["composite_score"]
-        .apply(lambda s: int(s.notna().sum()))
-        .to_dict()
-    )
+    obs_count = historical.groupby("ticker")["composite_score"].count().to_dict()
     historical["snapshot_observation_count"] = historical["ticker"].map(obs_count).astype(int)
 
     return historical
@@ -225,11 +221,7 @@ def reconstruct_pit_strict(
     for col in _HIST_COLS:
         if col not in historical.columns:
             historical[col] = np.nan
-    obs_count = (
-        historical.groupby("ticker")["composite_score"]
-        .apply(lambda s: int(s.notna().sum()))
-        .to_dict()
-    )
+    obs_count = historical.groupby("ticker")["composite_score"].count().to_dict()
     historical["snapshot_observation_count"] = (
         historical["ticker"].map(obs_count).astype(int))
     return historical

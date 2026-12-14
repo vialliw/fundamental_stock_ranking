@@ -291,7 +291,7 @@ def test_s15_amendment_semantics_battery(db):
     m = eng.calculate()
     assert m.iloc[0]["revenue"] == 110.0   # restated -> amended wins
     src = {r["metric_name"]: r["source_accn"]
-           for r in m.attrs["_metric_sources"]}
+           for r in eng._metric_sources}
     assert src["net_income"] == "ni-orig"  # unaffected metric preserved
     assert src["revenue"] == "r-amd"
 
