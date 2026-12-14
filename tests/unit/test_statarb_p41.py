@@ -2479,15 +2479,17 @@ def test_am22_execution_unit_boundary_exact_split_effective_session():
     assert px.loc[days[1], "A"] == pytest.approx(25.0, rel=1e-12)
 
 
-def test_am23_real_data_split_execution_regressions_aapl_ge_and_cmg_fail_closed():
-    """Production-data AM23 regressions for corpus-confirmed AAPL/GE conversions
-    and fail-closed non-conversion of CMG/ARQT share-jump events.
+def test_am23_real_data_split_execution_regressions_aapl_ge_cmg_and_arqt_fail_closed():
+    """Production-data AM23 regressions for corpus-confirmed AAPL/GE/CMG
+    conversions and fail-closed non-conversion of ARQT's share-jump event.
 
-    AAPL 4:1 and GE 1:8 reverse are CONFIRMED corpus true splits with exact
-    ex-dates, so pre-split executions differ from current adjusted units by u.
-    CMG's 50:1 row is not in the CONFirmed split corpus in the production event
-    store (it remains UNVERIFIED/UNKNOWN there), and ARQT's share jump was an
-    issuance rather than a split; both therefore receive factor 1.0 everywhere.
+    AAPL 4:1, GE 1:8 reverse, and CMG 50:1 are CONFIRMED corpus true splits
+    with exact ex-dates, so pre-split executions differ from current adjusted
+    units by u. (CMG was promoted into the CONFIRMED corpus by the 2026-12-04
+    curated-evidence registry update; earlier revisions of this test asserted
+    fail-closed non-conversion while its row was still UNVERIFIED.) ARQT's
+    share jump was an issuance rather than a split and remains unconfirmed —
+    it receives factor 1.0 everywhere.
     """
     from stock_fundamental.statarb.pipeline41 import (execution_open_prices_by_decision_date,
                                                        execution_unit_factor_events)
@@ -2506,6 +2508,7 @@ def test_am23_real_data_split_execution_regressions_aapl_ge_and_cmg_fail_closed(
         # ticker, pre-split decision date, boundary decision date, u pre, approximate pre historical price
         ("AAPL", "2020-08-27", "2020-08-28", 4.0, 500.0),   # executions 08-28 pre / 08-31 split-effective
         ("GE", "2021-07-29", "2021-07-30", 0.125, 8.0),     # executions 07-30 pre / 08-02 reverse-effective
+        ("CMG", "2024-06-21", "2024-06-26", 50.0, 3200.0),  # executions 06-25 pre / 06-26 split-effective
     ]
     notional = 3200.0
     for ticker, pre_decision, boundary_decision, u_expected, approx_pre_px in cases:
@@ -2523,19 +2526,21 @@ def test_am23_real_data_split_execution_regressions_aapl_ge_and_cmg_fail_closed(
               for e in audit["events"] if e.get("execution_boundary_date") is not None}
     assert ("AAPL", "2020-08-31") in events
     assert ("GE", "2021-08-02") in events
+    assert ("CMG", "2024-06-26") in events
     assert events[("GE", "2021-08-02")]["factor"] == pytest.approx(0.125)
+    assert events[("CMG", "2024-06-26")]["factor"] == pytest.approx(50.0)
     assert audit["n_share_ordering_fallback_boundaries"] == 0
     assert audit["n_corpus_confirmed_converted_events"] == audit["n_factor_events"]
     assert audit["n_unconfirmed_share_jump_events_no_conversion"] > 0
 
-    # CMG is a genuine market split economically, but AM23 is corpus-fail-closed:
-    # the production row is not CONFIRMED, so no execution-unit conversion is applied.
+    # CMG's 50:1 split (ex 2024-06-26) is CONFIRMED in the corpus, so AM23
+    # applies the execution-unit conversion; the fail-closed leg is carried
+    # by ARQT below.
     cmg_rows = [e for e in audit["events"] if e["ticker"] == "CMG"]
-    assert cmg_rows and all(not e["conversion_applied"] for e in cmg_rows)
-    assert all(e["execution_factor"] == pytest.approx(1.0) for e in cmg_rows)
-    assert hist.loc[pd.Timestamp("2024-06-21"), "CMG"] == pytest.approx(
-        adjusted.loc[pd.Timestamp("2024-06-21"), "CMG"], rel=1e-12)
+    assert cmg_rows and all(e["conversion_applied"] for e in cmg_rows)
 
+    # ARQT's share jump is an issuance, not a corpus-confirmed split — the
+    # fail-closed path must apply factor 1.0 everywhere.
     arqt_rows = [e for e in audit["events"] if e["ticker"] == "ARQT"]
     assert arqt_rows and all(not e["conversion_applied"] for e in arqt_rows)
     assert all(e["execution_factor"] == pytest.approx(1.0) for e in arqt_rows)
