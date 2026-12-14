@@ -88,3 +88,38 @@ before the swap and recreates it inside the same transaction.
 7. **Amendment-only refresh trigger** relies on the daily refresh path
    seeing the /A filing in `filings` — verified at code level; a live
    end-to-end amendment arrival hasn't occurred since remediation.
+
+## Full-suite result (AC23)
+
+`pytest tests -q`: **1,016 passed, 8 failed** (1:48:42) — all 8 in
+`tests/unit/test_statarb_p41.py`, an area untouched by P5:
+
+- 7 × `ModuleNotFoundError: No module named 'cvxpy'` — environmental;
+  `cvxpy>=1.6,<1.7` is a declared dep (`pyproject.toml:33`) that was not
+  installed in this env. After `pip install cvxpy` (1.6.7 + clarabel/osqp/scs):
+  all pass.
+- 1 × `test_am23_real_data_split_execution_regressions_..._fail_closed` —
+  **pre-existing data drift, not a P5 regression.** The test asserts CMG's
+  50:1 split is UNVERIFIED in `market_corporate_actions`, but that row was
+  CONFIRMED on 2026-12-04 during P31-UP1 curated-evidence work
+  (`retrieved_at` 2026-12-04, `classification_status` CONFIRMED, evidence
+  ref = CMG 8-K). P5 touched no statarb code or event tables; the test's
+  stale assertion needs a P31-side update.
+
+Post-cvxpy state: **all P5 scope green; suite = 1,016 + statarb green
+except the one stale CMG assertion above.**
+
+## Perf regression found & fixed during gate (P5-introduced)
+
+`test_current_date_parity_full_universe` regressed ~15 min → 90+ min:
+
+1. `calculate()` attached `_metric_sources`/`_metric_components`
+   (~400K dicts) to `metrics.attrs`; pandas `__finalize__` **deep-copies**
+   attrs on every op (copy, groupby split, `where`, column select).
+   Provenance now lives on the engine instance; `store()` still honors
+   `DataFrame.attrs` for externally-assembled frames.
+2. `_pivot_yearly` labelled `ordering_fallback` via `groupby.apply` +
+   scalar `.iloc` on Arrow-backed columns (~200K sub-frames). Replaced
+   with a vectorized top-2-per-group comparison.
+
+Result: parity test back to **15:17**; committed as `5a52b51`.
