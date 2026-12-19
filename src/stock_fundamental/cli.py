@@ -542,6 +542,16 @@ def _cmd_stock_profile(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_serve_api(args: argparse.Namespace) -> int:
+    import uvicorn
+
+    uvicorn.run(
+        "stock_fundamental.api:app", host=args.host, port=args.port,
+        reload=args.reload,
+    )
+    return 0
+
+
 def _cmd_validate(args: argparse.Namespace) -> int:
     app = load_app_config()
     db = DuckDBManager(app.storage.database)
@@ -1380,6 +1390,13 @@ def build_parser() -> argparse.ArgumentParser:
     prof.add_argument("--ticker", type=str, required=True, help="Ticker symbol")
     prof.add_argument("--date", type=str, default=None, help="Ranking date as YYYY-MM-DD (default: latest)")
     prof.add_argument("--format", type=str, choices=["text", "json"], default="text", help="Output format (default: text)")
+    serve = sub.add_parser("serve-api",
+                           help="Serve the per-ticker fundamentals HTTP API (FastAPI + uvicorn)")
+    serve.add_argument("--host", default="127.0.0.1")
+    serve.add_argument("--port", type=int, default=8000)
+    serve.add_argument("--reload", action="store_true",
+                       help="uvicorn autoreload (dev only)")
+
     validate = sub.add_parser("validate", help="Validate securities identity and ranking output")
     validate.add_argument("--date", type=str, default=None, help="Validation date as YYYY-MM-DD (default: latest)")
     pipeline = sub.add_parser("pipeline", help="Run validate->ingest->normalize->metrics->rank->validate->export")
@@ -1489,6 +1506,7 @@ def main(argv: list[str] | None = None) -> int:
         "export": _cmd_export,
         "screen": _cmd_screen,
         "stock-profile": _cmd_stock_profile,
+        "serve-api": _cmd_serve_api,
         "validate": _cmd_validate,
         "pipeline": _cmd_pipeline,
         "historical": _cmd_historical,
