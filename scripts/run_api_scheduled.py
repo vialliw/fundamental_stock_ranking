@@ -74,12 +74,16 @@ def main() -> int:
     with LOG_PATH.open("a", encoding="utf-8") as log:
         log.write(f"\n===== api_server {datetime.now():%Y-%m-%d %H:%M:%S} =====\n")
         log.flush()
+        # CREATE_NO_WINDOW: the server interpreter is console-subsystem
+        # python.exe spawned from pythonw — without it Windows opens a
+        # visible (unused: output is redirected to the log) console window.
         proc = subprocess.run(
             [_server_python(), "-m", "stock_fundamental", "serve-api",
              "--host", HOST, "--port", str(PORT)],
             cwd=REPO_ROOT,
             stdout=log,
             stderr=subprocess.STDOUT,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         log.write(f"===== serve-api exited {proc.returncode} =====\n")
     _say(f"serve-api exited {proc.returncode}; log: {LOG_PATH}")
