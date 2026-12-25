@@ -1,5 +1,6 @@
 # Long/Short candidate report — 2026-12-25
 _Source: `ranking_2026-12-25.parquet` — 1125 tickers; DQ gate 50; industries with n>=3_
+_Run: `d7c2a719-573b-4d9a-9d5e-8569e9c55d76` | methodology P2.0 | facts as-of 2026-12-23 00:00:00 | generated 2026-12-25 23:40:08_
 
 ### How to read this report
 - **comp / adj / rank** — fundamentals composite (SEC-filings driven, quarterly cadence). A price move does NOT change these — a candidate that rockets stays STRONG; check `val` before entry.
