@@ -96,6 +96,8 @@ def _db_probe() -> None:
         con = duckdb.connect(str(DB_PATH), read_only=True)
         print("max price_date:  ", con.execute(
             "SELECT MAX(price_date) FROM market_prices").fetchone()[0])
+        print("max fact filed:  ", con.execute(
+            "SELECT MAX(filed) FROM normalized_facts").fetchone()[0])
         print("latest analysis: ", con.execute(
             "SELECT MAX(analysis_date) FROM ranking_results").fetchone()[0])
         for c in ("P3.1 v7", "P3.2 v7"):

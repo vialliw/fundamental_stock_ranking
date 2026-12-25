@@ -866,7 +866,7 @@ def _cmd_classification_sync(args: argparse.Namespace) -> int:
 
 
 def _cmd_daily(args: argparse.Namespace) -> int:
-    """Orchestrated daily run (P2.0 cadence): prices →
+    """Orchestrated daily run (P2.0 cadence): ingest → normalize → prices →
     classification-sync → reclassify → metrics → rank → export. Data staleness
     degrades to warnings with an as-of summary; only a missing
     snapshot is a hard failure (user directive — a working ranking
@@ -891,6 +891,55 @@ def _cmd_daily(args: argparse.Namespace) -> int:
     version = load_ranking_config().methodology_version
     run_id = datetime.now().strftime("daily-%Y%m%dT%H%M%S")
     print(f"daily {run_id}: methodology_version={version}", flush=True)
+
+    def _ingest_step(ns) -> int:
+        app2 = load_app_config()
+        raw_dir2 = Path(app2.storage.raw_directory)
+        if app2.storage.cloud.enabled:
+            try:
+                if app2.storage.companyfacts_mode == "r2":
+                    sync_facts(raw_dir2, app2.storage.cloud, "companyfacts", "pull")
+                    sync_facts(raw_dir2, app2.storage.cloud, "submissions", "pull")
+                pull_mappings(raw_dir2, app2.storage.cloud)
+            except Exception as exc:
+                print(f"ingest: R2 pull failed ({exc}) — continuing on local cache",
+                      flush=True)
+        results = ingest_tickers(load_universe_config().effective_tickers)
+        counts: dict[str, int] = {}
+        unmapped: list[str] = []
+        failed: list[str] = []
+        for r in results:
+            counts[r.status] = counts.get(r.status, 0) + 1
+            if r.status != "FAILED":
+                continue
+            if r.error and "not found in SEC mapping" in r.error:
+                unmapped.append(r.ticker)
+            else:
+                failed.append(r.ticker)
+        print(f"ingest: {counts} of {len(results)} tickers", flush=True)
+        if unmapped:
+            print(f"ingest: {len(unmapped)} universe tickers absent from SEC "
+                  f"mapping (delisted/ETF — not degraded): "
+                  f"{', '.join(unmapped[:20])}"
+                  + (" ..." if len(unmapped) > 20 else ""), flush=True)
+        if failed:
+            print(f"ingest: FAILED tickers: {', '.join(failed[:20])}"
+                  + (" ..." if len(failed) > 20 else ""), flush=True)
+        if app2.storage.cloud.enabled and app2.storage.companyfacts_mode == "r2":
+            try:
+                sync_facts(raw_dir2, app2.storage.cloud, "companyfacts", "push")
+                sync_facts(raw_dir2, app2.storage.cloud, "submissions", "push")
+            except Exception as exc:
+                print(f"ingest: R2 push failed ({exc}) — continuing", flush=True)
+        return 1 if failed else 0
+
+    # 0. SEC facts refresh — pull_database intentionally NOT done here:
+    # overwriting the live DB with a (possibly older) R2 copy is too
+    # dangerous for a daily step. Per-ticker companyfacts only re-download
+    # when submissions show a newer 10-K/10-Q (_should_refresh_companyfacts).
+    if not getattr(args, "skip_ingest", False):
+        _step("ingest", _ingest_step)
+        _step("normalize", _cmd_normalize)
 
     # ruling-pinned order: classification BEFORE metrics, because the
     # P2.0 metrics resolver consumes classification observations
@@ -961,6 +1010,8 @@ def _cmd_daily(args: argparse.Namespace) -> int:
         "QUALIFY row_number() OVER (ORDER BY observed_at DESC) = 1").iloc[0]
     metrics_rows = db.query_df(
         "SELECT COUNT(*) n FROM fundamental_metrics_default").iloc[0]["n"]
+    facts_asof = db.query_df(
+        "SELECT MAX(filed) d FROM normalized_facts").iloc[0]["d"]
     db.close()
     rows = int(snap.iloc[0]["n"]) if snap.iloc[0]["n"] else 0
     degraded = [n for n, rc in steps if rc not in (0, None)]
@@ -972,6 +1023,7 @@ def _cmd_daily(args: argparse.Namespace) -> int:
         "snapshot_date": str(snap.iloc[0]["d"]),
         "snapshot_rows": rows,
         "market_data_asof": str(latest_price),
+        "facts_asof": str(facts_asof),
         "classification_asof": str(latest_obs["d"]),
         "classification_batch": str(latest_obs["b"]),
         "metrics_store_rows": int(metrics_rows),
@@ -993,6 +1045,7 @@ def _cmd_daily(args: argparse.Namespace) -> int:
         print(f"  {name}: {status}")
     print(f"  snapshot: {summary['snapshot_date']} — {rows} rows ({version})")
     print(f"  market data as-of: {latest_price}")
+    print(f"  facts as-of: {facts_asof}")
     print(f"  classification as-of: {latest_obs['d']} ({latest_obs['b']})")
     print(f"  metrics store rows: {metrics_rows}")
     print(f"  summary written: {summary_path}")
@@ -1450,10 +1503,13 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("reclassify",
                    help="Refresh companies labels to current classify() (P3.6)")
     daily = sub.add_parser(
-        "daily", help="Orchestrated daily run: prices→classification-sync→"
-                      "reclassify→metrics→rank→export (staleness = warning)")
+        "daily", help="Orchestrated daily run: ingest→normalize→prices→"
+                      "classification-sync→reclassify→metrics→rank→export "
+                      "(staleness = warning)")
     daily.add_argument("--date", type=str, default=None,
                        help="Analysis date YYYY-MM-DD (default: today)")
+    daily.add_argument("--skip-ingest", action="store_true", default=False,
+                       help="Skip SEC ingest + normalize (use existing facts)")
     daily.add_argument("--skip-prices", action="store_true", default=False,
                        help="Skip the prices refresh step")
     daily.add_argument("--skip-classification", action="store_true",

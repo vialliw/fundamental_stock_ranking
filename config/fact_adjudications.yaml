@@ -337,3 +337,399 @@ adjudications:
     revision_seq: 1
     public_by_date: "2021-02-22"
     provenance_ref: "sec:0001193125-21-050735 — calendar-window disclosure (2020-01-01..03-31) tagged beside the fiscal quarter; Teradyne fiscal Q1-2020 ended 2020-03-29 (last-Sunday convention), fiscal-quarter revenue 704355000 is the canonical constituent"
+
+  # ---- merger-era disclosures: predecessor/pro-forma scope tagged by
+  #      the successor registrant beside the canonical fiscal quarter
+
+  - fact:
+      cik: "0001637459"
+      ticker: "KHC"
+      taxonomy: "us-gaap"
+      concept: "us-gaap:NetIncomeLoss"
+      accn: "0001637459-15-000025"
+      filed: "2015-08-10"
+      form: "8-K"
+      fy: null
+      fp: null
+      frame: null
+      start_date: "2014-03-30"
+      end_date: "2014-06-28"
+      instant_date: null
+      unit: "USD"
+      value: 482000000
+    action: ROLE_OVERRIDE
+    role_override: TRANSITION
+    reason_code: PREDECESSOR_PERIOD
+    revision_seq: 1
+    public_by_date: "2015-08-10"
+    provenance_ref: "sec:0001637459-15-000025 — Kraft Heinz merger-completion 8-K carries predecessor (Kraft Foods Group) / pro-forma scope for fiscal Q2-2014 beside the successor registrant's SEC-framed canonical comparative in the same-day 10-Q 0001637459-15-000021 (frame CY2014Q2, 127000000); removed from the four-quarter grid, retained for audit"
+
+  # ---- 8-K recast presentation beside the canonical 10-Q comparative
+
+  - fact:
+      cik: "0000912595"
+      ticker: "MAA"
+      taxonomy: "us-gaap"
+      concept: "us-gaap:Revenues"
+      accn: "0000912595-13-000024"
+      filed: "2013-08-02"
+      form: "8-K"
+      fy: 2013
+      fp: "Q2"
+      frame: null
+      start_date: "2012-01-01"
+      end_date: "2012-06-30"
+      instant_date: null
+      unit: "USD"
+      value: 208966000
+    action: ROLE_OVERRIDE
+    role_override: CARVEOUT
+    reason_code: CARVEOUT_SCOPE
+    revision_seq: 1
+    public_by_date: "2013-08-02"
+    provenance_ref: "sec:0000912595-13-000024 — 8-K same-day disclosure carries a recast/alternative-scope H1-2012 YTD presentation beside the canonical 10-Q 0000912595-13-000021 comparative (232315000); removed from the four-quarter grid, retained for audit"
+
+  - fact:
+      cik: "0000912595"
+      ticker: "MAA"
+      taxonomy: "us-gaap"
+      concept: "us-gaap:NetIncomeLoss"
+      accn: "0000912595-13-000024"
+      filed: "2013-08-02"
+      form: "8-K"
+      fy: 2013
+      fp: "Q2"
+      frame: null
+      start_date: "2012-01-01"
+      end_date: "2012-06-30"
+      instant_date: null
+      unit: "USD"
+      value: 50622000
+    action: ROLE_OVERRIDE
+    role_override: CARVEOUT
+    reason_code: CARVEOUT_SCOPE
+    revision_seq: 1
+    public_by_date: "2013-08-02"
+    provenance_ref: "sec:0000912595-13-000024 — same recast/alternative-scope H1-2012 YTD presentation as the revenue cell; canonical 10-Q comparative 52050000 is the constituent"
+
+  - fact:
+      cik: "0000912595"
+      ticker: "MAA"
+      taxonomy: "us-gaap"
+      concept: "us-gaap:OperatingIncomeLoss"
+      accn: "0000912595-13-000024"
+      filed: "2013-08-02"
+      form: "8-K"
+      fy: 2013
+      fp: "Q2"
+      frame: null
+      start_date: "2012-01-01"
+      end_date: "2012-06-30"
+      instant_date: null
+      unit: "USD"
+      value: 52990000
+    action: ROLE_OVERRIDE
+    role_override: CARVEOUT
+    reason_code: CARVEOUT_SCOPE
+    revision_seq: 1
+    public_by_date: "2013-08-02"
+    provenance_ref: "sec:0000912595-13-000024 — same recast/alternative-scope H1-2012 YTD presentation as the revenue cell; canonical 10-Q comparative 59221000 is the constituent"
+
+  - fact:
+      cik: "0000912595"
+      ticker: "MAA"
+      taxonomy: "us-gaap"
+      concept: "us-gaap:DepreciationDepletionAndAmortization"
+      accn: "0000912595-13-000024"
+      filed: "2013-08-02"
+      form: "8-K"
+      fy: 2013
+      fp: "Q2"
+      frame: null
+      start_date: "2012-01-01"
+      end_date: "2012-06-30"
+      instant_date: null
+      unit: "USD"
+      value: 64061000
+    action: ROLE_OVERRIDE
+    role_override: CARVEOUT
+    reason_code: CARVEOUT_SCOPE
+    revision_seq: 1
+    public_by_date: "2013-08-02"
+    provenance_ref: "sec:0000912595-13-000024 — same recast/alternative-scope H1-2012 YTD presentation as the revenue cell; canonical 10-Q comparative 64341000 is the constituent"
+
+  - fact:
+      cik: "0000912595"
+      ticker: "MAA"
+      taxonomy: "us-gaap"
+      concept: "us-gaap:NetCashProvidedByUsedInOperatingActivities"
+      accn: "0000912595-13-000024"
+      filed: "2013-08-02"
+      form: "8-K"
+      fy: 2013
+      fp: "Q2"
+      frame: null
+      start_date: "2012-01-01"
+      end_date: "2012-06-30"
+      instant_date: null
+      unit: "USD"
+      value: 107671000
+    action: ROLE_OVERRIDE
+    role_override: CARVEOUT
+    reason_code: CARVEOUT_SCOPE
+    revision_seq: 1
+    public_by_date: "2013-08-02"
+    provenance_ref: "sec:0000912595-13-000024 — same recast/alternative-scope H1-2012 YTD presentation as the revenue cell; canonical 10-Q comparative 100864000 is the constituent"
+
+  - fact:
+      cik: "0000912595"
+      ticker: "MAA"
+      taxonomy: "us-gaap"
+      concept: "us-gaap:Revenues"
+      accn: "0000912595-13-000024"
+      filed: "2013-08-02"
+      form: "8-K"
+      fy: 2013
+      fp: "Q2"
+      frame: null
+      start_date: "2012-04-01"
+      end_date: "2012-06-30"
+      instant_date: null
+      unit: "USD"
+      value: 107222000
+    action: ROLE_OVERRIDE
+    role_override: CARVEOUT
+    reason_code: CARVEOUT_SCOPE
+    revision_seq: 1
+    public_by_date: "2013-08-02"
+    provenance_ref: "sec:0000912595-13-000024 — same recast/alternative-scope presentation for fiscal Q2-2012; canonical 10-Q comparative 119008000 is the constituent"
+
+  - fact:
+      cik: "0000912595"
+      ticker: "MAA"
+      taxonomy: "us-gaap"
+      concept: "us-gaap:NetIncomeLoss"
+      accn: "0000912595-13-000024"
+      filed: "2013-08-02"
+      form: "8-K"
+      fy: 2013
+      fp: "Q2"
+      frame: null
+      start_date: "2012-04-01"
+      end_date: "2012-06-30"
+      instant_date: null
+      unit: "USD"
+      value: 28286000
+    action: ROLE_OVERRIDE
+    role_override: CARVEOUT
+    reason_code: CARVEOUT_SCOPE
+    revision_seq: 1
+    public_by_date: "2013-08-02"
+    provenance_ref: "sec:0000912595-13-000024 — same recast/alternative-scope presentation for fiscal Q2-2012; canonical 10-Q comparative 28160000 is the constituent"
+
+  - fact:
+      cik: "0000912595"
+      ticker: "MAA"
+      taxonomy: "us-gaap"
+      concept: "us-gaap:OperatingIncomeLoss"
+      accn: "0000912595-13-000024"
+      filed: "2013-08-02"
+      form: "8-K"
+      fy: 2013
+      fp: "Q2"
+      frame: null
+      start_date: "2012-04-01"
+      end_date: "2012-06-30"
+      instant_date: null
+      unit: "USD"
+      value: 27698000
+    action: ROLE_OVERRIDE
+    role_override: CARVEOUT
+    reason_code: CARVEOUT_SCOPE
+    revision_seq: 1
+    public_by_date: "2013-08-02"
+    provenance_ref: "sec:0000912595-13-000024 — same recast/alternative-scope presentation for fiscal Q2-2012; canonical 10-Q comparative 30141000 is the constituent"
+
+  - fact:
+      cik: "0000912595"
+      ticker: "MAA"
+      taxonomy: "us-gaap"
+      concept: "us-gaap:Revenues"
+      accn: "0000912595-13-000024"
+      filed: "2013-08-02"
+      form: "8-K"
+      fy: 2013
+      fp: "Q2"
+      frame: null
+      start_date: "2013-01-01"
+      end_date: "2013-06-30"
+      instant_date: null
+      unit: "USD"
+      value: 238831000
+    action: ROLE_OVERRIDE
+    role_override: CARVEOUT
+    reason_code: CARVEOUT_SCOPE
+    revision_seq: 1
+    public_by_date: "2013-08-02"
+    provenance_ref: "sec:0000912595-13-000024 — same recast/alternative-scope presentation for H1-2013 YTD; canonical 10-Q comparative 264356000 is the constituent"
+
+  - fact:
+      cik: "0000912595"
+      ticker: "MAA"
+      taxonomy: "us-gaap"
+      concept: "us-gaap:NetIncomeLoss"
+      accn: "0000912595-13-000024"
+      filed: "2013-08-02"
+      form: "8-K"
+      fy: 2013
+      fp: "Q2"
+      frame: null
+      start_date: "2013-01-01"
+      end_date: "2013-06-30"
+      instant_date: null
+      unit: "USD"
+      value: 67306000
+    action: ROLE_OVERRIDE
+    role_override: CARVEOUT
+    reason_code: CARVEOUT_SCOPE
+    revision_seq: 1
+    public_by_date: "2013-08-02"
+    provenance_ref: "sec:0000912595-13-000024 — same recast/alternative-scope presentation for H1-2013 YTD; canonical 10-Q comparative 80269000 is the constituent"
+
+  - fact:
+      cik: "0000912595"
+      ticker: "MAA"
+      taxonomy: "us-gaap"
+      concept: "us-gaap:OperatingIncomeLoss"
+      accn: "0000912595-13-000024"
+      filed: "2013-08-02"
+      form: "8-K"
+      fy: 2013
+      fp: "Q2"
+      frame: null
+      start_date: "2013-01-01"
+      end_date: "2013-06-30"
+      instant_date: null
+      unit: "USD"
+      value: 63647000
+    action: ROLE_OVERRIDE
+    role_override: CARVEOUT
+    reason_code: CARVEOUT_SCOPE
+    revision_seq: 1
+    public_by_date: "2013-08-02"
+    provenance_ref: "sec:0000912595-13-000024 — same recast/alternative-scope presentation for H1-2013 YTD; canonical 10-Q comparative 70160000 is the constituent"
+
+  - fact:
+      cik: "0000912595"
+      ticker: "MAA"
+      taxonomy: "us-gaap"
+      concept: "us-gaap:DepreciationDepletionAndAmortization"
+      accn: "0000912595-13-000024"
+      filed: "2013-08-02"
+      form: "8-K"
+      fy: 2013
+      fp: "Q2"
+      frame: null
+      start_date: "2013-01-01"
+      end_date: "2013-06-30"
+      instant_date: null
+      unit: "USD"
+      value: 62157000
+    action: ROLE_OVERRIDE
+    role_override: CARVEOUT
+    reason_code: CARVEOUT_SCOPE
+    revision_seq: 1
+    public_by_date: "2013-08-02"
+    provenance_ref: "sec:0000912595-13-000024 — same recast/alternative-scope presentation for H1-2013 YTD; canonical 10-Q comparative 68236000 is the constituent"
+
+  - fact:
+      cik: "0000912595"
+      ticker: "MAA"
+      taxonomy: "us-gaap"
+      concept: "us-gaap:NetCashProvidedByUsedInOperatingActivities"
+      accn: "0000912595-13-000024"
+      filed: "2013-08-02"
+      form: "8-K"
+      fy: 2013
+      fp: "Q2"
+      frame: null
+      start_date: "2013-01-01"
+      end_date: "2013-06-30"
+      instant_date: null
+      unit: "USD"
+      value: 97930000
+    action: ROLE_OVERRIDE
+    role_override: CARVEOUT
+    reason_code: CARVEOUT_SCOPE
+    revision_seq: 1
+    public_by_date: "2013-08-02"
+    provenance_ref: "sec:0000912595-13-000024 — same recast/alternative-scope presentation for H1-2013 YTD; canonical 10-Q comparative 109382000 is the constituent"
+
+  - fact:
+      cik: "0000912595"
+      ticker: "MAA"
+      taxonomy: "us-gaap"
+      concept: "us-gaap:Revenues"
+      accn: "0000912595-13-000024"
+      filed: "2013-08-02"
+      form: "8-K"
+      fy: 2013
+      fp: "Q2"
+      frame: "CY2013Q2"
+      start_date: "2013-04-01"
+      end_date: "2013-06-30"
+      instant_date: null
+      unit: "USD"
+      value: 121265000
+    action: ROLE_OVERRIDE
+    role_override: CARVEOUT
+    reason_code: CARVEOUT_SCOPE
+    revision_seq: 1
+    public_by_date: "2013-08-02"
+    provenance_ref: "sec:0000912595-13-000024 — same recast/alternative-scope presentation for fiscal Q2-2013; canonical 10-Q comparative 134112000 is the constituent"
+
+  - fact:
+      cik: "0000912595"
+      ticker: "MAA"
+      taxonomy: "us-gaap"
+      concept: "us-gaap:NetIncomeLoss"
+      accn: "0000912595-13-000024"
+      filed: "2013-08-02"
+      form: "8-K"
+      fy: 2013
+      fp: "Q2"
+      frame: "CY2013Q2"
+      start_date: "2013-04-01"
+      end_date: "2013-06-30"
+      instant_date: null
+      unit: "USD"
+      value: 47747000
+    action: ROLE_OVERRIDE
+    role_override: CARVEOUT
+    reason_code: CARVEOUT_SCOPE
+    revision_seq: 1
+    public_by_date: "2013-08-02"
+    provenance_ref: "sec:0000912595-13-000024 — same recast/alternative-scope presentation for fiscal Q2-2013; canonical 10-Q comparative 59089000 is the constituent"
+
+  - fact:
+      cik: "0000912595"
+      ticker: "MAA"
+      taxonomy: "us-gaap"
+      concept: "us-gaap:OperatingIncomeLoss"
+      accn: "0000912595-13-000024"
+      filed: "2013-08-02"
+      form: "8-K"
+      fy: 2013
+      fp: "Q2"
+      frame: "CY2013Q2"
+      start_date: "2013-04-01"
+      end_date: "2013-06-30"
+      instant_date: null
+      unit: "USD"
+      value: 29853000
+    action: ROLE_OVERRIDE
+    role_override: CARVEOUT
+    reason_code: CARVEOUT_SCOPE
+    revision_seq: 1
+    public_by_date: "2013-08-02"
+    provenance_ref: "sec:0000912595-13-000024 — same recast/alternative-scope presentation for fiscal Q2-2013; canonical 10-Q comparative 32569000 is the constituent"
